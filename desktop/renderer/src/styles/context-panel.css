@@ -1,0 +1,552 @@
+/*
+ * 右侧栏：当前空间的分支和变更汇总、上下文用量（底部折叠 skill 和 MCP）、工具，排成一列悬浮卡片。
+ * 不画分隔线、不换底色，和对话区是同一块背景，只靠卡片的阴影浮起来。
+ */
+.workspace-body {
+  position: relative;
+  display: flex;
+  min-height: 0;
+  flex: 1;
+}
+.workspace-body > .workbench {
+  position: relative;
+  min-width: 0;
+  flex: 1;
+}
+
+.context-panel {
+  --panel-width: 304px;
+  width: var(--panel-width);
+  min-height: 0;
+  flex: none;
+  overflow: hidden;
+  transition: width 200ms ease;
+}
+/* 里面固定宽度：外层宽度动画时卡片不跟着挤压换行，只是被裁掉。 */
+.context-panel-scroll {
+  display: grid;
+  width: var(--panel-width);
+  height: 100%;
+  align-content: start;
+  gap: 12px;
+  padding: 16px 16px 24px 4px;
+  overflow-y: auto;
+  transition: opacity 160ms ease;
+}
+.is-panel-closed .context-panel {
+  width: 0;
+}
+.is-panel-closed .context-panel-scroll {
+  opacity: 0;
+}
+
+.ctx-card {
+  min-width: 0;
+  padding: 14px 16px 16px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--surface);
+  /*
+   * 不用 --shadow：它 blur 20px，比滚动层左边仅有的 4px 留白宽，超出部分被
+   * overflow 裁成一条硬边；向下也散到 26px，12px 的卡片间距塞不下，缝里会糊成一条灰带。
+   * 负 spread 把阴影收回卡片轮廓内，只留一圈很淡的投影。
+   */
+  box-shadow: var(--shadow-panel);
+}
+/* 卡片标题：左边名字（能折叠的带箭头），右边一个数。 */
+.ctx-head {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  color: var(--ink);
+  font-size: 13.5px;
+  font-weight: 600;
+  list-style: none;
+}
+.ctx-head::-webkit-details-marker {
+  display: none;
+}
+summary.ctx-head {
+  cursor: pointer;
+}
+.ctx-caret {
+  width: 14px;
+  height: 14px;
+  color: var(--ink-3);
+  transform: rotate(-90deg);
+  transition: transform 150ms ease;
+}
+details[open] > .ctx-head .ctx-caret {
+  transform: rotate(0);
+}
+.ctx-head-end {
+  flex: none;
+  margin-left: auto;
+  color: var(--ink-3);
+  font-family: var(--mono);
+  font-size: 12px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+.ctx-head + * {
+  margin-top: 10px;
+}
+.ctx-empty {
+  margin: 8px 0 0;
+  color: var(--ink-3);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+/* 工作空间卡片。 */
+.ctx-place {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+}
+.ctx-place > .icon {
+  color: var(--ink-3);
+}
+.ctx-place strong {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ink);
+  font-size: 13.5px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ctx-place .icon-button {
+  margin: -4px -6px -4px auto;
+}
+.ctx-path {
+  margin: 4px 0 0 24px;
+  overflow: hidden;
+  color: var(--ink-3);
+  font-family: var(--mono);
+  font-size: 11.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ctx-note {
+  margin: 4px 0 0 24px;
+  color: var(--ink-3);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.ctx-note.is-error {
+  color: var(--danger);
+}
+.ctx-branch {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+  font-size: 12.5px;
+}
+.ctx-branch > .icon {
+  width: 14px;
+  height: 14px;
+  margin: 0 1px;
+  color: var(--ink-3);
+}
+.ctx-branch code {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ink);
+  font-family: var(--mono);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ctx-branch-sync {
+  flex: none;
+  /* 兜底：同步文字再长也只占半行并省略，分支名不会被挤没。 */
+  max-width: 50%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  margin-left: auto;
+  color: var(--ink-3);
+  font-size: 11.5px;
+}
+.ctx-branch-sync.is-ahead {
+  color: var(--gate);
+}
+/* 变更汇总：和分支同一块底，左边一个 diff 图标，后面 +N 绿、−M 红。 */
+.ctx-changes {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  font-family: var(--mono);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+.ctx-changes > .icon {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  margin: 0 1px;
+  color: var(--ink-3);
+}
+.ctx-changes-count {
+  color: var(--ink-3);
+  font-size: 12px;
+}
+/* 可以点的那一种：整行是按钮，悬停时右边露出「查看改动」。 */
+.ctx-changes.is-link {
+  width: calc(100% + 12px);
+  margin: 4px -6px 0;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.ctx-changes.is-link:hover {
+  background: var(--hover);
+}
+.ctx-changes-go {
+  margin-left: auto;
+  color: var(--ink-3);
+  font-family: var(--ui);
+  font-size: 11.5px;
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+.ctx-changes.is-link:hover .ctx-changes-go,
+.ctx-changes.is-link:focus-visible .ctx-changes-go {
+  opacity: 1;
+}
+
+/* 上下文用量：左边占比、右边总数，一根分段条，下面每项一行。 */
+.ctx-usage-line {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  margin-bottom: 8px;
+  font-variant-numeric: tabular-nums;
+}
+.ctx-usage-line strong {
+  color: var(--ink);
+  font-family: var(--mono);
+  font-size: 15px;
+  font-weight: 600;
+}
+.ctx-usage-line span {
+  color: var(--ink-3);
+  font-size: 12px;
+}
+.ctx-usage-line .ctx-usage-total {
+  margin-left: auto;
+  font-family: var(--mono);
+}
+/* 分段之间留 2px 缝；小到看不见的分项也留一个小圆点，和下面的列表对得上。 */
+.ctx-bar {
+  display: flex;
+  height: 6px;
+  gap: 2px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--code-bg);
+}
+.ctx-bar i {
+  display: block;
+  min-width: 4px;
+  flex: none;
+  border-radius: 999px;
+}
+:is(.ctx-bar, .ctx-parts, .cv-tab) .is-system {
+  background: #5b84c4;
+}
+:is(.ctx-bar, .ctx-parts, .cv-tab) .is-tools {
+  background: #e08a3c;
+}
+:is(.ctx-bar, .ctx-parts, .cv-tab) .is-mcp {
+  background: #c4586b;
+}
+:is(.ctx-bar, .ctx-parts, .cv-tab) .is-skills {
+  background: #8b6cc4;
+}
+:is(.ctx-bar, .ctx-parts, .cv-tab) .is-memory {
+  background: #d4a72c;
+}
+:is(.ctx-bar, .ctx-parts, .cv-tab) .is-messages {
+  background: var(--accent);
+}
+.ctx-parts {
+  display: grid;
+  gap: 2px;
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.ctx-parts li {
+  display: block;
+}
+/* 每一行是一个按钮：整行可点，悬停有底色，点开看原文。 */
+.ctx-part {
+  display: grid;
+  width: calc(100% + 12px);
+  height: 24px;
+  grid-template-columns: 8px minmax(0, 1fr) auto 44px;
+  align-items: center;
+  gap: 10px;
+  margin: 0 -6px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-2);
+  font: inherit;
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+.ctx-part:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+/* 没传 onOpenPart 时只是一行字，不能点。 */
+.ctx-part.is-static {
+  cursor: default;
+}
+.ctx-part.is-static:hover {
+  background: transparent;
+  color: var(--ink-2);
+}
+.ctx-parts i {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+}
+.ctx-parts span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ctx-parts b {
+  color: var(--ink-3);
+  font-family: var(--mono);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 400;
+  text-align: right;
+}
+.ctx-parts b:last-child {
+  color: var(--ink);
+}
+/* 手动压缩：和设置页「恢复默认文案」一样的文字按钮，不抢进度条的注意力。 */
+.ctx-compact {
+  margin: 10px 0 0;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--accent);
+  font-size: 12px;
+  cursor: pointer;
+}
+.ctx-compact:hover:not(:disabled) {
+  text-decoration: underline;
+}
+.ctx-compact:disabled {
+  color: var(--ink-3);
+  cursor: default;
+}
+
+/*
+ * 上下文卡片底部的折叠区：Tools、MCP 和 Skills 各占一行，默认收起。
+ * 和上面隔一条线，标题比卡片标题轻一档。
+ * 键盘焦点描边用 base.css 里的 summary:focus-visible，鼠标点完不会一直亮着。
+ */
+.ctx-folds {
+  margin-top: 12px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.ctx-fold + .ctx-fold {
+  margin-top: 2px;
+}
+.ctx-fold-head {
+  display: flex;
+  height: 28px;
+  align-items: center;
+  gap: 6px;
+  margin: 0 -8px;
+  padding: 0 8px;
+  border-radius: 8px;
+  color: var(--ink-2);
+  font-size: 12.5px;
+  list-style: none;
+  cursor: pointer;
+}
+.ctx-fold-head::-webkit-details-marker {
+  display: none;
+}
+.ctx-fold-head:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+details[open] > .ctx-fold-head .ctx-caret {
+  transform: rotate(0);
+}
+
+/* 变更汇总里的增删：绿加红减。 */
+.ctx-add {
+  color: var(--ok);
+}
+.ctx-del {
+  color: var(--danger);
+}
+.ctx-more {
+  display: block;
+  width: calc(100% + 16px);
+  height: 28px;
+  margin: 0 -8px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink-3);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+.ctx-more:hover {
+  background: var(--hover);
+  color: var(--ink-2);
+}
+
+/* skill：字母方块 + 名字 + 一行说明，悬停看全文。 */
+.ctx-items {
+  display: grid;
+  /* 列宽封顶在卡片内宽：默认的 auto 列会被不换行的长说明撑开，说明被卡片边缘裁掉而不是显示省略号。 */
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ctx-item {
+  display: flex;
+  min-width: 0;
+  height: 30px;
+  align-items: center;
+  gap: 10px;
+  font-size: 12.5px;
+}
+.ctx-letter {
+  display: grid;
+  width: 22px;
+  height: 22px;
+  flex: none;
+  place-items: center;
+  border-radius: 6px;
+  background: var(--code-bg);
+  color: var(--ink-2);
+  font-family: var(--mono);
+  font-size: 11.5px;
+  text-transform: uppercase;
+}
+/* 名字优先完整显示，实在放不下才截；说明吃剩下的空间。 */
+.ctx-item-name {
+  min-width: 0;
+  flex: 0 1 auto;
+  overflow: hidden;
+  color: var(--ink);
+  font-family: var(--mono);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ctx-item-desc.is-warn {
+  color: var(--gate);
+}
+.ctx-item-desc {
+  min-width: 0;
+  flex: 1 1 0;
+  overflow: hidden;
+  color: var(--ink-3);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* skill 一行可以点开看 SKILL.md：整行可点、悬停有底色，和上面分项列表的悬停一个样子。 */
+.ctx-item.is-link {
+  width: calc(100% + 16px);
+  margin: 0 -8px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  font: inherit;
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+.ctx-item.is-link:hover {
+  background: var(--hover);
+}
+.ctx-item.is-link:hover .ctx-item-name {
+  color: var(--accent);
+}
+
+/* Tools：一排描边小标签。 */
+.ctx-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+/* 放进折叠区时收紧一点：这里只是清单，不需要比上面的分项更抢眼。 */
+.ctx-fold-body .ctx-chips {
+  margin: 2px 0 4px;
+  gap: 4px;
+}
+.ctx-chips code {
+  padding: 3px 9px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--ink-2);
+  font-family: var(--mono);
+  font-size: 11.5px;
+}
+
+/*
+ * 窗口窄（断点和 ContextPanel.tsx 的 NARROW_QUERY 一致）：卡片改成浮在对话上方，不挤正文；默认收起。
+ * 浮层本身不接鼠标，只有卡片接，卡片之间的空隙还能点到下面的对话。
+ */
+@media (max-width: 1279px) {
+  .context-panel {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 6;
+    width: var(--panel-width);
+    pointer-events: none;
+    transition: transform 200ms ease;
+  }
+  .context-panel-scroll {
+    padding-left: 16px;
+  }
+  /* 浮层压在对话上，阴影比常驻那列重一点，但仍要落在卡片间距之内。 */
+  .context-panel .ctx-card {
+    box-shadow: 0 2px 4px rgb(30 60 45 / 6%), 0 8px 18px -8px rgb(30 60 45 / 16%);
+    pointer-events: auto;
+  }
+  .is-panel-closed .context-panel {
+    width: var(--panel-width);
+    transform: translateX(100%);
+  }
+}

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">小黑</string>
+
+    <string name="setup_title">连接电脑上的小黑</string>
+    <string name="setup_help">在电脑上打开小黑：设置 → 手机，打开开关。那里会写着「监听中：http://100.x.x.x:8788」，把这个地址填在下面。手机上的 Tailscale 要开着。</string>
+    <string name="setup_hint">100.x.x.x:8788</string>
+    <string name="setup_connect">连接</string>
+
+    <string name="error_title">连不上电脑上的小黑</string>
+    <string name="error_help">电脑开着吗？小黑在运行吗？手机上的 Tailscale 开了吗？</string>
+    <string name="error_retry">重试</string>
+    <string name="error_change">换电脑地址</string>
+</resources>

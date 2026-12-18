@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 640" role="img">
+  <title>小黑 01-peek mono</title>
+  <rect width="640" height="640" fill="#ffffff"/>
+  <rect x="118" y="350" width="96" height="340" rx="48" fill="#1b2420" transform="rotate(6 166 360)"/>
+  <rect x="426" y="350" width="96" height="340" rx="48" fill="#1b2420" transform="rotate(-6 474 360)"/>
+  <rect x="190" y="320" width="260" height="420" rx="120" fill="#1b2420"/>
+  <circle cx="272" cy="452" r="24" fill="#ffffff"/>
+  <circle cx="368" cy="452" r="24" fill="#ffffff"/>
+</svg>

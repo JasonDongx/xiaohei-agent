@@ -1,0 +1,601 @@
+.sidebar {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+  border-right: 1px solid var(--line);
+  background: var(--side);
+  /*
+   * 树的横向只认一个值：--tree-indent 是分组名的左边缘，也是会话标题的左边缘
+   * （相对行的左边缘，树的 8px 左右内边距另算）。
+   * 照 Claude 客户端的平铺样式：分组名是一行浅灰小字加箭头，会话不缩进、不放图标、不显时间。
+   */
+  --tree-indent: 8px;
+}
+/*
+ * 高度与 trafficLightPosition（y: 22）对齐：左边是红绿灯，右边放「搜索 / 自由对话 / 新建」三个按钮，
+ * 中间的空白仍然可以拖窗口。
+ */
+.sidebar-titlebar {
+  display: flex;
+  height: 56px;
+  min-height: 56px;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 0 10px;
+  -webkit-app-region: drag;
+}
+/* macOS 的灯排到 x=78（跟着缩放会变），和「展开侧边栏」按钮一样让到 92，免得按钮压到灯上；其它平台没有灯。 */
+.app-shell.is-mac .sidebar-titlebar {
+  padding-left: 92px;
+}
+.sidebar-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  -webkit-app-region: no-drag;
+}
+/*
+ * 搜索行就在按钮正下方，开着一眼看得见：按钮只把图标压深一档，不再填一块底色，
+ * 免得顶栏里像多出一个选中态。
+ */
+.sidebar-actions .icon-button[aria-expanded='true'] {
+  background: transparent;
+  color: var(--ink);
+}
+/* 搜索平时收着；点按钮或按 ⌘K 才在顶栏下面展开一行。 */
+.sidebar-search {
+  flex: none;
+  padding: 0 10px 8px;
+  animation: sidebar-search-in 120ms ease-out;
+}
+@keyframes sidebar-search-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+.session-search {
+  position: relative;
+  display: block;
+}
+.session-search .icon {
+  position: absolute;
+  top: 9px;
+  left: 9px;
+  width: 14px;
+  height: 14px;
+  color: var(--ink-3);
+  pointer-events: none;
+}
+.session-search input {
+  width: 100%;
+  height: 32px;
+  padding: 0 12px 0 29px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  outline: 0;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 13px;
+  -webkit-appearance: none;
+  appearance: none;
+}
+.session-search input:focus {
+  border-color: var(--focus);
+}
+.session-search input::placeholder {
+  color: var(--ink-3);
+}
+.session-search input::-webkit-search-cancel-button {
+  display: none;
+}
+/* 三个按钮里只有「新建会话」填色，尺寸和旁边两个 .icon-button 一致（28px），一眼分得出主次。 */
+.new-session {
+  display: grid;
+  width: 28px;
+  height: 28px;
+  flex: none;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  cursor: pointer;
+}
+.new-session:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+/*
+ * 会话列表直接顶到顶栏（搜索展开时是搜索行）下面：切换分组方式挪进了组名的右键菜单，不再单独占一行表头。
+ */
+.session-tree {
+  min-height: 0;
+  flex: 1;
+  padding: 0 8px 12px;
+  overflow-y: auto;
+}
+/* 分组之间空得宽一点：分组名已经很轻了，靠留白把一组组分开。 */
+.session-group + .session-group {
+  margin-top: 14px;
+}
+/* 「新建会话」绝对定位在行尾，定位基准是这一行。分组头没有悬停底色，只把字变深。 */
+.session-group-head {
+  position: relative;
+  display: flex;
+  height: 30px;
+  align-items: center;
+}
+.session-group-toggle {
+  display: flex;
+  min-width: 0;
+  height: 30px;
+  flex: 1;
+  align-items: center;
+  gap: 4px;
+  /* 右边留出仓库 logo 和悬停时冒出来的「新建会话」的位置，分组名的省略号不钻到它们下面。 */
+  padding: 0 56px 0 var(--tree-indent);
+  border: 0;
+  background: transparent;
+  color: var(--ink-3);
+  cursor: pointer;
+  text-align: left;
+}
+.session-group-head:hover .session-group-toggle,
+.session-group-head.is-current .session-group-toggle {
+  color: var(--ink-2);
+}
+/* 分组名比会话标题小一号、颜色浅两级：读起来是标签，不像又一条会话。 */
+.session-group-toggle strong {
+  overflow: hidden;
+  font-size: 12px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* 箭头常驻在分组名后面，和字同色；折起来时朝右。 */
+.session-group-toggle .session-group-caret {
+  width: 12px;
+  height: 12px;
+  transition: transform 150ms ease;
+}
+.session-group.is-closed .session-group-caret {
+  transform: rotate(-90deg);
+}
+/* 「新建会话」平时不露，悬停时出现在行尾，和会话行的「…」同一列。只有按仓库分组时有它。 */
+.session-group-new {
+  position: absolute;
+  top: 50%;
+  right: 4px;
+  margin-top: -12px;
+  opacity: 0;
+}
+/*
+ * 查看仓库代码：和「新建会话」一样平时不露，悬停时出现在「+」左边。
+ * 代码图标不跟仓库图片走，所有仓库用同一枚；键盘聚焦到它时也得露出来。
+ */
+.session-group-code {
+  position: absolute;
+  top: 50%;
+  right: 28px;
+  margin-top: -12px;
+  color: var(--ink-3);
+  opacity: 0;
+}
+.session-group-head:hover .session-group-code,
+.session-group-code:focus-visible {
+  opacity: 1;
+  color: var(--ink-2);
+}
+.session-group-head:hover .session-group-new,
+.session-group-new:focus-visible {
+  opacity: 1;
+}
+.session-group.is-closed .session-group-list {
+  display: none;
+}
+/* 会话行：标题和分组名同一列，行尾只放状态，悬停时让位给「…」。 */
+.session-row {
+  position: relative;
+  display: flex;
+  height: 32px;
+  align-items: center;
+  border-radius: 8px;
+}
+.session-row + .session-row {
+  margin-top: 1px;
+}
+.session-row:hover {
+  background: var(--hover);
+}
+/* 悬停色和选中色很接近：选中的那条靠底色加标题半粗分，不加左侧色条。 */
+.session-row.is-active {
+  background: var(--active);
+}
+.session-select {
+  display: flex;
+  min-width: 0;
+  height: 32px;
+  flex: 1;
+  align-items: center;
+  padding: 0 4px 0 var(--tree-indent);
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  cursor: pointer;
+  text-align: left;
+}
+.session-select .session-title {
+  overflow: hidden;
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* 按时间 / 状态分组时行里多一行「属于哪个组」：标题在上，组名在下，行高从 32px 撑到 42px。 */
+.session-lines {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+}
+.session-line {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+}
+.session-row.has-owner,
+.session-row.has-owner .session-select {
+  height: 42px;
+}
+/* 组名和上面的分组名一样是「标签」质感：小一号、浅两级，不抢标题的注意力。 */
+.session-owner {
+  margin-top: 2px;
+  overflow: hidden;
+  color: var(--ink-3);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* 搜索时第二行显命中的提问：命中的词垫一层浅底色，一眼看到这条为什么列出来。 */
+.session-hit mark {
+  padding: 0 1px;
+  border-radius: 3px;
+  color: inherit;
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+}
+.session-row.is-active .session-select .session-title {
+  font-weight: 500;
+}
+/* 导航行：前面一枚页面图标，后面是页面名；高亮、悬停和会话行同一套。 */
+.nav-row .session-select {
+  gap: 6px;
+}
+.nav-icon {
+  display: grid;
+  width: 16px;
+  height: 16px;
+  flex: none;
+  color: var(--ink-3);
+  place-items: center;
+}
+.nav-icon .icon {
+  width: 14px;
+  height: 14px;
+}
+.nav-row.is-active .nav-icon {
+  color: var(--ink-2);
+}
+/* 分叉出来的会话：标题前一个小分支图标，同标题的两条靠它和悬停提示分得清。 */
+.session-fork {
+  display: grid;
+  width: 13px;
+  height: 13px;
+  flex: none;
+  margin-right: 5px;
+  color: var(--ink-3);
+  place-items: center;
+}
+.session-fork .icon {
+  width: 12px;
+  height: 12px;
+}
+/*
+ * 行尾的状态：运行中绿点、等确认琥珀点、做完没看的对勾、失败的叹号，以及上次任务被中断的叹号。
+ * 中心和悬停时出来的「…」对齐：「…」24px 宽、右边留 4px，中心离行尾 16px。
+ */
+.session-live {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  margin-right: 13px;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: pulse 1.6s ease-in-out infinite;
+}
+/* 和顶栏一样：等确认时换琥珀色、不再闪。 */
+.session-live.is-waiting {
+  background: var(--gate);
+  animation: none;
+}
+/* 跑完还没点开看过：一个静止的对勾（跑着的点会呼吸，静止的对勾一眼就能区分）。 */
+.session-done,
+.session-interrupted {
+  display: grid;
+  flex: none;
+  margin-right: 10px;
+  place-items: center;
+  color: var(--accent);
+}
+.session-done .icon,
+.session-interrupted .icon {
+  width: 13px;
+  height: 13px;
+  stroke-width: 2.4;
+}
+/* 这一轮没成功：同一个位置换成红色，点进去看原因。 */
+.session-done.is-failed {
+  color: var(--danger);
+}
+/* 上次的任务没跑完就退出了：用提醒色，和「跑完了」的绿、和「没成功」的红都分开。 */
+.session-interrupted {
+  color: var(--gate);
+}
+/* 行尾只有一个「…」：改名 / 置顶 / 归档 / 删除都收在它弹出的菜单里（右键也能弹）。 */
+.session-action {
+  display: none;
+}
+.session-more {
+  margin-right: 4px;
+}
+/* 键盘移进来时也露出按钮；鼠标点过的行不算（:focus-visible），否则点过的行会一直挂着按钮。 */
+.session-row:hover .session-live,
+.session-row:hover .session-done,
+.session-row:hover .session-interrupted,
+.session-row:has(:focus-visible) .session-live,
+.session-row:has(:focus-visible) .session-done,
+.session-row:has(:focus-visible) .session-interrupted {
+  display: none;
+}
+/* 悬停、键盘聚焦、菜单开着的时候露出按钮；选中的那行不露（它靠右键出菜单），行尾照旧显状态。 */
+.session-row:hover .session-action,
+.session-row:has(:focus-visible) .session-action,
+.session-row.is-menu-open:not(.is-active) .session-action {
+  display: grid;
+}
+/* 行操作菜单：挂在 body 上，坐标由脚本算。 */
+.session-menu {
+  position: fixed;
+  z-index: 50;
+  display: flex;
+  min-width: 148px;
+  flex-direction: column;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: var(--shadow-pop);
+}
+.session-menu-item {
+  display: flex;
+  height: 30px;
+  align-items: center;
+  gap: 8px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink);
+  cursor: pointer;
+  font-size: 13px;
+  text-align: left;
+  white-space: nowrap;
+}
+.session-menu-item:hover:not(:disabled),
+.session-menu-item:focus-visible:not(:disabled) {
+  background: var(--hover);
+}
+.session-menu-item:disabled {
+  color: var(--ink-3);
+  cursor: default;
+}
+.session-menu-item .icon {
+  width: 14px;
+  height: 14px;
+  color: var(--ink-2);
+}
+.session-menu-item.is-danger,
+.session-menu-item.is-danger .icon {
+  color: var(--danger);
+}
+.session-menu-item:disabled .icon {
+  color: var(--ink-3);
+}
+/* 没有图标的项（分组方式里没选中的）留一个同样宽的空位，文字不跟着对勾左右跳。 */
+.session-menu-spacer {
+  width: 14px;
+  flex: none;
+}
+.session-menu-item[aria-checked='true'] .icon {
+  color: var(--accent);
+}
+/* 带子菜单的条目（「分组方式」）：子菜单绝对定位挂在它右边，鼠标从父项移进去不会断。 */
+.session-menu-group {
+  position: relative;
+}
+/* 子菜单开着时父项也有底色，一样指得出现在停在哪一层。 */
+.session-menu-item.is-open {
+  background: var(--hover);
+}
+/* 父项行尾的箭头：指进子菜单。 */
+.session-menu-item .session-menu-caret {
+  width: 12px;
+  height: 12px;
+  margin-left: auto;
+  color: var(--ink-3);
+}
+/* 父菜单自己有 4px 内边距，往上挪 5px 让子菜单第一条和父项对齐。 */
+.session-menu.is-submenu {
+  position: absolute;
+  top: -5px;
+  left: calc(100% + 4px);
+  min-width: 96px;
+}
+/* 和子菜单之间那 4px 缝用透明的桥接上，鼠标穿过去时不能算移出父项。 */
+.session-menu-group::after {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 100%;
+  width: 4px;
+  content: '';
+}
+/* 改名时整行换成输入框：框的左边贴着行的左边缘，1px 边框加 7px 内边距，里面文字和会话标题对齐。 */
+.session-rename {
+  min-width: 0;
+  height: 26px;
+  flex: 1;
+  margin: 0 4px 0 0;
+  padding: 0 7px;
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  outline: none;
+}
+/* 「再显示」和「收起」并排一行：前者占满剩下的宽度，文字和会话标题同一列。 */
+.session-group-pager {
+  display: flex;
+  gap: 2px;
+}
+.session-group-more {
+  min-width: 0;
+  height: 28px;
+  flex: 1 1 auto;
+  padding: 0 10px 0 var(--tree-indent);
+  overflow: hidden;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink-3);
+  cursor: pointer;
+  font-size: 12px;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* 跟在「再显示」后面的「收起」只占自己的宽度、贴在行尾；单独一个时照常和标题对齐。 */
+.session-group-more + .session-group-more {
+  flex: none;
+  padding: 0 10px;
+}
+.session-group-more:hover {
+  background: var(--hover);
+  color: var(--ink-2);
+}
+.empty-group,
+.no-results {
+  margin: 4px 10px 6px var(--tree-indent);
+  color: var(--ink-3);
+  font-size: 12px;
+}
+.no-results {
+  margin: 14px 10px;
+}
+/* 底部：品牌 + 浏览器 / 记忆 / 定时 / 设置。 */
+.sidebar-footer {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  padding: 8px 10px 12px 18px;
+  border-top: 1px solid var(--line);
+}
+/* 左下角按钮上的小数字（记忆页里等着决定的提议）。 */
+.sidebar-badged {
+  position: relative;
+}
+.sidebar-badge {
+  position: absolute;
+  top: 1px;
+  right: 0;
+  min-width: 14px;
+  height: 14px;
+  box-sizing: border-box;
+  padding: 0 3px;
+  border: 1.5px solid var(--side);
+  border-radius: 7px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font: 600 9px/11px var(--mono);
+  text-align: center;
+}
+.sidebar-brand {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+}
+.sidebar-brand img {
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  object-fit: cover;
+}
+.sidebar-brand strong {
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+/* 开发时的预览才有的标记：一眼区分是不是打包好的应用。 */
+.sidebar-preview {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--active);
+  color: var(--ink-3);
+  font-size: 10px;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+/*
+ * 别的页面（没顶栏能放开关的那些）侧栏收起后左上角的「展开」按钮。
+ * 对话页不用它：开关在顶栏标题左边，收起后还在原地。
+ * macOS 的三个红绿灯从 x=14 排到 78，按钮挂在它右边；其它平台没有灯，贴着角落放。
+ * 注意 Electron 的拖拽区不认 CSS 定位：这个 fixed 按钮如果压在拖拽区（顶栏）上，点不到。
+ */
+.sidebar-reveal {
+  position: fixed;
+  top: 14px;
+  left: 12px;
+  z-index: 25;
+  display: grid;
+  width: 28px;
+  height: 28px;
+  place-items: center;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ink-2);
+  -webkit-app-region: no-drag;
+}
+.sidebar-reveal:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+/* 对话页顶栏左边的开关（收起 / 展开同一个按钮）：收起时让出红绿灯，落在原来那枚右的位置。 */
+.app-shell.is-sidebar-collapsed .content-header {
+  /* 开关有 margin-left: -6，给 18 才落在 x=12；非 mac 没有红绿灯。 */
+  padding-left: 18px;
+}
+.app-shell.is-sidebar-collapsed.is-mac .sidebar-reveal {
+  left: 92px;
+}
+.app-shell.is-sidebar-collapsed.is-mac .content-header {
+  /* 让到红绿灯右边：开关落在 x=92，和原来 fixed 那枚的位置一样。 */
+  padding-left: 98px;
+}

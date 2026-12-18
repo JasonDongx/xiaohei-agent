@@ -1,0 +1,55 @@
+/* 大图浮层：背后压暗，图完整放进去，不裁切。输入框和对话流里的图共用。 */
+.image-lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  /* 单格就是整块可视区，img 的 max-width/max-height:100% 才能把大图缩进来。 */
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  padding: 48px;
+  background: rgb(14 22 18 / 78%);
+  cursor: zoom-out;
+  place-items: center;
+}
+.image-lightbox img {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+  border-radius: 8px;
+  background: var(--surface);
+  box-shadow: 0 12px 48px rgb(0 0 0 / 38%);
+  cursor: default;
+  object-fit: contain;
+}
+.image-lightbox-close {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  display: grid;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: rgb(255 255 255 / 16%);
+  color: #fff;
+  cursor: pointer;
+  place-items: center;
+}
+.image-lightbox-close:hover {
+  background: rgb(255 255 255 / 28%);
+}
+.image-lightbox-close .icon {
+  width: 15px;
+  height: 15px;
+}
+.image-lightbox-hint {
+  position: absolute;
+  bottom: 16px;
+  left: 0;
+  right: 0;
+  margin: 0;
+  color: rgb(255 255 255 / 62%);
+  font-size: 12px;
+  text-align: center;
+}

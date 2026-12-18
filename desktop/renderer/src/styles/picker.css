@@ -1,0 +1,127 @@
+/* 自绘下拉（Picker.tsx）：菜单挂在 body 上，坐标由脚本算；外观和会话行菜单一致。按钮样式由调用方给。 */
+.picker-menu {
+  position: fixed;
+  z-index: 60;
+  display: flex;
+  min-width: 180px;
+  max-width: 320px;
+  max-height: 360px;
+  flex-direction: column;
+  gap: 1px;
+  padding: 4px;
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: var(--shadow-pop);
+}
+
+.picker-item {
+  display: flex;
+  min-height: 30px;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink);
+  cursor: pointer;
+  font-size: 13px;
+  line-height: 18px;
+  text-align: left;
+}
+
+.picker-item:hover {
+  background: var(--hover);
+}
+
+/* 键盘走到的那项用实一点的底色，代替全局的外描边（描边会压到相邻项上）。 */
+.picker-item:focus-visible {
+  outline: none;
+  background: var(--active);
+}
+
+.picker-item > .icon {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  color: var(--ink-2);
+}
+
+.picker-item-text {
+  display: flex;
+  min-width: 0;
+  flex: 1 1 auto;
+  flex-direction: column;
+}
+
+.picker-item-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.picker-item-hint {
+  color: var(--ink-3);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.picker-item > .picker-check {
+  color: var(--accent);
+  stroke-width: 2.2;
+}
+
+.picker-item.is-action {
+  color: var(--ink-2);
+}
+
+.picker-separator {
+  height: 1px;
+  flex: none;
+  margin: 3px 4px;
+  background: var(--line);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .picker-menu {
+    animation: picker-up 120ms ease-out;
+  }
+  .picker-menu.is-below {
+    animation-name: picker-down;
+  }
+}
+
+@keyframes picker-up {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+
+@keyframes picker-down {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+
+/* 代码配色菜单里的小色块：底色上四条语法色。 */
+.picker-swatch {
+  display: flex;
+  width: 30px;
+  height: 20px;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  border-radius: 5px;
+  box-shadow: inset 0 0 0 1px rgb(0 0 0 / 10%);
+}
+.picker-swatch i {
+  width: 3px;
+  height: 10px;
+  border-radius: 1px;
+}

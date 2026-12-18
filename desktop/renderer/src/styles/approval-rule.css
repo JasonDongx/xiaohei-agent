@@ -1,0 +1,126 @@
+/*
+ * 命令白名单。
+ * 上半部分是确认卡片上点「以后都允许」后展开的规则表单（对话里的闸门和待确认浮层共用），
+ * 下半部分是设置页「命令白名单」小节的列表。卡片、按钮沿用 settings-* 和 approval-button。
+ */
+
+.rule-form {
+  display: grid;
+  gap: 6px;
+  margin-top: 12px;
+}
+
+.rule-label {
+  color: var(--ink-2);
+  font-size: 12.5px;
+}
+
+.rule-input {
+  box-sizing: border-box;
+  width: 100%;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--code-bg);
+  color: var(--code-ink);
+  font-family: var(--mono);
+  font-size: calc(12px * var(--code-scale, 1));
+}
+
+.rule-input:focus-visible {
+  border-color: var(--accent);
+  outline: none;
+}
+
+.rule-input:disabled {
+  opacity: 0.6;
+}
+
+.rule-hint {
+  margin: 0;
+  color: var(--ink-3);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.rule-hint code,
+#settings-rules code {
+  padding: 0 4px;
+  border-radius: 4px;
+  background: var(--code-bg);
+  color: var(--code-ink);
+  font-family: var(--mono);
+}
+
+.rule-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.inbox-card .rule-actions {
+  gap: 6px;
+}
+
+.inbox-card .rule-actions .approval-button {
+  height: 28px;
+  padding: 0 12px;
+  font-size: 12.5px;
+}
+
+/* ---- 设置页 ---- */
+
+.rule-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rule-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 12px 16px;
+}
+
+.rule-row + .rule-row {
+  border-top: 1px solid var(--line);
+}
+
+.rule-main {
+  display: grid;
+  min-width: 0;
+  gap: 4px;
+}
+
+.rule-pattern {
+  max-width: 100%;
+  justify-self: start;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: var(--code-bg);
+  color: var(--code-ink);
+  font-family: var(--mono);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+
+.rule-meta {
+  color: var(--ink-3);
+  font-size: 11.5px;
+}
+
+.rule-empty {
+  margin: 0;
+  padding: 14px 16px;
+  color: var(--ink-3);
+  font-size: 12.5px;
+  line-height: 1.7;
+}
+
+.rule-empty.is-bad {
+  color: var(--danger);
+}

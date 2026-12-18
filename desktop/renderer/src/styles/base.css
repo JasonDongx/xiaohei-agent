@@ -1,0 +1,313 @@
+:root {
+  /*
+   * 方案 C+ · 工序轨。薄荷工作台的色系，灰阶只用 ink / ink-2 / ink-3 三级。
+   * 字体规则：机器产出的（路径、命令、数字、耗时、快捷键）用 --mono，人说的话用 --ui。
+   */
+  --bg: #fcfdfc;
+  --side: #eef3ef;
+  --surface: #ffffff;
+  --hover: rgb(30 70 50 / 5.5%);
+  --active: #e0ebe4;
+  --ink: #1b2420;
+  --ink-2: #596661;
+  --ink-3: #8a948e;
+  --line: #dde6df;
+  /* 工序轨的轨线。 */
+  --rail: #cfdcd3;
+  --accent: #2a6f4d;
+  --accent-hover: #245f42;
+  --accent-soft: #e2efe6;
+  /* 压在 accent / ink 底色上的字：暗色下底色反过来亮起来，字要跟着换深色。 */
+  --accent-ink: #fff;
+  --ink-contrast: #fff;
+  --user-bubble: #edf4ef;
+  --code-bg: #f3f7f4;
+  --code-ink: #44514a;
+  /* 闸门（等确认）的琥珀色。 */
+  --gate: #a8690f;
+  --gate-soft: #fdf6e7;
+  --gate-line: #ecd6a6;
+  --gate-tag: #f3e4bf;
+  --danger: #b04a4a;
+  --danger-soft: #fbefee;
+  --shadow: 0 1px 2px rgb(30 60 45 / 4%), 0 6px 20px rgb(30 60 45 / 6%);
+  /* 下面这些到处都在用，抽成变量：暗色模式下一起换，不用在每个文件里各写一遍。 */
+  --focus: rgb(42 111 77 / 45%);
+  --shadow-pop: 0 12px 32px rgb(30 60 45 / 13%), 0 2px 6px rgb(30 60 45 / 7%);
+  --shadow-panel: 0 1px 2px rgb(30 60 45 / 4%), 0 4px 12px -4px rgb(30 60 45 / 9%);
+  --shadow-drawer: -12px 0 36px rgb(30 60 45 / 10%);
+  --danger-line: #efc9c6;
+  --danger-wash: #fdf3f2;
+  --ok: #2f7d4d;
+  --ok-soft: #e3f3e8;
+  --ok-ink: #1f6b3f;
+  --scrim: rgb(27 36 32 / 22%);
+  --toggle-off: #cdd6d0;
+  --halo: rgb(226 239 230 / 90%);
+  --thumb: rgb(30 70 50 / 14%);
+  --thumb-hover: rgb(30 70 50 / 28%);
+  --thumb-active: rgb(30 70 50 / 38%);
+  /* 小窗口保持 760，窗口变宽时跟着放宽，最宽 960。 */
+  --content-width: clamp(760px, 58vw, 960px);
+  /* 侧栏宽度。 */
+  --sidebar-width: 260px;
+  --ui: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif;
+  --mono: "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+  /* 对话正文的字体。默认跟界面一样；设置里选了衬线体后，由 App 在根节点上覆盖。 */
+  --prose: var(--ui);
+
+  color: var(--ink);
+  background: var(--bg);
+  font-family: var(--ui);
+  font-size: 13px;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+}
+
+body {
+  min-width: 760px;
+  background: var(--bg);
+}
+
+button,
+textarea,
+input,
+select {
+  font: inherit;
+}
+
+button:focus-visible,
+textarea:focus-visible,
+input:focus-visible,
+select:focus-visible,
+summary:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+kbd {
+  font-family: var(--mono);
+  font-size: 11.5px;
+}
+
+button:disabled,
+select:disabled {
+  cursor: default;
+  opacity: 0.44;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/*
+ * 滚动条：系统那套又宽又白，压在这套薄荷色界面上很扎眼，这里统一接管。
+ * 轨道透明，滑块是 4px 的圆头细条（靠透明边框收窄），贴着滚动条右侧，视觉上紧贴窗口边。
+ * 平时滑块也透明，只在滚动时（scroll-visibility.ts 加上 is-scrolling）或悬停在它上面时上色。
+ * 只改颜色不改宽度：显隐不会让正文左右跳。Chromium 不给滚动条做过渡动画，收起是直接消失。
+ */
+::-webkit-scrollbar {
+  width: 12px;
+  height: 12px;
+}
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  /* 只留左边 8px 透明：细条靠右，落在窗口最右边；透明的那块仍是滑块自己的区域，hover 和拖拽都不变。 */
+  border: 0;
+  border-left: 8px solid transparent;
+  border-radius: 999px;
+  background-color: transparent;
+  background-clip: content-box;
+}
+/* 横向的（代码块、宽表格）不受影响，上下还是各留 4px，细条居中。 */
+::-webkit-scrollbar-thumb:horizontal {
+  border: 4px solid transparent;
+}
+.is-scrolling::-webkit-scrollbar-thumb {
+  background-color: var(--thumb);
+}
+::-webkit-scrollbar-thumb:hover {
+  background-color: var(--thumb-hover);
+}
+::-webkit-scrollbar-thumb:active {
+  background-color: var(--thumb-active);
+}
+
+.icon {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* 停止按钮是实心方块，其余图标都是线框。 */
+.icon.is-solid {
+  fill: currentColor;
+}
+
+.icon-button {
+  display: grid;
+  width: 28px;
+  height: 28px;
+  flex: none;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+
+.icon-button:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--ink);
+}
+.icon-button.is-small {
+  width: 24px;
+  height: 24px;
+}
+.icon-button.is-small .icon {
+  width: 14px;
+  height: 14px;
+}
+/* 当前打开的页面（浏览器 / 设置）。 */
+.icon-button.is-on {
+  background: var(--active);
+  color: var(--ink);
+}
+
+.scope-chip {
+  display: inline-flex;
+  min-width: 0;
+  height: 24px;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px;
+  border-radius: 6px;
+  background: var(--hover);
+  color: var(--ink-2);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.scope-chip .icon {
+  width: 13px;
+  height: 13px;
+}
+
+.app-shell {
+  display: grid;
+  width: 100%;
+  height: 100%;
+  grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
+  background: var(--bg);
+}
+/*
+ * 侧栏收起来（⌘B）：只剩一列，会话区顶到左边。
+ * 别写成 0 + 1fr：侧栏卸载、左侧 fixed 的按钮不占格，会话区会成为第一个入流的子元素，落进 0 宽的第一列。
+ */
+.app-shell.is-sidebar-collapsed {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.workspace-shell {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+}
+
+.workbench {
+  display: grid;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  /*
+   * 列宽必须显式封顶成 1fr：只写行模板的话，隐式列是 auto，会按子项的最小内容宽度撑开。
+   * 排队条里的消息是 nowrap，一条长消息就能把整列撑到几千像素，对话和输入框都被居中推到右边、溢出到右栏下面。
+   */
+  grid-template-rows: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.conversation-stage {
+  min-height: 0;
+  overflow-y: auto;
+  /*
+   * 滚动条只占右边 12px，左边用同样宽的 padding 补回来：正文和输入框还是同一条中线。
+   * 不用 stable both-edges——它在两端各留一份槽，滑块看着离窗口右边还有一截。
+   */
+  scrollbar-gutter: stable;
+  padding-left: 12px;
+  /* 滚动位置由 Conversation 自己管（贴底跟随）；浏览器的滚动锚定会在上方内容变高变矮时偷偷改 scrollTop。 */
+  overflow-anchor: none;
+}
+
+/* 空会话：欢迎语和输入框一起居中，开始对话后输入框回到底部。 */
+.workbench.is-empty {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding-bottom: 9vh;
+}
+
+.workbench.is-empty .conversation-stage {
+  flex: none;
+  /* 不滚动就没有右侧的槽，左边那份对齐用的 padding 也去掉。 */
+  overflow: visible;
+  padding-left: 0;
+}
+
+@keyframes dots {
+  0%,
+  70%,
+  100% {
+    opacity: 0.3;
+    transform: translateY(0);
+  }
+  35% {
+    opacity: 1;
+    transform: translateY(-3px);
+  }
+}
+
+@keyframes pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}

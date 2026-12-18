@@ -1,0 +1,325 @@
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { describe, it } from 'node:test';
+import { promisify } from 'node:util';
+import {
+  AppUpdateService,
+  candidateNodeBinDirs,
+  compareNodeVersions,
+  nodeToolsEnv,
+  parseAheadBehind,
+  parseBuiltApp,
+  parseCommitLog,
+  resolveNodeTools,
+  runProcess,
+  type NodeTools,
+  type RunCommand,
+  type RunResult,
+} from '../../desktop/app-update.ts';
+import type { AppUpdateProgress } from './protocol.ts';
+
+const execFileAsync = promisify(execFile);
+
+async function git(cwd: string, ...args: string[]): Promise<string> {
+  const { stdout } = await execFileAsync('git', ['-C', cwd, ...args], {
+    env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+  });
+  return stdout;
+}
+
+/** 建一个带 bare remote 和本地克隆的临时仓库，返回两边的路径。 */
+async function makeRepos(): Promise<{ root: string; remote: string; seed: string; local: string }> {
+  const root = await mkdtemp(path.join(tmpdir(), 'xiaohei-update-'));
+  const remote = path.join(root, 'remote.git');
+  const seed = path.join(root, 'seed');
+  const local = path.join(root, 'local');
+  await mkdir(remote);
+  await mkdir(seed);
+  await git(remote, 'init', '--bare', '-b', 'main');
+  await git(seed, 'init', '-b', 'main');
+  await git(seed, 'config', 'user.name', 'test');
+  await git(seed, 'config', 'user.email', 'test@example.com');
+  await git(seed, 'remote', 'add', 'origin', remote);
+  await writeFile(path.join(seed, 'README.md'), 'first\n');
+  await writeFile(
+    path.join(seed, 'package.json'),
+    `${JSON.stringify({ name: 'xiaohei-test', version: '0.0.0', scripts: { 'desktop:build': 'echo build', 'desktop:pack:app': 'echo pack' } })}\n`,
+  );
+  await mkdir(path.join(seed, 'scripts'));
+  await writeFile(path.join(seed, 'scripts', 'install-update.mjs'), '// test\n');
+  await git(seed, 'add', '.');
+  await git(seed, 'commit', '-m', 'init');
+  await git(seed, 'push', '-u', 'origin', 'main');
+  await execFileAsync('git', ['clone', remote, local], {
+    env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+  });
+  await git(local, 'config', 'user.name', 'test');
+  await git(local, 'config', 'user.email', 'test@example.com');
+  // 已经装过依赖的仓库，不主动改 package.json 时不该跑 npm install
+  await mkdir(path.join(local, 'node_modules'));
+  return { root, remote, seed, local };
+}
+
+const FAKE_TOOLS: NodeTools = { binDir: '/usr/bin', node: '/usr/bin/true', npm: '/usr/bin/npm' };
+
+function fakeRunner(npmCalls: string[][], builtApp: string): RunCommand {
+  return async (command, args, options): Promise<RunResult> => {
+    if (command === 'git') return await runProcess(command, args, options);
+    npmCalls.push(args);
+    if (args[0] === 'run' && args[1] === 'desktop:pack:app') {
+      return { stdout: `已打包：${builtApp}\nbuilt-app: ${builtApp}\n`, stderr: '' };
+    }
+    return { stdout: '', stderr: '' };
+  };
+}
+
+describe('app-update 解析', () => {
+  it('rev-list 的领先/落后计数：左是本地独有，右是远端独有', () => {
+    assert.deepEqual(parseAheadBehind('0\t3\n'), { ahead: 0, behind: 3 });
+    assert.deepEqual(parseAheadBehind('2 0'), { ahead: 2, behind: 0 });
+    assert.throws(() => parseAheadBehind('oops'), /解析 git 提交计数失败/);
+  });
+
+  it('git log 每行 sha 和标题，标题里的 tab 保留', () => {
+    assert.deepEqual(parseCommitLog('abc1234\t修一下 bug\n\ndef5678\t带\ttab 的标题\n'), [
+      { sha: 'abc1234', subject: '修一下 bug' },
+      { sha: 'def5678', subject: '带\ttab 的标题' },
+    ]);
+  });
+
+  it('从打包输出里找 built-app 行', () => {
+    assert.equal(parseBuiltApp('已打包：/x/小黑.app\nbuilt-app: /x/小黑.app\n'), '/x/小黑.app');
+    assert.equal(parseBuiltApp('没有这一行'), undefined);
+  });
+
+  it('nvm 候选目录优先 alias/default 指向的版本，其次从新到旧', async () => {
+    const home = await mkdtemp(path.join(tmpdir(), 'xiaohei-home-'));
+    try {
+      for (const version of ['v20.11.1', 'v24.15.0', 'v22.1.0']) {
+        await mkdir(path.join(home, '.nvm', 'versions', 'node', version, 'bin'), { recursive: true });
+      }
+      await mkdir(path.join(home, '.nvm', 'alias'), { recursive: true });
+      await writeFile(path.join(home, '.nvm', 'alias', 'default'), '24\n');
+      const dirs = candidateNodeBinDirs({ PATH: '/usr/bin:/bin' }, home, 'linux');
+      assert.deepEqual(dirs.slice(0, 5), [
+        '/usr/bin',
+        '/bin',
+        path.join(home, '.nvm', 'versions', 'node', 'v24.15.0', 'bin'),
+        path.join(home, '.nvm', 'versions', 'node', 'v22.1.0', 'bin'),
+        path.join(home, '.nvm', 'versions', 'node', 'v20.11.1', 'bin'),
+      ]);
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+
+  it('Windows 候选目录：PATH 外加 Program Files\\nodejs、Volta、NVM_SYMLINK', () => {
+    const dirs = candidateNodeBinDirs(
+      {
+        Path: 'C:\\Windows;C:\\tools',
+        ProgramFiles: 'C:\\Program Files',
+        LOCALAPPDATA: 'C:\\Users\\x\\AppData\\Local',
+        NVM_SYMLINK: 'C:\\nvm4w',
+      },
+      'C:\\Users\\x',
+      'win32',
+    );
+    assert.deepEqual(dirs.slice(0, 3), ['C:\\Windows', 'C:\\tools', 'C:\\Program Files\\nodejs']);
+    assert.ok(dirs.includes(path.win32.join('C:\\Users\\x\\AppData\\Local', 'Volta', 'bin')));
+    assert.ok(dirs.includes('C:\\nvm4w'));
+  });
+
+  it('版本号按数字比，不当字符串比', () => {
+    assert.ok(compareNodeVersions('v24.15.0', 'v24.9.9') > 0);
+    assert.ok(compareNodeVersions('v20.11.1', 'v24.15.0') < 0);
+    assert.equal(compareNodeVersions('v24.15.0', '24.15.0'), 0);
+  });
+
+  it('resolveNodeTools 跳过缺 npm 的目录，并给 PATH 前置 node 目录', async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'xiaohei-tools-'));
+    try {
+      const onlyNode = path.join(root, 'only-node');
+      const both = path.join(root, 'both');
+      await mkdir(onlyNode);
+      await mkdir(both);
+      await writeFile(path.join(onlyNode, 'node'), '#!/bin/sh\n');
+      for (const name of ['node', 'npm']) {
+        const file = path.join(both, name);
+        await writeFile(file, '#!/bin/sh\n');
+        await chmod(file, 0o755);
+      }
+      await chmod(path.join(onlyNode, 'node'), 0o755);
+      const found = await resolveNodeTools({
+        env: { PATH: `${onlyNode}${path.delimiter}${both}`, SHELL: '' },
+        home: root,
+        shellFallback: false,
+        platform: 'linux',
+      });
+      assert.deepEqual(found, { binDir: both, node: path.join(both, 'node'), npm: path.join(both, 'npm') });
+      const env = nodeToolsEnv(found, { PATH: '/usr/bin' });
+      assert.equal(env.PATH, `${both}${path.delimiter}/usr/bin`);
+      assert.equal(env.NO_COLOR, '1');
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('AppUpdateService', () => {
+  it('检查落后提交、脏工作区拒绝更新、停手后拉取并构建打包', async () => {
+    const repos = await makeRepos();
+    const userData = await mkdtemp(path.join(tmpdir(), 'xiaohei-userdata-'));
+    const builtApp = await mkdtemp(path.join(tmpdir(), 'xiaohei-built-'));
+    try {
+      const npmCalls: string[][] = [];
+      const service = new AppUpdateService({
+        userDataDir: userData,
+        packaged: true,
+        defaultRepoPath: repos.local,
+        installPath: path.join(repos.root, 'Applications', '小黑.app'),
+        pid: process.pid,
+        run: fakeRunner(npmCalls, builtApp),
+        nodeTools: async () => FAKE_TOOLS,
+        now: () => new Date('2026-12-22T10:00:00.000Z'),
+      });
+
+      const initial = await service.view();
+      assert.equal(initial.repoValid, true);
+      assert.equal(initial.branch, 'main');
+      assert.equal(initial.packaged, true);
+
+      const clean = await service.check();
+      assert.equal(clean.behind, 0);
+      assert.equal(clean.ahead, 0);
+      assert.equal(clean.dirty, false);
+      assert.equal(clean.upstream, 'origin/main');
+
+      // 远端来了一个新提交
+      await writeFile(path.join(repos.seed, 'feature.txt'), 'new\n');
+      await git(repos.seed, 'add', '.');
+      await git(repos.seed, 'commit', '-m', '加一个新功能');
+      await git(repos.seed, 'push', 'origin', 'main');
+
+      const checked = await service.check();
+      assert.equal(checked.behind, 1);
+      assert.equal(checked.commits.length, 1);
+      assert.equal(checked.commits[0]?.subject, '加一个新功能');
+      assert.equal(checked.dirty, false);
+
+      // 工作区有没提交的文件：检查能看出来，更新会被拒绝，并留下失败记录
+      await writeFile(path.join(repos.local, 'scratch.txt'), 'wip\n');
+      const dirty = await service.check();
+      assert.equal(dirty.dirty, true);
+      assert.equal(dirty.dirtyFiles, 1);
+      await assert.rejects(service.prepare(() => undefined), /还有 1 个文件没提交/);
+      const afterFail = await service.view();
+      assert.equal(afterFail.lastUpdate?.status, 'failed');
+      assert.match(afterFail.lastUpdate?.message ?? '', /没提交/);
+      await rm(path.join(repos.local, 'scratch.txt'));
+
+      // 再准备：拉代码、跳过依赖、构建、打包
+      const progress: AppUpdateProgress[] = [];
+      const prepared = await service.prepare((event) => progress.push(event));
+      assert.equal(prepared.pulled, 1);
+      assert.equal(prepared.builtApp, builtApp);
+      assert.equal(prepared.commit.length, 7);
+      assert.deepEqual(
+        progress.map((event) => `${event.phase}:${event.state}`),
+        ['pull:running', 'pull:done', 'deps:skipped', 'build:running', 'build:done', 'pack:running', 'pack:done'],
+      );
+      assert.deepEqual(npmCalls, [
+        ['run', 'desktop:build'],
+        ['run', 'desktop:pack:app', '--', '--no-install'],
+      ]);
+      // 本地确实拉到了那个提交
+      assert.equal((await git(repos.local, 'rev-parse', '--short', 'HEAD')).trim(), prepared.commit);
+
+      // 安装前要在仓库里有安装脚本；用 /usr/bin/true 顶替 node，只验证启动成功
+      await service.install();
+      await assert.rejects(service.install(), /还没有准备好的版本/);
+    } finally {
+      await rm(repos.root, { recursive: true, force: true });
+      await rm(userData, { recursive: true, force: true });
+      await rm(builtApp, { recursive: true, force: true });
+    }
+  });
+
+  it('package.json 变了才跑 npm install', async () => {
+    const repos = await makeRepos();
+    const userData = await mkdtemp(path.join(tmpdir(), 'xiaohei-userdata-'));
+    const builtApp = await mkdtemp(path.join(tmpdir(), 'xiaohei-built-'));
+    try {
+      const npmCalls: string[][] = [];
+      const service = new AppUpdateService({
+        userDataDir: userData,
+        packaged: true,
+        defaultRepoPath: repos.local,
+        run: fakeRunner(npmCalls, builtApp),
+        nodeTools: async () => FAKE_TOOLS,
+      });
+      await writeFile(
+        path.join(repos.seed, 'package.json'),
+        `${JSON.stringify({ name: 'xiaohei-test', version: '0.0.1', scripts: { 'desktop:build': 'echo build', 'desktop:pack:app': 'echo pack' } })}\n`,
+      );
+      await git(repos.seed, 'add', '.');
+      await git(repos.seed, 'commit', '-m', '加依赖');
+      await git(repos.seed, 'push', 'origin', 'main');
+      const progress: AppUpdateProgress[] = [];
+      await service.prepare((event) => progress.push(event));
+      assert.deepEqual(npmCalls[0], ['install', '--no-audit', '--no-fund']);
+      assert.ok(progress.some((event) => event.phase === 'deps' && event.state === 'done'));
+    } finally {
+      await rm(repos.root, { recursive: true, force: true });
+      await rm(userData, { recursive: true, force: true });
+      await rm(builtApp, { recursive: true, force: true });
+    }
+  });
+
+  it('开发模式不打包安装包，仓库路径填错给出原因', async () => {
+    const userData = await mkdtemp(path.join(tmpdir(), 'xiaohei-userdata-'));
+    try {
+      const service = new AppUpdateService({
+        userDataDir: userData,
+        packaged: false,
+        defaultRepoPath: path.join(userData, 'nope'),
+        run: async () => ({ stdout: '', stderr: '' }),
+        nodeTools: async () => FAKE_TOOLS,
+      });
+      const view = await service.view();
+      assert.equal(view.repoValid, false);
+      assert.match(view.repoProblem ?? '', /目录不存在/);
+      await assert.rejects(service.prepare(() => undefined), /开发模式不走安装包更新/);
+      await assert.rejects(service.setRepo('relative/path'), /绝对路径/);
+    } finally {
+      await rm(userData, { recursive: true, force: true });
+    }
+  });
+
+  it('不是小黑的仓库不跑构建，免得 npm 往上找到别的 package.json', async () => {
+    const repos = await makeRepos();
+    const userData = await mkdtemp(path.join(tmpdir(), 'xiaohei-userdata-'));
+    try {
+      // 把 package.json 从远端删掉，本地拉下来后 prepare 应该拒绝
+      await rm(path.join(repos.seed, 'package.json'));
+      await git(repos.seed, 'add', '-A');
+      await git(repos.seed, 'commit', '-m', '去掉构建脚本');
+      await git(repos.seed, 'push', 'origin', 'main');
+      const calls: string[][] = [];
+      const service = new AppUpdateService({
+        userDataDir: userData,
+        packaged: true,
+        defaultRepoPath: repos.local,
+        run: fakeRunner(calls, '/tmp/never'),
+        nodeTools: async () => FAKE_TOOLS,
+      });
+      await assert.rejects(service.prepare(() => undefined), /没有 desktop:build/);
+      assert.deepEqual(calls, []);
+    } finally {
+      await rm(repos.root, { recursive: true, force: true });
+      await rm(userData, { recursive: true, force: true });
+    }
+  });
+});

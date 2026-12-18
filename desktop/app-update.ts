@@ -1,0 +1,725 @@
+// 应用内检查更新：从本地仓库拉最新代码、重新构建并打包，退出后由独立进程替换安装包再重启
+// （macOS 换 /Applications/小黑.app，Windows 换当前 Xiaohei.exe 所在的目录）。
+// 不 import electron：路径和平台信息都从外面传，方便单测；git、npm、node 都走子进程。
+import { execFile, spawn } from 'node:child_process';
+import { constants as fsConstants, readdirSync, readFileSync } from 'node:fs';
+import { access, appendFile, mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { promisify } from 'node:util';
+import type {
+  AppUpdateCheck,
+  AppUpdateCommit,
+  AppUpdateLastResult,
+  AppUpdatePrepareResult,
+  AppUpdateProgress,
+  AppUpdateView,
+} from '../src/desktop/protocol.ts';
+
+const execFileAsync = promisify(execFile);
+
+/** 打包好的小黑在 macOS 固定装在这（和 scripts/pack-mac.ts 的 installPath 一致）。 */
+export const INSTALL_PATH = '/Applications/小黑.app';
+/** 安装时核对目标应用的 Bundle ID，防误删同名的别的应用。 */
+export const BUNDLE_ID = 'local.xiaohei.desktop';
+/** 输出最多留这么多字符，超了只留尾部；报错时给用户看的也是这一段。 */
+const OUTPUT_LIMIT = 16_000;
+
+/** 要替换的安装位置：macOS 是 /Applications/小黑.app，Windows 是当前运行的 Xiaohei.exe 所在目录。 */
+export function defaultInstallPath(platform: NodeJS.Platform = process.platform): string {
+  return platform === 'win32' ? path.dirname(process.execPath) : INSTALL_PATH;
+}
+
+/** 没设置仓库路径时，打包版默认去看这个仓库（开发机上的位置，设置里可以改）。 */
+export function defaultRepoPath(): string {
+  return path.join(os.homedir(), 'Code', 'testCode', 'xiaohei-agent2');
+}
+
+export type RunResult = { stdout: string; stderr: string };
+
+export type RunOptions = {
+  cwd?: string;
+  env?: NodeJS.ProcessEnv;
+  timeoutMs?: number;
+};
+
+export type RunCommand = (command: string, args: string[], options: RunOptions) => Promise<RunResult>;
+
+/** 跑一个外部命令，收 stdout/stderr（只留尾部）。退出码非 0 或超时都 reject，错误里带最后几行输出。 */
+/** 取环境变量：Windows 上 PATH / Path 大小写不敏感，先按原名找，找不到再忽略大小写找。 */
+function envValue(env: NodeJS.ProcessEnv, name: string): string | undefined {
+  const direct = env[name];
+  if (typeof direct === 'string') return direct;
+  const wanted = name.toLowerCase();
+  const hit = Object.keys(env).find((key) => key.toLowerCase() === wanted);
+  return hit ? env[hit] : undefined;
+}
+
+export const runProcess: RunCommand = (command, args, options = {}) =>
+  new Promise<RunResult>((resolve, reject) => {
+    // Windows 上 npm 是 npm.cmd，Node 不能直接 spawn 批处理，得经过 cmd；引号包住路径，防 Program Files 里的空格。
+    const batch = process.platform === 'win32' && /\.(cmd|bat)$/i.test(command);
+    const child = spawn(batch ? `"${command}"` : command, args, {
+      cwd: options.cwd,
+      env: options.env,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
+      ...(batch ? { shell: true } : {}),
+    });
+    let stdout = '';
+    let stderr = '';
+    let settled = false;
+    let timer: NodeJS.Timeout | undefined;
+    const label = [path.basename(command), ...args].join(' ');
+    const finish = (error?: Error) => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      if (error) reject(error);
+      else resolve({ stdout, stderr });
+    };
+    child.stdout?.on('data', (chunk: Buffer) => {
+      stdout = tail(stdout + chunk.toString('utf8'));
+    });
+    child.stderr?.on('data', (chunk: Buffer) => {
+      stderr = tail(stderr + chunk.toString('utf8'));
+    });
+    child.once('error', (error) => finish(new Error(`执行 ${path.basename(command)} 失败：${error.message}`)));
+    child.once('close', (code, signal) => {
+      if (code === 0) {
+        finish();
+        return;
+      }
+      const output = [stderr.trim(), stdout.trim()].filter(Boolean).join('\n');
+      const reason = signal ? `被信号 ${signal} 终止` : `退出码 ${code}`;
+      finish(new Error(`${label} 失败（${reason}）${output ? `\n${tail(output, 1200)}` : ''}`));
+    });
+    if (options.timeoutMs) {
+      const limit = options.timeoutMs;
+      timer = setTimeout(() => {
+        child.kill('SIGKILL');
+        finish(new Error(`${label} 超时（${Math.round(limit / 1000)} 秒）`));
+      }, limit);
+    }
+  });
+
+export type NodeTools = { binDir: string; node: string; npm: string };
+
+/**
+ * 可以去找 node/npm 的目录，按优先级排。
+ * 从 Finder 启动的小黑 PATH 只有 /usr/bin:/bin:/usr/sbin:/sbin，找不到 nvm 里的 node，只能自己找。
+ */
+export function candidateNodeBinDirs(
+  env: NodeJS.ProcessEnv,
+  home: string,
+  platform: NodeJS.Platform = process.platform,
+): string[] {
+  const dirs: string[] = [];
+  const delimiter = platform === 'win32' ? path.win32.delimiter : path.delimiter;
+  for (const dir of (envValue(env, 'PATH') ?? '').split(delimiter)) {
+    if (dir) dirs.push(dir);
+  }
+  if (platform === 'win32') {
+    // Windows：官方安装包装在 Program Files\nodejs，Volta 的 shim 在 LocalAppData，nvm-windows 的软链接看 NVM_SYMLINK。
+    const winJoin = path.win32.join;
+    const programFiles = envValue(env, 'ProgramFiles') ?? 'C:\\Program Files';
+    dirs.push(winJoin(programFiles, 'nodejs'));
+    const programFilesX86 = envValue(env, 'ProgramFiles(x86)');
+    if (programFilesX86) dirs.push(winJoin(programFilesX86, 'nodejs'));
+    const localAppData = envValue(env, 'LOCALAPPDATA');
+    if (localAppData) {
+      dirs.push(winJoin(localAppData, 'Programs', 'nodejs'));
+      dirs.push(winJoin(localAppData, 'Volta', 'bin'));
+    }
+    const nvmSymlink = envValue(env, 'NVM_SYMLINK');
+    if (nvmSymlink) dirs.push(nvmSymlink);
+    return [...new Set(dirs)];
+  }
+  const versionsDir = path.join(home, '.nvm', 'versions', 'node');
+  let versions: string[] = [];
+  try {
+    versions = readdirSync(versionsDir).filter((name) => /^v\d/.test(name));
+  } catch {
+    versions = [];
+  }
+  if (versions.length > 0) {
+    // 先放 alias/default 指向的版本（比如 24 或 v24.15.0），其余按版本号从新到旧。
+    const alias = readFileSync(path.join(home, '.nvm', 'alias', 'default'), 'utf8').trim();
+    const wanted = alias
+      ? versions.filter((name) => name === alias || name === `v${alias}` || name.startsWith(`v${alias}.`))
+      : [];
+    const ordered = [
+      ...wanted.sort(compareNodeVersions).reverse(),
+      ...versions.slice().sort(compareNodeVersions).reverse(),
+    ];
+    for (const version of new Set(ordered)) dirs.push(path.join(versionsDir, version, 'bin'));
+  }
+  dirs.push('/opt/homebrew/bin', '/usr/local/bin', path.join(home, '.local', 'bin'));
+  return [...new Set(dirs)];
+}
+
+export function compareNodeVersions(a: string, b: string): number {
+  const parse = (value: string) => value.replace(/^v/, '').split('.').map((part) => Number.parseInt(part, 10) || 0);
+  const left = parse(a);
+  const right = parse(b);
+  for (let index = 0; index < Math.max(left.length, right.length); index += 1) {
+    const diff = (left[index] ?? 0) - (right[index] ?? 0);
+    if (diff !== 0) return diff;
+  }
+  return 0;
+}
+
+async function isExecutable(file: string, platform: NodeJS.Platform = process.platform): Promise<boolean> {
+  return await access(file, platform === 'win32' ? fsConstants.F_OK : fsConstants.X_OK).then(
+    () => true,
+    () => false,
+  );
+}
+
+export async function resolveNodeTools(
+  options: { env?: NodeJS.ProcessEnv; home?: string; shellFallback?: boolean; platform?: NodeJS.Platform } = {},
+): Promise<NodeTools> {
+  const env = options.env ?? process.env;
+  const home = options.home ?? os.homedir();
+  const platform = options.platform ?? process.platform;
+  const nodeName = platform === 'win32' ? 'node.exe' : 'node';
+  const npmName = platform === 'win32' ? 'npm.cmd' : 'npm';
+  for (const dir of candidateNodeBinDirs(env, home, platform)) {
+    const node = path.join(dir, nodeName);
+    const npm = path.join(dir, npmName);
+    if ((await isExecutable(node, platform)) && (await isExecutable(npm, platform))) return { binDir: dir, node, npm };
+  }
+  if (options.shellFallback !== false) {
+    const found = platform === 'win32' ? await findNodeViaCmd(env) : await findNodeViaLoginShell(env);
+    if (found) return found;
+  }
+  throw new Error('找不到 node 和 npm。确认本机装了 Node（>= 22.19），或把 node 所在目录加到 PATH 后再试。');
+}
+
+/** Windows 兜底：让 cmd 自己按 PATH（可能含注册表里的路径）报 node / npm 在哪。 */
+async function findNodeViaCmd(env: NodeJS.ProcessEnv): Promise<NodeTools | undefined> {
+  try {
+    const shell = envValue(env, 'ComSpec') ?? 'cmd.exe';
+    const { stdout } = await execFileAsync(shell, ['/d', '/s', '/c', 'where node & where npm'], {
+      timeout: 4000,
+      env: { ...definedEnv(env), NO_COLOR: '1' },
+      windowsHide: true,
+    });
+    const paths = stdout
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter((line) => path.isAbsolute(line));
+    const node = paths.find((line) => path.basename(line).toLowerCase() === 'node.exe');
+    const npm = paths.find((line) => path.basename(line).toLowerCase() === 'npm.cmd');
+    if (!node || !npm || path.dirname(node) !== path.dirname(npm)) return undefined;
+    return { binDir: path.dirname(node), node, npm };
+  } catch {
+    return undefined;
+  }
+}
+
+/** 登录 shell 兜底：node 装在别处时，从 Finder 启动的小黑只能问一遍用户的 shell。 */
+async function findNodeViaLoginShell(env: NodeJS.ProcessEnv): Promise<NodeTools | undefined> {
+  const shell = envValue(env, 'SHELL');
+  const shellPath = shell && path.isAbsolute(shell) ? shell : '/bin/zsh';
+  try {
+    const { stdout } = await execFileAsync(shellPath, ['-lc', 'command -v node; command -v npm'], {
+      timeout: 4000,
+      env: { ...definedEnv(env), NO_COLOR: '1' },
+    });
+    const paths = stdout
+      .split('\n')
+      .map((line) => line.trim())
+      .filter((line) => path.isAbsolute(line));
+    const node = paths.find((line) => path.basename(line) === 'node');
+    const npm = paths.find((line) => path.basename(line) === 'npm');
+    if (!node || !npm || path.dirname(node) !== path.dirname(npm)) return undefined;
+    return { binDir: path.dirname(node), node, npm };
+  } catch {
+    return undefined;
+  }
+}
+
+/** 把找到的 node/npm 目录放到 PATH 最前面：npm 脚本里的 tsx / vite 都要从 PATH 找 node。 */
+export function nodeToolsEnv(tools: NodeTools, env: NodeJS.ProcessEnv = process.env): Record<string, string> {
+  const base = definedEnv(env);
+  // Windows 上可能是 Path 而不是 PATH：改原来那个键，别留两份。
+  const pathKey = Object.keys(base).find((key) => key.toLowerCase() === 'path') ?? 'PATH';
+  for (const key of Object.keys(base)) {
+    if (key !== pathKey && key.toLowerCase() === 'path') delete base[key];
+  }
+  const fallback = process.platform === 'win32' ? '' : '/usr/bin:/bin:/usr/sbin:/sbin';
+  const current = base[pathKey] ?? fallback;
+  base[pathKey] = current ? `${tools.binDir}${path.delimiter}${current}` : tools.binDir;
+  return {
+    ...base,
+    NO_COLOR: '1',
+  };
+}
+
+export function parseAheadBehind(text: string): { ahead: number; behind: number } {
+  const [left, right] = text.trim().split(/\s+/);
+  const ahead = Number.parseInt(left ?? '', 10);
+  const behind = Number.parseInt(right ?? '', 10);
+  if (!Number.isFinite(ahead) || !Number.isFinite(behind)) throw new Error(`解析 git 提交计数失败：${text.trim()}`);
+  return { ahead, behind };
+}
+
+export function parseCommitLog(text: string): AppUpdateCommit[] {
+  return text
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line) => {
+      const [sha, ...subject] = line.split('\t');
+      return { sha: (sha ?? '').trim(), subject: subject.join('\t').trim() };
+    })
+    .filter((commit) => commit.sha);
+}
+
+/** 从 pack-mac.ts --no-install 的输出里找产物路径。 */
+export function parseBuiltApp(output: string): string | undefined {
+  for (const line of output.split('\n')) {
+    const match = /^built-app:\s*(.+)$/.exec(line.trim());
+    if (match) return match[1].trim();
+  }
+  return undefined;
+}
+
+type StoredAppUpdate = {
+  version: 1;
+  repoPath?: string;
+  lastUpdate?: AppUpdateLastResult;
+};
+
+export type AppUpdateServiceOptions = {
+  /** 应用数据目录，app-update.json 和日志写在这。 */
+  userDataDir: string;
+  /** 是不是打包好的应用；只有打包版能替换安装包。 */
+  packaged: boolean;
+  /** 没设置仓库时的默认路径；打包版用开发机上的仓库位置，开发模式用当前目录。 */
+  defaultRepoPath?: string;
+  /** 要替换的应用路径，默认按平台取（macOS /Applications/小黑.app，Windows 当前 Xiaohei.exe 所在目录）。 */
+  installPath?: string;
+  /** 当前进程 pid，安装脚本等它退出再替换。 */
+  pid?: number;
+  /** 跑外部命令，测试时可以换成假的。 */
+  run?: RunCommand;
+  /** 找 node/npm，测试时可以换成假的。 */
+  nodeTools?: () => Promise<NodeTools>;
+  now?: () => Date;
+};
+
+export class AppUpdateService {
+  private readonly userDataDir: string;
+  private readonly packaged: boolean;
+  private readonly fallbackRepoPath: string;
+  readonly installPath: string;
+  private readonly pid: number;
+  private readonly run: RunCommand;
+  private readonly findTools: () => Promise<NodeTools>;
+  private readonly now: () => Date;
+  private preparing = false;
+  private prepared: { builtApp: string; commit: string; repo: string } | undefined;
+
+  constructor(options: AppUpdateServiceOptions) {
+    this.userDataDir = options.userDataDir;
+    this.packaged = options.packaged;
+    this.fallbackRepoPath = options.defaultRepoPath ?? defaultRepoPath();
+    this.installPath = options.installPath ?? defaultInstallPath();
+    this.pid = options.pid ?? process.pid;
+    this.run = options.run ?? runProcess;
+    this.findTools = options.nodeTools ?? (() => resolveNodeTools());
+    this.now = options.now ?? (() => new Date());
+  }
+
+  async view(): Promise<AppUpdateView> {
+    const stored = await this.loadStored();
+    const repoPath = stored.repoPath ?? this.fallbackRepoPath;
+    const inspected = await inspectRepo(repoPath);
+    const base: AppUpdateView = {
+      packaged: this.packaged,
+      repoPath,
+      defaultRepoPath: this.fallbackRepoPath,
+      repoValid: !('error' in inspected),
+      installPath: this.installPath,
+      ...(stored.lastUpdate ? { lastUpdate: stored.lastUpdate } : {}),
+    };
+    if ('error' in inspected) return { ...base, repoProblem: inspected.error };
+    const branch = await this.gitOptional(inspected.repoPath, ['rev-parse', '--abbrev-ref', 'HEAD']);
+    const head = await this.gitOptional(inspected.repoPath, ['rev-parse', '--short', 'HEAD']);
+    return {
+      ...base,
+      repoPath: inspected.repoPath,
+      ...(branch ? { branch } : {}),
+      ...(head ? { head } : {}),
+    };
+  }
+
+  async setRepo(input: string): Promise<AppUpdateView> {
+    const trimmed = typeof input === 'string' ? input.trim() : '';
+    if (!trimmed) throw new Error('仓库路径不能为空');
+    const inspected = await inspectRepo(trimmed);
+    if ('error' in inspected) throw new Error(inspected.error);
+    const stored = await this.loadStored();
+    await this.saveStored({ ...stored, repoPath: inspected.repoPath });
+    return await this.view();
+  }
+
+  /** 拉远处的最新提交，和本地比一比。只 fetch，不改工作区。 */
+  async check(): Promise<AppUpdateCheck> {
+    const { repo } = await this.repoOrThrow();
+    const branch = (await this.git(repo, ['rev-parse', '--abbrev-ref', 'HEAD'])).trim();
+    if (!branch || branch === 'HEAD') throw new Error('仓库现在是游离 HEAD 状态，先切到一个分支再检查更新');
+    const upstream = await this.upstreamOf(repo, branch);
+    const remote = upstream.split('/')[0];
+    if (remote) {
+      try {
+        await this.git(repo, ['fetch', '--prune', remote], 60_000);
+      } catch (error) {
+        throw new Error(`连不上远端仓库：${errorText(error)}`);
+      }
+    }
+    const head = (await this.git(repo, ['rev-parse', '--short', 'HEAD'])).trim();
+    const { ahead, behind } = parseAheadBehind(
+      await this.git(repo, ['rev-list', '--left-right', '--count', 'HEAD...@{u}']),
+    );
+    const commits =
+      behind > 0
+        ? parseCommitLog(await this.git(repo, ['log', '--format=%h%x09%s', '-n', '20', 'HEAD..@{u}']))
+        : [];
+    const status = await this.git(repo, ['status', '--porcelain']);
+    const dirtyFiles = status.split('\n').filter((line) => line.trim()).length;
+    return {
+      repoPath: repo,
+      branch,
+      head,
+      upstream,
+      behind,
+      ahead,
+      commits,
+      dirty: dirtyFiles > 0,
+      dirtyFiles,
+      checkedAt: this.now().toISOString(),
+    };
+  }
+
+  /** 拉最新代码、构建、打包；不安装。安装交给 install()，由独立进程在应用退出后完成。 */
+  async prepare(onProgress: (progress: AppUpdateProgress) => void): Promise<AppUpdatePrepareResult> {
+    if (!this.packaged) {
+      throw new Error('开发模式不走安装包更新；改完代码直接用 npm run desktop 或 npm run desktop:pack 就行');
+    }
+    if (this.preparing) throw new Error('已经在更新了，等这一轮跑完');
+    this.preparing = true;
+    const report = (progress: AppUpdateProgress) => {
+      try {
+        onProgress(progress);
+      } catch {
+        // 页面可能已经关了，进度推不出去不影响更新
+      }
+    };
+    try {
+      const { repo } = await this.repoOrThrow();
+      const dirtyFiles = (await this.git(repo, ['status', '--porcelain'])).split('\n').filter((line) => line.trim())
+        .length;
+      if (dirtyFiles > 0) {
+        throw new Error(`仓库里还有 ${dirtyFiles} 个文件没提交，先提交或暂存再更新，免得把没写完的代码打进去`);
+      }
+      // npm run 会往上找最近一份 package.json，仓库不对的话连 pull 都不该动它。
+      const scriptsBefore = await packageScripts(path.join(repo, 'package.json'));
+      if (!scriptsBefore.includes('desktop:build')) {
+        throw new Error(`这个仓库不像小黑：${path.join(repo, 'package.json')} 里没有 desktop:build 脚本`);
+      }
+      const previousHead = (await this.git(repo, ['rev-parse', 'HEAD'])).trim();
+
+      report({ phase: 'pull', state: 'running' });
+      try {
+        await this.git(repo, ['pull', '--ff-only'], 60_000);
+      } catch (error) {
+        report({ phase: 'pull', state: 'failed', error: errorText(error) });
+        throw new Error(`拉取最新代码失败：${errorText(error)}`);
+      }
+      const fullCommit = (await this.git(repo, ['rev-parse', 'HEAD'])).trim();
+      const pulled =
+        Number.parseInt((await this.git(repo, ['rev-list', '--count', `${previousHead}..${fullCommit}`])).trim(), 10) ||
+        0;
+      report({
+        phase: 'pull',
+        state: 'done',
+        detail: pulled > 0 ? `拉取了 ${pulled} 个提交` : '已经是最新代码',
+      });
+      const scripts = await packageScripts(path.join(repo, 'package.json'));
+      if (!scripts.includes('desktop:build') || !scripts.includes('desktop:pack:app')) {
+        throw new Error(
+          `拉下来的代码里没有 desktop:build 和 desktop:pack:app 脚本（${path.join(repo, 'package.json')}），先确认仓库对不对`,
+        );
+      }
+
+      const changedFiles =
+        pulled > 0
+          ? (await this.git(repo, ['diff', '--name-only', `${previousHead}..${fullCommit}`])).split('\n').filter(Boolean)
+          : [];
+      const depsChanged = changedFiles.some((file) => file === 'package.json' || file === 'package-lock.json');
+      const hasModules = await stat(path.join(repo, 'node_modules')).then(
+        (info) => info.isDirectory(),
+        () => false,
+      );
+      const tools = await this.findTools();
+      const env = nodeToolsEnv(tools);
+
+      if (depsChanged || !hasModules) {
+        report({ phase: 'deps', state: 'running', detail: depsChanged ? '依赖有变化' : '还没有 node_modules' });
+        try {
+          await this.runLogged(tools.npm, ['install', '--no-audit', '--no-fund'], {
+            cwd: repo,
+            env,
+            timeoutMs: 300_000,
+          });
+        } catch (error) {
+          report({ phase: 'deps', state: 'failed', error: errorText(error) });
+          throw new Error(`安装依赖失败：${errorText(error)}`);
+        }
+        report({ phase: 'deps', state: 'done' });
+      } else {
+        report({ phase: 'deps', state: 'skipped', detail: 'package.json 没变，跳过' });
+      }
+
+      report({ phase: 'build', state: 'running' });
+      try {
+        await this.runLogged(tools.npm, ['run', 'desktop:build'], { cwd: repo, env, timeoutMs: 300_000 });
+      } catch (error) {
+        report({ phase: 'build', state: 'failed', error: errorText(error) });
+        throw new Error(`构建失败：${errorText(error)}`);
+      }
+      report({ phase: 'build', state: 'done' });
+
+      report({ phase: 'pack', state: 'running' });
+      let builtApp = '';
+      try {
+        const result = await this.runLogged(tools.npm, ['run', 'desktop:pack:app', '--', '--no-install'], {
+          cwd: repo,
+          env,
+          timeoutMs: 600_000,
+        });
+        builtApp = parseBuiltApp(result.stdout) ?? parseBuiltApp(result.stderr) ?? '';
+      } catch (error) {
+        report({ phase: 'pack', state: 'failed', error: errorText(error) });
+        throw new Error(`打包失败：${errorText(error)}`);
+      }
+      if (!builtApp) throw new Error('打包跑完了，但没在输出里找到 built-app 路径');
+      const info = await stat(builtApp).catch(() => undefined);
+      if (!info?.isDirectory()) throw new Error(`打包产物不存在：${builtApp}`);
+      report({ phase: 'pack', state: 'done', detail: path.basename(builtApp) });
+
+      const commit = fullCommit.slice(0, 7);
+      this.prepared = { builtApp, commit, repo };
+      return { commit, pulled, builtApp };
+    } catch (error) {
+      await this.recordFailure(errorText(error));
+      throw error;
+    } finally {
+      this.preparing = false;
+    }
+  }
+
+  /** 启动独立的安装进程：它等这个小黑退出，替换安装包，再打开新版本。调用方随后退出应用。 */
+  async install(): Promise<void> {
+    if (!this.packaged) throw new Error('开发模式下不能安装更新');
+    const prepared = this.prepared;
+    if (!prepared) throw new Error('还没有准备好的版本，请先点「更新并重启」');
+    const script = path.join(prepared.repo, 'scripts', 'install-update.mjs');
+    const scriptInfo = await stat(script).catch(() => undefined);
+    if (!scriptInfo?.isFile()) throw new Error(`仓库里找不到安装脚本：${script}`);
+    const tools = await this.findTools();
+    const child = spawn(
+      tools.node,
+      [
+        script,
+        '--new-app',
+        prepared.builtApp,
+        '--install-app',
+        this.installPath,
+        '--pid',
+        String(this.pid),
+        '--state-file',
+        this.stateFile(),
+        '--log',
+        this.logFile(),
+        '--commit',
+        prepared.commit,
+      ],
+      { cwd: prepared.repo, env: nodeToolsEnv(tools), detached: true, stdio: 'ignore', windowsHide: true },
+    );
+    await new Promise<void>((resolve, reject) => {
+      child.once('error', (error) => reject(new Error(`启动安装进程失败：${error.message}`)));
+      child.once('spawn', () => resolve());
+    });
+    child.unref();
+    await this.log(`等待退出后安装 ${prepared.builtApp} → ${this.installPath}`);
+    this.prepared = undefined;
+  }
+
+  private async repoOrThrow(): Promise<{ repo: string; stored: StoredAppUpdate }> {
+    const stored = await this.loadStored();
+    const input = stored.repoPath ?? this.fallbackRepoPath;
+    const inspected = await inspectRepo(input);
+    if ('error' in inspected) throw new Error(inspected.error);
+    return { repo: inspected.repoPath, stored };
+  }
+
+  private async upstreamOf(repo: string, branch: string): Promise<string> {
+    try {
+      const value = (
+        await this.git(repo, ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}'])
+      ).trim();
+      if (value) return value;
+    } catch {
+      // 下面统一给出更清楚的提示
+    }
+    throw new Error(`当前分支 ${branch} 没有关联远端分支，先在终端 git push -u 绑定一下`);
+  }
+
+  private async git(repo: string, args: string[], timeoutMs = 15_000): Promise<string> {
+    const { stdout } = await this.run('git', ['-C', repo, ...args], {
+      env: { ...definedEnv(), GIT_TERMINAL_PROMPT: '0' },
+      timeoutMs,
+    });
+    return stdout;
+  }
+
+  private async gitOptional(repo: string, args: string[]): Promise<string | undefined> {
+    try {
+      const value = (await this.git(repo, args, 8000)).trim();
+      return value || undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  private async runLogged(command: string, args: string[], options: RunOptions): Promise<RunResult> {
+    await this.log(`$ ${[command, ...args].join(' ')}${options.cwd ? ` (cwd: ${options.cwd})` : ''}`);
+    try {
+      const result = await this.run(command, args, options);
+      const output = [result.stdout.trim(), result.stderr.trim()].filter(Boolean).join('\n');
+      if (output) await this.log(tail(output, 4000));
+      return result;
+    } catch (error) {
+      await this.log(`✗ ${errorText(error)}`);
+      throw error;
+    }
+  }
+
+  private stateFile(): string {
+    return path.join(this.userDataDir, 'app-update.json');
+  }
+
+  private logFile(): string {
+    return path.join(this.userDataDir, 'app-update.log');
+  }
+
+  private async loadStored(): Promise<StoredAppUpdate> {
+    try {
+      const parsed = JSON.parse(await readFile(this.stateFile(), 'utf8')) as unknown;
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        const record = parsed as Record<string, unknown>;
+        const stored: StoredAppUpdate = { version: 1 };
+        if (typeof record.repoPath === 'string' && record.repoPath.trim()) stored.repoPath = record.repoPath.trim();
+        const last = record.lastUpdate;
+        if (last && typeof last === 'object' && !Array.isArray(last)) {
+          const item = last as Record<string, unknown>;
+          if ((item.status === 'installed' || item.status === 'failed') && typeof item.at === 'string') {
+            stored.lastUpdate = {
+              status: item.status,
+              at: item.at,
+              ...(typeof item.commit === 'string' ? { commit: item.commit } : {}),
+              ...(typeof item.message === 'string' ? { message: item.message } : {}),
+            };
+          }
+        }
+        return stored;
+      }
+    } catch {
+      // 文件不存在或坏了都当没设置过
+    }
+    return { version: 1 };
+  }
+
+  private async saveStored(value: StoredAppUpdate): Promise<void> {
+    await mkdir(this.userDataDir, { recursive: true });
+    const temporary = `${this.stateFile()}.${process.pid}.tmp`;
+    await writeFile(temporary, `${JSON.stringify(value, null, 2)}\n`, 'utf8');
+    await rename(temporary, this.stateFile());
+  }
+
+  private async recordFailure(message: string): Promise<void> {
+    const stored = await this.loadStored().catch((): StoredAppUpdate => ({ version: 1 }));
+    await this.saveStored({
+      ...stored,
+      lastUpdate: { status: 'failed', message: tail(message, 500), at: this.now().toISOString() },
+    }).catch(() => undefined);
+  }
+
+  private async log(line: string): Promise<void> {
+    try {
+      await mkdir(this.userDataDir, { recursive: true });
+      await appendFile(this.logFile(), `[${this.now().toISOString()}] ${line}\n`, 'utf8');
+    } catch {
+      // 日志写不进去不该拖垮更新
+    }
+  }
+}
+
+type RepoInspection = { repoPath: string } | { error: string };
+
+/** package.json 里 scripts 的名字；读不到、不是对象就当空。 */
+async function packageScripts(file: string): Promise<string[]> {
+  try {
+    const parsed = JSON.parse(await readFile(file, 'utf8')) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return [];
+    const scripts = (parsed as Record<string, unknown>).scripts;
+    if (!scripts || typeof scripts !== 'object' || Array.isArray(scripts)) return [];
+    return Object.keys(scripts as Record<string, unknown>);
+  } catch {
+    return [];
+  }
+}
+
+/** 校验路径：存在、是目录、是 git 仓库（子目录归到仓库根）。 */
+async function inspectRepo(input: string): Promise<RepoInspection> {
+  const expanded = expandHome(input);
+  if (!expanded) return { error: '还没填仓库路径' };
+  if (!path.isAbsolute(expanded)) return { error: '仓库路径要写成绝对路径（可以用 ~/…）' };
+  const info = await stat(expanded).catch(() => undefined);
+  if (!info?.isDirectory()) return { error: `目录不存在：${expanded}` };
+  try {
+    const { stdout } = await execFileAsync('git', ['-C', expanded, 'rev-parse', '--show-toplevel'], {
+      timeout: 8000,
+      env: { ...definedEnv(), GIT_TERMINAL_PROMPT: '0' },
+    });
+    const repoPath = stdout.trim();
+    return repoPath ? { repoPath } : { error: `这个目录不是 git 仓库：${expanded}` };
+  } catch {
+    return { error: `这个目录不是 git 仓库：${expanded}` };
+  }
+}
+
+function expandHome(input: string): string {
+  const trimmed = input.trim();
+  if (trimmed === '~') return os.homedir();
+  if (trimmed.startsWith('~/')) return path.join(os.homedir(), trimmed.slice(2));
+  return trimmed;
+}
+
+function definedEnv(env: NodeJS.ProcessEnv = process.env): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(env).filter((entry): entry is [string, string] => typeof entry[1] === 'string'),
+  );
+}
+
+function tail(text: string, limit = OUTPUT_LIMIT): string {
+  return text.length > limit ? text.slice(-limit) : text;
+}
+
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}

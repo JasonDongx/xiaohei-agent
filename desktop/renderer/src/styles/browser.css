@@ -1,0 +1,215 @@
+/* 对话里的浏览器卡片。网页本身在 App 顶层的 .browser-dock 里，用固定定位盖在卡片上报的位置上。 */
+.browser-card {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  overflow: hidden;
+}
+.browser-card.is-done {
+  background: var(--code-bg);
+}
+.browser-card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--line);
+  font-size: 12.5px;
+  color: var(--ink-2);
+}
+.is-done .browser-card-head {
+  border-bottom: none;
+}
+.browser-card-icon {
+  flex: none;
+  color: var(--accent);
+}
+.browser-card-title {
+  min-width: 0;
+  max-width: 40%;
+  flex: none;
+  overflow: hidden;
+  color: var(--ink);
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.browser-card-url {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.browser-card-action {
+  flex: none;
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-2);
+  font-size: 12px;
+  cursor: pointer;
+}
+.browser-card-action:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+/* 网页显示比例：− 80% +，卡片头、浏览器页工具栏和设置页共用。 */
+.browser-zoom {
+  display: flex;
+  flex: none;
+  height: 24px;
+  align-items: stretch;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--ink-2);
+  font-size: 11.5px;
+}
+.browser-zoom button {
+  display: grid;
+  min-width: 22px;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.browser-zoom button:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--ink);
+}
+.browser-zoom button:disabled {
+  cursor: default;
+  opacity: 0.35;
+}
+.browser-zoom button .icon {
+  width: 12px;
+  height: 12px;
+}
+.browser-zoom .browser-zoom-value {
+  min-width: 42px;
+  padding: 0 2px;
+  border-right: 1px solid var(--line);
+  border-left: 1px solid var(--line);
+  color: var(--ink);
+  font-family: var(--mono);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.web-toolbar .browser-zoom,
+.font-row-controls .browser-zoom {
+  height: 30px;
+  border-radius: 8px;
+  font-size: 12px;
+}
+.web-toolbar .browser-zoom button,
+.font-row-controls .browser-zoom button {
+  min-width: 28px;
+}
+.web-toolbar .browser-zoom .browser-zoom-value,
+.font-row-controls .browser-zoom .browser-zoom-value {
+  min-width: 52px;
+  font-size: 12px;
+}
+.web-toolbar .browser-zoom {
+  margin: 0 4px;
+}
+/* 网页的占位：真正的 webview 由 .browser-dock 盖上来，这里只撑出高度。 */
+.browser-card-body {
+  position: relative;
+  height: 420px;
+  background: var(--code-bg);
+}
+.browser-card-placeholder {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: var(--ink-3);
+  font-size: 12.5px;
+}
+/* 收起来的操作记录。 */
+.browser-actions {
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.browser-actions > summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  cursor: pointer;
+  list-style: none;
+}
+.browser-actions > summary::-webkit-details-marker {
+  display: none;
+}
+.browser-actions-caret {
+  width: 14px;
+  height: 14px;
+  margin-left: auto;
+  color: var(--ink-3);
+  transition: transform 120ms ease;
+}
+.browser-actions[open] .browser-actions-caret {
+  transform: rotate(180deg);
+}
+.browser-actions-more {
+  color: var(--ink-3);
+}
+.browser-actions ol {
+  margin: 0;
+  padding: 0 10px 8px 24px;
+  line-height: 1.7;
+}
+.browser-actions li.is-error {
+  color: var(--danger);
+}
+
+/* 网页宿主：位置和尺寸由卡片上报（取卡片和对话区可见部分的交集），页面自己不会动。 */
+.browser-dock {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  pointer-events: none;
+}
+/* 裁剪框：只露出卡片在对话区里可见的那截，滚出去的部分不至于盖住输入框。 */
+.browser-view-host {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+  pointer-events: auto;
+}
+/* 里面是整张卡片大小的网页：裁剪只裁外框，不改它的尺寸，免得页面跟着重排。 */
+.browser-view-page {
+  position: absolute;
+  top: 0;
+  left: 0;
+}
+.browser-webview {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  border: none;
+}
+
+@media (max-width: 1279px) {
+  .browser-card-body {
+    height: 320px;
+  }
+}

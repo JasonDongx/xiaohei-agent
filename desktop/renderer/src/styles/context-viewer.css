@@ -1,0 +1,192 @@
+/*
+ * 「上下文详情」抽屉：右栏点开一个分项后盖在对话和右栏上，下面用代码预览器看原文。
+ * 不用 fixed：挂在 .workspace-body（position: relative）里，切到设置页、预览页时跟着整个会话区一起隐藏。
+ */
+.ctx-viewer {
+  position: absolute;
+  z-index: 30;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  width: min(860px, calc(100% - 40px));
+  flex-direction: column;
+  border-left: 1px solid var(--line);
+  background: var(--surface);
+  box-shadow: -20px 0 48px rgb(20 40 30 / 12%);
+}
+
+.cv-head {
+  display: flex;
+  height: 48px;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px 0 16px;
+  border-bottom: 1px solid var(--line);
+}
+.cv-head > .icon {
+  color: var(--ink-3);
+}
+.cv-head strong {
+  color: var(--ink);
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.cv-sum {
+  margin-left: auto;
+  color: var(--ink-3);
+  font-family: var(--mono);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.cv-icon {
+  display: grid;
+  width: 26px;
+  height: 26px;
+  flex: none;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ink-3);
+  cursor: pointer;
+}
+.cv-icon .icon {
+  width: 15px;
+  height: 15px;
+}
+.cv-icon:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--ink);
+}
+.cv-icon.is-on {
+  background: var(--active);
+  color: var(--ink);
+}
+.cv-icon:disabled {
+  cursor: default;
+  opacity: 0.35;
+}
+
+/* 分项切换：一排胶囊，横向放不下就滚。颜色小方块和右栏分项是同一套。 */
+.cv-tabs {
+  display: flex;
+  flex: none;
+  gap: 4px;
+  padding: 8px 12px;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--line);
+}
+.cv-tab {
+  display: flex;
+  height: 26px;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink-3);
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.cv-tab:hover {
+  background: var(--hover);
+  color: var(--ink-2);
+}
+.cv-tab.is-on {
+  background: var(--active);
+  color: var(--ink);
+}
+.cv-tab i {
+  width: 7px;
+  height: 7px;
+  border-radius: 2px;
+}
+.cv-tab b {
+  color: var(--ink-3);
+  font-family: var(--mono);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 400;
+}
+.cv-tab.is-on b {
+  color: var(--ink-2);
+}
+
+/* 说明一行，右边是文件名（决定高亮语言）和折行开关。 */
+.cv-meta {
+  display: flex;
+  flex: none;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 8px 14px 9px 16px;
+  border-bottom: 1px solid var(--line);
+  background: var(--code-bg);
+}
+.cv-note {
+  min-width: 0;
+  flex: 1;
+  margin: 0;
+  color: var(--ink-3);
+  font-size: 12px;
+  line-height: 1.55;
+}
+.cv-file {
+  flex: none;
+  margin-top: 1px;
+  color: var(--ink-3);
+  font-family: var(--mono);
+  font-size: 11.5px;
+}
+.cv-meta .cv-icon {
+  margin: -3px -2px -3px 0;
+}
+
+.cv-body {
+  position: relative;
+  min-height: 0;
+  flex: 1;
+}
+.cv-state {
+  display: flex;
+  height: 100%;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin: 0;
+  padding: 24px;
+  color: var(--ink-3);
+  font-size: 12.5px;
+  text-align: center;
+}
+.cv-state.is-error {
+  color: var(--danger);
+}
+.cv-state button {
+  padding: 4px 12px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--ink-2);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.cv-state button:hover {
+  background: var(--hover);
+}
+.cv-truncated {
+  margin: 0;
+  padding: 6px 16px;
+  border-bottom: 1px solid var(--gate-line);
+  background: var(--gate-soft);
+  color: var(--gate);
+  font-size: 12px;
+}

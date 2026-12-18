@@ -1,0 +1,949 @@
+.conversation {
+  display: flex;
+  width: min(var(--content-width), calc(100% - 48px));
+  flex-direction: column;
+  gap: 18px;
+  margin: 0 auto;
+  padding: 28px 0 50px;
+}
+/* 头像 26px + 间距 12px：正文从 38px 起。工序轨的轨心在 13px，和头像中心对齐。 */
+.message-row {
+  display: flex;
+  min-width: 0;
+  gap: 12px;
+}
+.message-avatar {
+  display: grid;
+  width: 26px;
+  height: 26px;
+  flex: none;
+  margin-top: 1px;
+  place-items: center;
+  border-radius: 8px;
+  object-fit: cover;
+}
+/* 提问气泡靠右，按内容收缩，最宽占八成；头像和回复还在左边，一问一答左右分开。 */
+.user-row {
+  justify-content: flex-end;
+}
+/* 气泡和檐下的操作条一起靠右，宽度上限放在这一层。 */
+.user-entry {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  max-width: 80%;
+  flex: 0 1 auto;
+  flex-direction: column;
+  align-items: flex-end;
+}
+.user-message {
+  min-width: 0;
+  max-width: 100%;
+  padding: 10px 16px;
+  border-radius: 12px;
+  background: var(--user-bubble);
+  color: var(--ink);
+  font-family: var(--prose);
+  font-size: calc(15px * var(--prose-scale, 1));
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+/* 气泡下方悬停出来的两个小按钮：复制、从这里分叉。绝对定位，不占行高。 */
+.message-actions {
+  position: absolute;
+  top: calc(100% + 2px);
+  right: 0;
+  display: flex;
+  gap: 2px;
+  opacity: 0;
+  /* 没悬停时不可点：按钮浮在气泡下方，别让人误触。 */
+  pointer-events: none;
+  transition: opacity 120ms ease;
+  /* 气泡很短时也要横着排，不换成竖排。 */
+  white-space: nowrap;
+}
+.user-row:hover .message-actions,
+.user-row:focus-within .message-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+.message-action {
+  display: inline-flex;
+  height: 22px;
+  align-items: center;
+  gap: 4px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-3);
+  font-family: var(--ui);
+  font-size: 11.5px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.message-action:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.message-action .icon {
+  width: 12px;
+  height: 12px;
+}
+/* 被分叉过的提问：气泡里留一行淡色小字，点开跳到那个会话。 */
+.user-fork-mark {
+  display: flex;
+  width: fit-content;
+  height: 20px;
+  align-items: center;
+  gap: 4px;
+  margin-top: 8px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--hover);
+  color: var(--ink-3);
+  font-family: var(--ui);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.user-fork-mark:hover {
+  color: var(--ink);
+}
+.user-fork-mark .icon {
+  width: 12px;
+  height: 12px;
+}
+/* 气泡里随提问发出的图，横排、圆角，过大时不高过 220。 */
+.user-images {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  /* 图后面跟着文字时留一点距离；只有图时这条不生效。 */
+  margin-bottom: 8px;
+}
+.user-images:last-child {
+  margin-bottom: 0;
+}
+.user-images img {
+  display: block;
+  max-width: 100%;
+  max-height: 220px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  object-fit: contain;
+}
+/* 图整块可点，点开看大图（浮层和输入框共用）。 */
+.user-image-open {
+  display: block;
+  max-width: 100%;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: zoom-in;
+  border-radius: 10px;
+}
+.assistant-content {
+  min-width: 0;
+  flex: 1;
+}
+.assistant-message {
+  color: var(--ink);
+  font-family: var(--prose);
+  font-size: calc(15px * var(--prose-scale, 1));
+  line-height: 1.75;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.message-error {
+  margin: 8px 0 0;
+  color: var(--danger);
+  font-size: 13px;
+}
+/* 回复下方：步数和用量。 */
+.message-meta {
+  display: flex;
+  min-height: 24px;
+  align-items: center;
+  gap: 10px;
+  margin-top: 8px;
+}
+/* 用量行后面的分叉入口：淡色图标，悬停才亮起来，不抢正文。 */
+.message-fork {
+  display: grid;
+  width: 22px;
+  height: 22px;
+  flex: none;
+  padding: 0;
+  place-items: center;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-3);
+  cursor: pointer;
+}
+.message-fork:hover,
+.message-fork:focus-visible {
+  background: var(--hover);
+  color: var(--ink);
+}
+.message-fork .icon {
+  width: 14px;
+  height: 14px;
+}
+/* 这条回复已经被分叉过：用量行后面留一个小胶囊，点开跳到那个会话。 */
+.message-fork-mark {
+  display: inline-flex;
+  height: 20px;
+  flex: none;
+  align-items: center;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--hover);
+  color: var(--ink-3);
+  font-family: var(--ui);
+  font-size: 11.5px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.message-fork-mark:hover {
+  color: var(--ink);
+}
+.usage-line {
+  color: var(--ink-3);
+  font-family: var(--mono);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  /* 六项一起放不下时换行，各行之间不挤在一起。 */
+  line-height: 1.7;
+}
+.usage-line b {
+  color: var(--ink-2);
+  font-weight: 500;
+}
+/* 发出去还没被 Host 确认的提问。 */
+.user-row.is-pending .user-message {
+  opacity: 0.7;
+}
+/* 用 /名字 调用的 skill：气泡里只显示名字，展开进消息的正文不显示。 */
+.user-skill {
+  display: inline-block;
+  margin-right: 6px;
+  padding: 0 6px;
+  border-radius: 5px;
+  background: var(--active);
+  color: var(--accent);
+  font-family: var(--mono);
+  font-size: 13px;
+  line-height: 22px;
+  vertical-align: baseline;
+}
+/* 划词「引用」发出去后的引用块：左边一道竖线，比正文淡一点，太长时自己滚，不把气泡撑满屏。 */
+.user-quote {
+  max-height: 220px;
+  margin: 6px 0;
+  padding: 1px 0 1px 10px;
+  overflow-y: auto;
+  border-left: 3px solid var(--rail);
+  color: var(--ink-2);
+  font-size: calc(14px * var(--prose-scale, 1));
+  line-height: 1.55;
+}
+.user-quote:first-child {
+  margin-top: 0;
+}
+.user-quote:last-child {
+  margin-bottom: 0;
+}
+.notice-row {
+  display: flex;
+  justify-content: center;
+  color: var(--ink-3);
+  font-size: 12px;
+}
+.notice-row span {
+  max-width: 100%;
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: var(--code-bg);
+}
+.notice-row.is-error span {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+/*
+ * 后台整理记忆写下的改动：和压缩提示同一种胶囊。
+ * 说明常常一长串，收起时只占一行、超出省略，点一下看全文；「撤销」钉在末尾，
+ * 不能跟着文字换行（一换行就掉到左下角，很难看）。撤销过的整行变淡。
+ */
+.memory-row .memory-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 4px 8px 4px 12px;
+  border-radius: 999px;
+  background: var(--code-bg);
+}
+.memory-row.is-undone .memory-pill {
+  padding-right: 12px;
+  opacity: 0.6;
+}
+/* 想记却因为目录满了没记上：没有「撤销」，文字用警示色，让人看得出这不是一次成功的写入。 */
+.memory-row.is-blocked .memory-pill {
+  padding-right: 12px;
+}
+.memory-row.is-blocked .memory-text {
+  color: var(--danger);
+}
+/* 记在哪个目录：全局跟人走、仓库只管当前仓库。小标记不跟着文字省略，颜色区分轻重。 */
+.memory-scope {
+  flex: none;
+  padding: 0 7px;
+  border-radius: 999px;
+  font-size: 0.82em;
+  line-height: 1.7;
+  white-space: nowrap;
+}
+.memory-scope.is-global {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.memory-scope.is-project {
+  border: 1px solid var(--rail);
+  color: var(--ink-3);
+}
+.memory-text {
+  min-width: 0;
+  overflow: hidden;
+  line-height: 1.6;
+  /* 收起时一行省略；展开后由 .is-open 放开行数。 */
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 1;
+}
+.memory-text.is-clipped {
+  border-radius: 4px;
+  cursor: pointer;
+}
+.memory-text.is-clipped:hover {
+  color: var(--ink-2);
+}
+.memory-row.is-open .memory-pill {
+  align-items: flex-start;
+  border-radius: 14px;
+}
+.memory-row.is-open .memory-text {
+  max-height: 9.6em;
+  overflow-y: auto;
+  -webkit-line-clamp: 6;
+}
+.memory-undo {
+  flex: none;
+  margin-left: 2px;
+  padding: 0 2px 0 10px;
+  border: 0;
+  border-left: 1px solid var(--rail);
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.memory-undo:hover {
+  color: var(--accent-hover);
+}
+.memory-undo:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+/* 中断提示后面的「继续」：用强调色的小字按钮，和旁边的提示文字同一行。 */
+.notice-continue {
+  margin-left: 10px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+}
+.notice-continue:hover:not(:disabled) {
+  text-decoration: underline;
+}
+.notice-continue:disabled {
+  color: var(--ink-3);
+  cursor: default;
+}
+/* 「忽略」跟在「继续」后面：只清状态，不是主操作，比强调色淡一档。 */
+.notice-dismiss {
+  margin-left: 12px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink-2);
+  font: inherit;
+  cursor: pointer;
+}
+.notice-dismiss:hover {
+  text-decoration: underline;
+}
+.streaming-mark {
+  display: inline-flex;
+  height: 26px;
+  align-items: center;
+  gap: 5px;
+}
+.streaming-mark i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: dots 1.2s ease-in-out infinite;
+}
+.streaming-mark i:nth-child(2) {
+  animation-delay: 120ms;
+}
+.streaming-mark i:nth-child(3) {
+  animation-delay: 240ms;
+}
+/* 等待提示：没有步骤在动时挂在列表末尾，说明在做什么、等了多久。 */
+.working-body {
+  display: flex;
+  min-width: 0;
+  height: 28px;
+  align-items: center;
+  gap: 10px;
+  color: var(--ink-3);
+  font-size: 13px;
+}
+.working-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.working-time {
+  flex: none;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+/* 「回到底部」：贴在可视区底部，不占布局高度（抵掉列表的 18px 间距）。 */
+.jump-anchor {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  height: 0;
+  margin-top: -18px;
+  justify-content: center;
+}
+.jump-button {
+  display: inline-flex;
+  height: 30px;
+  align-items: center;
+  gap: 4px;
+  padding: 0 12px 0 9px;
+  transform: translateY(-44px);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  color: var(--ink-2);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.jump-button:hover {
+  color: var(--ink);
+}
+.jump-button .icon {
+  width: 14px;
+  height: 14px;
+}
+
+/* ---------- 工序轨 ---------- */
+/* 一段连续的工具调用。紧跟在回复下面时往上收一点，像从头像挂下来。 */
+.rail {
+  position: relative;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.assistant-row + .rail {
+  margin-top: -10px;
+}
+/* 上面不是回复（没有头像可以挂）时，轨从第一个节点开始，不留一截露头。 */
+/* 轨心 x=13px。节点 20px，两侧留出轨线；标签从 38px 起，与回复正文对齐。 */
+/* 轨上不画连接线：只留节点和文字，一行是一行，长轨也不显乱。 */
+.step {
+  position: relative;
+  display: flex;
+  min-height: 30px;
+  align-items: flex-start;
+  gap: 15px;
+}
+.node {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  width: 20px;
+  height: 20px;
+  flex: none;
+  margin: 5px 0 0 3px;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--bg);
+  color: var(--accent);
+}
+.node .icon {
+  width: 13px;
+  height: 13px;
+  stroke-width: 2.2;
+}
+/* 没有图标的节点画一个空心圆。 */
+.node::after {
+  content: '';
+  position: absolute;
+  inset: 5px;
+  border-radius: 50%;
+  border: 2px solid currentColor;
+}
+.step.is-complete .node::after,
+.step.is-running .node::after,
+.step.is-error .node::after {
+  display: none;
+}
+.step.is-running .node {
+  color: var(--ink-2);
+}
+.step.is-running .node .icon {
+  animation: spin 0.9s linear infinite;
+}
+.step.is-error .node {
+  color: var(--danger);
+}
+.step.is-pending .node {
+  color: var(--rail);
+}
+.step.is-pending .node::after {
+  inset: 6px;
+}
+.step-main {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  height: 30px;
+  align-items: center;
+  gap: 8px;
+  margin: 0 -8px;
+  padding: 0 8px;
+  border-radius: 8px;
+  color: var(--ink-2);
+  font-size: 13px;
+}
+.step-card {
+  min-width: 0;
+  flex: 1;
+}
+.step-card > summary {
+  list-style: none;
+  cursor: pointer;
+}
+.step-card > summary::-webkit-details-marker {
+  display: none;
+}
+.step-card > summary:hover .step-main {
+  background: var(--hover);
+}
+/* 四字标签（执行命令、写入文件……）占同样宽度，参数列上下对齐。 */
+.step-name {
+  min-width: 52px;
+  flex: none;
+}
+.step.is-running .step-name {
+  color: var(--ink);
+}
+.step.is-error .step-name {
+  color: var(--danger);
+}
+.step.is-pending .step-main {
+  color: var(--ink-3);
+}
+/* 参数是这一行的主体；路径拆成文件名 + 目录，目录退到淡色。 */
+.step-detail {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ink-2);
+  font-family: var(--mono);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.path-base {
+  font-weight: 500;
+}
+.path-dir {
+  margin-left: 8px;
+  color: var(--ink-3);
+}
+.step-decision {
+  flex: none;
+  color: var(--ink-3);
+  font-size: 12px;
+}
+/* 行尾：结果（多少行 / 几处 / +N −M）和展开箭头，靠右。 */
+.step-end {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+.step-note {
+  color: var(--ink-3);
+  font-family: var(--mono);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+/* 失败原因：一行，过长省略，悬停看全文。 */
+.step-note.is-error {
+  max-width: 22em;
+  overflow: hidden;
+  color: var(--danger);
+  font-family: inherit;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* 思考：节点是图标，预览用正文字体，颜色比工具步骤淡一档。 */
+.step.is-thought .node::after {
+  display: none;
+}
+.step.is-thought .node {
+  color: var(--ink-3);
+}
+.step.is-thought .step-name {
+  color: var(--ink-3);
+}
+.thought-preview {
+  color: var(--ink-3);
+  font-family: inherit;
+  font-size: 12.5px;
+}
+.step.is-thought.is-live .node .icon {
+  animation: thinking-pulse 1.4s ease-in-out infinite;
+}
+.step.is-thought.is-live .thought-preview {
+  color: var(--ink-2);
+}
+/* 展开后正文就在下面，预览那一行不再重复。 */
+.step.is-thought .step-card[open] .thought-preview {
+  visibility: hidden;
+}
+.step pre.thought-text {
+  background: transparent;
+  border-left: 2px solid var(--rail);
+  border-radius: 0;
+  color: var(--ink-3);
+  font-family: inherit;
+  font-size: 12.5px;
+  line-height: 1.7;
+}
+@keyframes thinking-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .step.is-thought.is-live .node .icon {
+    animation: none;
+  }
+}
+.step-caret {
+  width: 14px;
+  height: 14px;
+  color: var(--ink-3);
+  transition: transform 150ms ease;
+}
+.step-card[open] .step-caret {
+  transform: rotate(180deg);
+}
+.step pre {
+  max-height: 260px;
+  margin: 2px 0 10px;
+  padding: 12px 14px;
+  overflow: auto;
+  border-radius: 10px;
+  background: var(--code-bg);
+  color: var(--code-ink);
+  font-family: var(--mono);
+  font-size: calc(12px * var(--code-scale, 1));
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.step pre + pre {
+  margin-top: -4px;
+}
+.step.is-error .tool-output {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+/* 旧轮次：一行等宽摘要，点开才展开整条轨。
+   行首不挂节点圆点，缩进按节点的占位补出来（3 + 20 + gap 15），文字位置和其它步骤一致。 */
+.step.is-fold {
+  padding-left: 38px;
+}
+.step.is-fold::before {
+  display: none;
+}
+.fold {
+  min-width: 0;
+  flex: 1;
+}
+.fold > summary {
+  display: flex;
+  height: 30px;
+  align-items: center;
+  gap: 8px;
+  margin: 0 -8px;
+  padding: 0 8px;
+  border-radius: 8px;
+  color: var(--ink-3);
+  font-family: var(--mono);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  list-style: none;
+  cursor: pointer;
+}
+.fold > summary::-webkit-details-marker {
+  display: none;
+}
+.fold > summary:hover {
+  background: var(--hover);
+  color: var(--ink-2);
+}
+.fold > summary .step-caret {
+  transform: rotate(-90deg);
+}
+.fold[open] > summary .step-caret {
+  transform: rotate(0);
+}
+
+/* ---------- 闸门：横在轨上的确认 ---------- */
+/* 节点：等你确认 = 静止的琥珀圆点，和侧栏、顶栏同一个符号。
+   圆心在 y=23，对齐标题行（边框 1 + 内边距 12 + 行高 20 / 2）。 */
+.gate-node {
+  margin-top: 13px;
+  color: var(--gate);
+}
+.gate-node::after {
+  inset: 6px;
+  border: 0;
+  background: currentColor;
+  box-shadow: 0 0 0 3px var(--gate-tag);
+}
+/* 白卡 + 琥珀描边 + 投影，和输入框是同一套「轮到你了」的样子；琥珀只留在描边和圆点上。 */
+.gate {
+  min-width: 0;
+  flex: 1;
+  margin: 0 0 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--gate-line);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+.gate.is-risky {
+  border-color: var(--danger-line);
+}
+.gate-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 10px;
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 20px;
+}
+.gate-head strong {
+  font-weight: 600;
+}
+/* 风险原因：淡红底小牌，红色集中在这里。 */
+.gate-why {
+  display: inline-block;
+  margin: 6px 0 0;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: 12.5px;
+}
+.gate pre {
+  max-height: 280px;
+  margin: 10px 0 0;
+  padding: 10px 14px;
+  overflow: auto;
+  border-radius: 8px;
+  background: var(--code-bg);
+  color: var(--code-ink);
+  font-family: var(--mono);
+  font-size: calc(12px * var(--code-scale, 1));
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.gate-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+}
+/* 说明紧跟在「拒绝」后面，说的就是它。 */
+.gate-wait {
+  margin-left: 4px;
+  color: var(--ink-3);
+  font-size: 12px;
+}
+.approval-button {
+  height: 30px;
+  padding: 0 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 13px;
+  cursor: pointer;
+}
+.approval-button:hover:not(:disabled) {
+  background: var(--hover);
+}
+.approval-button.is-primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+.approval-button.is-primary:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+/* 闸门的「拒绝」不再用；待确认浮层（ApprovalInbox）还在用。 */
+.approval-button.is-danger {
+  color: var(--danger);
+}
+.approval-button:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+/* diff：+ 行绿底、- 行红底，其余是上下文。 */
+.step pre.tool-diff,
+.gate pre.tool-diff {
+  white-space: pre;
+  word-break: normal;
+}
+.tool-diff span {
+  display: block;
+  margin: 0 -14px;
+  padding: 0 14px;
+}
+.tool-diff .is-add {
+  background: var(--ok-soft);
+  color: var(--ok-ink);
+}
+.tool-diff .is-del {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+/* ---------- 空会话 ---------- */
+.empty-stage {
+  display: grid;
+  width: min(var(--content-width), calc(100% - 48px));
+  margin: 0 auto 28px;
+  justify-items: center;
+  text-align: center;
+  animation: empty-rise 520ms cubic-bezier(0.2, 0.7, 0.3, 1) both;
+}
+/* 头像：放大到 128，底下垫一圈薄荷光晕，落在白底上边缘不生硬。 */
+.empty-face {
+  position: relative;
+  display: grid;
+  place-items: center;
+  margin-bottom: 26px;
+}
+.empty-face::before {
+  position: absolute;
+  width: 240px;
+  height: 240px;
+  border-radius: 50%;
+  background: radial-gradient(circle, var(--halo) 0%, transparent 68%);
+  content: '';
+}
+.empty-face img {
+  position: relative;
+  width: 128px;
+  height: 128px;
+  /* 和 logo 图里烘好的圆角对齐（1024 图圆角 208），免得再切一刀。 */
+  border-radius: 20.4%;
+  box-shadow: var(--shadow-pop);
+  object-fit: cover;
+}
+.empty-greeting {
+  margin: 0;
+  color: var(--ink);
+  font-size: 28px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  line-height: 1.55;
+  animation: empty-rise 520ms 90ms cubic-bezier(0.2, 0.7, 0.3, 1) both;
+}
+.empty-greeting .empty-line {
+  display: block;
+}
+/* 「小黑」用主色，底下一道薄荷荧光笔似的衬底。 */
+.empty-greeting .empty-name {
+  padding: 0 2px;
+  border-radius: 3px;
+  background: linear-gradient(transparent 64%, var(--accent-soft) 64%);
+  color: var(--accent);
+}
+.empty-emoji {
+  display: inline-block;
+  margin-left: 3px;
+  font-size: 0.88em;
+  vertical-align: -0.04em;
+}
+/* 招手两次就停，别一直晃。 */
+.empty-emoji.is-wave {
+  animation: wave 1.1s ease-in-out 2;
+  transform-origin: 70% 80%;
+}
+@keyframes wave {
+  0%,
+  60%,
+  100% {
+    transform: rotate(0deg);
+  }
+  15% {
+    transform: rotate(16deg);
+  }
+  30% {
+    transform: rotate(-10deg);
+  }
+  45% {
+    transform: rotate(12deg);
+  }
+}
+@keyframes empty-rise {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}

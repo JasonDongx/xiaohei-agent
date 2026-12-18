@@ -1,0 +1,468 @@
+/* 设置页通用的卡片、行、开关，和「划词」小节的状态点、使用说明 */
+
+/* .workspace-shell 自带 display:flex，会盖掉 hidden 属性。 */
+.workspace-shell[hidden] {
+  display: none;
+}
+
+.selection-state {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--ink-2);
+  font-size: 12px;
+  white-space: nowrap;
+  -webkit-app-region: no-drag;
+}
+
+.selection-state i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ink-3);
+  opacity: 0.6;
+}
+
+.selection-state.is-running i {
+  background: var(--accent);
+  opacity: 1;
+}
+
+.selection-state.is-waiting-permission i,
+.selection-state.is-loading i {
+  background: #c08a2e;
+  opacity: 1;
+  animation: pulse 1.6s ease-in-out infinite;
+}
+
+.selection-state.is-failed i {
+  background: var(--danger);
+  opacity: 1;
+}
+
+/* ---- 设置页的框架：左边分组导航，右边当前分组的内容 ---- */
+.settings-page {
+  min-height: 0;
+  flex: 1;
+  overflow-y: auto;
+  container-type: inline-size;
+}
+
+.settings-frame {
+  display: grid;
+  grid-template-columns: 152px minmax(0, 720px);
+  justify-content: center;
+  align-items: start;
+  gap: 22px 24px;
+  max-width: 944px;
+  margin: 0 auto;
+  padding: 26px 24px 40px;
+}
+
+.settings-frame-wide {
+  grid-column: 1 / -1;
+}
+
+.settings-groups {
+  position: sticky;
+  top: 26px;
+  display: grid;
+  align-content: start;
+  gap: 2px;
+}
+
+.settings-group-link {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 34px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--ink-2);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.settings-group-link .icon {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  color: var(--ink-3);
+}
+
+.settings-group-link:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+.settings-group-link:hover .icon {
+  color: var(--ink-2);
+}
+
+.settings-group-link.is-active {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.settings-group-link.is-active .icon {
+  color: var(--accent);
+}
+
+.settings-panels {
+  min-width: 0;
+}
+
+/* 一屏只显示一个分组；其余分组还挂在 DOM 里，只是 hidden。 */
+.settings-panel {
+  display: grid;
+  align-content: start;
+  gap: 24px;
+}
+
+.settings-panel[hidden] {
+  display: none;
+}
+
+/* 分组的标题和一句简介。 */
+.settings-group-head {
+  display: grid;
+  gap: 5px;
+  padding: 0 2px;
+}
+
+.settings-group-head h2 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.settings-group-head p {
+  max-width: 620px;
+  margin: 0;
+  color: var(--ink-2);
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+/* 分组里的一节：小节标题 + 说明，下面是卡片。 */
+.settings-block {
+  display: grid;
+  gap: 10px;
+}
+
+.settings-block-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 0 2px;
+}
+
+.settings-block-title {
+  display: grid;
+  min-width: 0;
+  gap: 3px;
+}
+
+.settings-block-title h2 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.settings-block-title p {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: 12.5px;
+  line-height: 1.65;
+}
+
+.settings-block-aside {
+  flex: none;
+  padding-bottom: 2px;
+}
+
+/* 内容列窄了（窗口小）就换成单列：分组导航吸在顶上横排。 */
+@container (max-width: 900px) {
+  .settings-frame {
+    grid-template-columns: minmax(0, 720px);
+    gap: 10px;
+    padding-top: 14px;
+  }
+
+  .settings-groups {
+    top: 0;
+    z-index: 2;
+    display: flex;
+    gap: 4px;
+    margin: 0 -10px;
+    padding: 8px 10px;
+    overflow-x: auto;
+    background: var(--bg);
+    box-shadow: 0 1px 0 var(--line);
+  }
+
+  .settings-group-link {
+    width: auto;
+    flex: none;
+    height: 30px;
+    padding: 0 12px;
+    border-radius: 999px;
+    font-size: 12.5px;
+  }
+}
+
+.settings-notice {
+  margin: 0;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--hover);
+  color: var(--ink-2);
+}
+
+.settings-error {
+  width: 100%;
+  margin: 0;
+}
+
+.settings-card {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  padding: 14px 16px;
+}
+
+.settings-row + .settings-row {
+  border-top: 1px solid var(--line);
+}
+
+.settings-row.is-stacked {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+
+.settings-row-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+}
+
+.settings-text {
+  display: grid;
+  min-width: 0;
+  gap: 3px;
+}
+
+.settings-text strong {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.settings-text span {
+  color: var(--ink-2);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.settings-text code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--code-bg);
+  color: var(--code-ink);
+  font-family: var(--mono);
+  font-size: 11.5px;
+}
+
+.settings-danger {
+  color: var(--danger) !important;
+}
+
+.permission-badge {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 999px;
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: 12px;
+}
+
+.permission-badge.is-ok {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.permission-badge .icon {
+  width: 13px;
+  height: 13px;
+}
+
+.permission-help {
+  display: grid;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: var(--side);
+}
+
+.permission-help p {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+.permission-help b {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.permission-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.settings-button {
+  height: 28px;
+  padding: 0 12px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.settings-button:hover {
+  background: var(--accent-hover);
+}
+
+.settings-button.is-quiet {
+  border-color: var(--line);
+  background: var(--surface);
+  color: var(--ink);
+}
+
+.settings-button.is-quiet:hover {
+  background: var(--hover);
+}
+
+.toggle {
+  position: relative;
+  width: 36px;
+  height: 21px;
+  flex: none;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: var(--toggle-off);
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.toggle i {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 18%);
+  transition: transform 0.15s ease;
+}
+
+.toggle.is-on {
+  background: var(--accent);
+}
+
+.toggle.is-on i {
+  transform: translateX(15px);
+}
+
+.settings-usage {
+  padding: 14px 16px;
+}
+
+.settings-usage ol {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0 0 0 18px;
+  color: var(--ink-2);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+/* 模型设置页的表单控件，沿用上面的 settings-card / settings-row。 */
+.settings-row.is-field {
+  /* settings-row 的 justify-content: space-between 会让单列网格按内容收窄，这里显式铺满。 */
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.settings-field-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.settings-input,
+.settings-select {
+  height: 30px;
+  min-width: 0;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 12.5px;
+}
+
+.settings-input {
+  width: 100%;
+  font-family: var(--mono);
+}
+
+.settings-input.is-number {
+  width: 120px;
+  flex: none;
+}
+
+.settings-select {
+  flex: none;
+  width: 260px;
+  font-family: var(--mono);
+}
+
+.settings-input:focus,
+.settings-select:focus-visible {
+  border-color: var(--accent);
+}
+
+.settings-saved {
+  color: var(--accent);
+  font-size: 12px;
+}
+
+.settings-button:disabled {
+  background: var(--accent);
+}

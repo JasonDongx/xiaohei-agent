@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "desktop-web",
+      "runtimeExecutable": "npx",
+      "runtimeArgs": ["tsx", "scripts/desktop-web.ts"],
+      "port": 8790
+    }
+  ]
+}

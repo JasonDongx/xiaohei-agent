@@ -1,0 +1,29 @@
+/* 设置页「快捷键」：沿用 settings-row 的行布局，右边把快捷键画成一串键帽。 */
+.shortcut-keys {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  color: var(--ink-3);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.shortcut-keys kbd {
+  display: inline-grid;
+  min-width: 24px;
+  height: 24px;
+  box-sizing: border-box;
+  padding: 0 7px;
+  place-items: center;
+  border: 1px solid var(--line);
+  border-bottom-width: 2px;
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--ink-2);
+  font-family: var(--mono);
+  font-size: 11.5px;
+  line-height: 1;
+}
+.shortcut-note {
+  color: var(--ink-3);
+}

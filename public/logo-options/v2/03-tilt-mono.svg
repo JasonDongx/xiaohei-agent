@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 640" role="img">
+  <title>小黑 03-tilt mono</title>
+  <rect width="640" height="640" fill="#ffffff"/>
+  <g transform="rotate(-12 320 340)">
+    <rect x="160" y="128" width="92" height="200" rx="46" fill="#1b2420" transform="rotate(-14 206 228)"/>
+    <rect x="420" y="250" width="92" height="220" rx="46" fill="#1b2420" transform="rotate(-34 466 300)"/>
+    <rect x="170" y="205" width="300" height="270" rx="118" fill="#1b2420"/>
+    <circle cx="268" cy="322" r="22" fill="#ffffff"/>
+    <circle cx="376" cy="322" r="22" fill="#ffffff"/>
+    <ellipse cx="322" cy="398" rx="30" ry="20" fill="#ffffff"/>
+  </g>
+</svg>

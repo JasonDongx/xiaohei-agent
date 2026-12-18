@@ -1,0 +1,141 @@
+/* 设置页的「手机」小节。卡片、按钮、输入框、开关沿用 settings-* / toggle，这里只补它自己的排版。 */
+
+.remote-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 12px 16px;
+}
+
+.remote-row + .remote-row,
+.remote-devices,
+.remote-pairing {
+  border-top: 1px solid var(--line);
+}
+
+.remote-row.is-column {
+  align-items: flex-start;
+}
+
+.remote-main {
+  display: grid;
+  min-width: 0;
+  flex: 1 1 280px;
+  gap: 3px;
+}
+
+.remote-main strong {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.remote-sub {
+  color: var(--ink-3);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.remote-sub.is-bad,
+.remote-line.is-bad {
+  color: var(--danger);
+}
+
+.remote-line {
+  margin: 0;
+  padding: 12px 16px;
+  color: var(--ink-2);
+  font-size: 12.5px;
+}
+
+.remote-line.is-ok {
+  color: var(--accent);
+}
+
+.remote-line + .remote-row,
+.remote-line + .remote-line {
+  border-top: 1px solid var(--line);
+}
+
+.remote-pairing {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px 24px;
+  padding: 16px;
+  background: var(--code-bg);
+}
+
+/* 二维码要黑白分明才扫得出来，不跟着主题着色。 */
+.remote-qr {
+  width: 176px;
+  height: 176px;
+  flex: none;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fff;
+}
+
+.remote-qr.is-expired {
+  opacity: 0.25;
+}
+
+.remote-pairing-text {
+  display: grid;
+  min-width: 0;
+  flex: 1 1 240px;
+  justify-items: start;
+  gap: 6px;
+}
+
+.remote-code {
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+}
+
+.remote-pairing-text .remote-sub {
+  margin: 0;
+}
+
+.remote-devices {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.remote-devices li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 16px;
+}
+
+.remote-devices li + li {
+  border-top: 1px solid var(--line);
+}
+
+.remote-code-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.remote-code-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.remote-code-input {
+  width: 120px;
+  font-family: var(--mono);
+  letter-spacing: 0.2em;
+  text-align: center;
+}

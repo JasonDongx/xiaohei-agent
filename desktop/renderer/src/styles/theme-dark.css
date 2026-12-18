@@ -1,0 +1,134 @@
+/*
+ * 暗色模式：只换颜色，不动尺寸。
+ * 深浅由 <html data-theme="light|dark"> 决定（见 appearance.ts）：这里覆盖 base.css 里的整套颜色变量，
+ * 预览页和记忆页自己那几枚变量，以及小黑（白底视频靠 multiply 混进页面，暗色下要换一种混法）。
+ * 规则都带 [data-theme='dark']，选择器权重比原规则高，导入顺序不用管。
+ *
+ * 配色取中性灰，不带绿：侧栏浅一档（#262626），内容区深一档（#171717），卡片和输入框落在两者之间。
+ * 强调色也收成中性亮灰——按钮是浅底深字，选中态是提亮一档的灰面；只有语义色（等确认的琥珀、出错的淡红、
+ * diff 的加减）保留一点颜色，都压过饱和度。
+ * 另一套偏绿的暗色在 theme-dark-mint.css（data-dark-style='mint'），结构类规则两边共用。
+ */
+
+[data-theme='dark'] {
+  color-scheme: dark;
+
+  --bg: #171717;
+  --side: #262626;
+  --surface: #222222;
+  --hover: rgb(255 255 255 / 6%);
+  --active: #333333;
+  --ink: #ececec;
+  --ink-2: #a3a3a3;
+  --ink-3: #7a7a7a;
+  --line: #2e2e2e;
+  --rail: #3a3a3a;
+  --accent: #ededed;
+  --accent-hover: #ffffff;
+  --accent-soft: #303030;
+  --accent-ink: #171717;
+  --ink-contrast: #171717;
+  --user-bubble: #2a2a2a;
+  --code-bg: #1f1f1f;
+  --code-ink: #c4c4c4;
+  --gate: #d9a441;
+  --gate-soft: #29231a;
+  --gate-line: #4a3e26;
+  --gate-tag: #3a3020;
+  --danger: #e0867e;
+  --danger-soft: #2c1f1e;
+  --shadow: 0 1px 2px rgb(0 0 0 / 32%), 0 6px 20px rgb(0 0 0 / 30%);
+  --focus: rgb(255 255 255 / 28%);
+  --shadow-pop: 0 12px 32px rgb(0 0 0 / 55%), 0 2px 6px rgb(0 0 0 / 40%);
+  --shadow-panel: 0 1px 2px rgb(0 0 0 / 35%), 0 4px 12px -4px rgb(0 0 0 / 45%);
+  --shadow-drawer: -12px 0 36px rgb(0 0 0 / 50%);
+  --danger-line: #5a3431;
+  --danger-wash: #2a1d1c;
+  --ok: #7cc79a;
+  --ok-soft: #1e2a22;
+  --ok-ink: #a5ddbb;
+  --scrim: rgb(0 0 0 / 55%);
+  --toggle-off: #444444;
+  --halo: rgb(255 255 255 / 6%);
+  --thumb: rgb(255 255 255 / 14%);
+  --thumb-hover: rgb(255 255 255 / 24%);
+  --thumb-active: rgb(255 255 255 / 34%);
+}
+
+/* 侧栏比内容区亮一档：两片灰直接相接，中间不再画一条线。 */
+[data-theme='dark'] .sidebar {
+  border-right-color: transparent;
+}
+
+/* 预览页自己的三张面（纸面 / 栏面 / 发丝线）和选中、查找的高亮。 */
+[data-theme='dark'] .preview-page {
+  --pv-paper: #1b1b1b;
+  --pv-chrome: #222222;
+  --pv-rule: #2e2e2e;
+  --pv-guide: #232323;
+  --pv-gutter: #6e6e6e;
+  --pv-thumb: rgb(255 255 255 / 16%);
+  --pv-select: rgb(255 255 255 / 14%);
+  --pv-select-blur: rgb(255 255 255 / 7%);
+  --pv-match: rgb(255 255 255 / 8%);
+  --pv-find: rgb(217 164 65 / 22%);
+  --pv-find-strong: rgb(217 164 65 / 38%);
+  --mark-renamed: #6fa8dc;
+}
+
+/* 记忆页「小黑自己」那一点淡紫。 */
+[data-theme='dark'] .memory-page {
+  --self: #a996e0;
+  --self-soft: #262335;
+  --self-wash: #1e1d26;
+}
+
+/* 右侧滑出的详情抽屉：暗色下阴影要更重才看得出层次。 */
+[data-theme='dark'] .ctx-viewer {
+  box-shadow: -20px 0 48px rgb(0 0 0 / 45%);
+}
+
+/*
+ * 小黑：素材是白底视频，浅色下整只靠 multiply 混进页面（白混成页面底色）。暗色页面会把它压成一团黑，
+ * 所以换一种混法：外层垫一块白底并隔成一层（isolation），画面再 multiply 到这块底上，
+ * 最后整块用圆形遮罩从里往外慢慢化开——不是一块底板，是一圈自然过渡的光晕。
+ * 飞行中的替身同理。
+ */
+[data-theme='dark'] .xh-avatar {
+  isolation: isolate;
+  mix-blend-mode: normal;
+  background: #fff;
+  mask-image: radial-gradient(
+    closest-side,
+    #000 0%,
+    #000 36%,
+    rgb(0 0 0 / 90%) 48%,
+    rgb(0 0 0 / 66%) 62%,
+    rgb(0 0 0 / 38%) 77%,
+    rgb(0 0 0 / 15%) 90%,
+    rgb(0 0 0 / 0%) 100%
+  );
+}
+
+[data-theme='dark'] .xh-stage {
+  mix-blend-mode: multiply;
+}
+
+[data-theme='dark'] .xh-flyer {
+  mix-blend-mode: normal;
+}
+
+/* 没事 / 庆祝时身后那团光：暗色下不要薄荷绿，换成中性的亮光。 */
+[data-theme='dark'] .xh-avatar[data-mood='celebrate']::before {
+  --xh-aura: rgb(240 240 240 / 85%);
+}
+
+/* 窄窗口时右侧栏是浮层：浅色下垫一块页面底色给 multiply 用，暗色下已经自带底了，只留身后那团光。 */
+@media (max-width: 1279px) {
+  [data-theme='dark'] .xh-avatar.is-panel::before {
+    inset: 6% 4% 0;
+    border-radius: 50%;
+    background: radial-gradient(closest-side, var(--xh-aura), rgb(252 253 252 / 0%));
+    mask-image: none;
+  }
+}

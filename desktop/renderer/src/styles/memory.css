@@ -1,0 +1,887 @@
+/*
+ * 「记忆」页：左边一列像文件列表的导航（更新记录 / 小黑 / 长期记忆 / 日记），右边只看选中的那一条。
+ * 左右各自滚动，读一条记忆不用在整页里上下翻。按钮沿用 settings-button，颜色只用 base.css 的变量。
+ * 主人的原话用左边一道竖线的引用块，和小黑的话分开；改动用 ins / del 逐句标出来。
+ */
+
+.memory-page {
+  /* 「小黑自己」（性格、心情、常驻记忆）用一点淡紫，和记忆改动的绿、黄、红分开。 */
+  --self: #5b4a8a;
+  --self-soft: #ece7f6;
+  --self-wash: #f4f1fa;
+
+  position: relative;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  background: var(--bg);
+  container-type: inline-size;
+}
+
+.memory-page[hidden] {
+  display: none;
+}
+
+.memory-frame {
+  box-sizing: border-box;
+  display: flex;
+  width: 100%;
+  max-width: 1080px;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  margin: 0 auto;
+  padding: 26px 28px 0;
+}
+
+.memory-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.memory-head h1 {
+  flex: 1;
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.memory-page .settings-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.memory-page .settings-button:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.memory-page .settings-button .icon {
+  width: 14px;
+  height: 14px;
+}
+
+.memory-page .icon.is-spinning {
+  animation: spin 0.9s linear infinite;
+}
+
+.memory-hint {
+  max-width: 720px;
+  margin: 9px 0 0;
+  color: var(--ink-2);
+  line-height: 1.6;
+}
+
+.memory-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin: 8px 0 0;
+  color: var(--ink-3);
+  font-size: 12px;
+}
+
+.memory-status .icon {
+  width: 13px;
+  height: 13px;
+}
+
+.memory-status-error {
+  color: var(--danger);
+}
+
+.memory-banner-error {
+  margin: 12px 0 0;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.memory-quiet {
+  margin: 8px 0 0;
+  color: var(--ink-3);
+  font-size: 12px;
+}
+
+/* ---------- 两列：左边导航，右边详情 ---------- */
+
+.memory-body {
+  display: grid;
+  min-height: 0;
+  flex: 1;
+  grid-template-columns: 232px minmax(0, 1fr);
+  gap: 0 30px;
+  margin-top: 16px;
+}
+
+.memory-nav {
+  min-height: 0;
+  padding: 0 16px 36px 0;
+  overflow-y: auto;
+  border-right: 1px solid var(--line);
+}
+
+.memory-nav-tree {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.memory-detail {
+  min-width: 0;
+  min-height: 0;
+  padding: 0 4px 56px 0;
+  overflow-y: auto;
+}
+
+.memory-detail-col {
+  max-width: 760px;
+}
+
+/* ---------- 左边导航 ---------- */
+
+.memory-nav-heading {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 4px;
+  padding: 0 8px;
+  color: var(--ink-3);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  line-height: 18px;
+}
+
+.memory-nav-heading .memory-nav-meta,
+.memory-nav-heading .memory-nav-badge {
+  margin-left: auto;
+}
+
+.memory-nav-items {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.memory-nav-item {
+  display: flex;
+  width: 100%;
+  min-height: 29px;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: var(--ink-2);
+  font-size: 12.5px;
+  line-height: 1.4;
+  text-align: left;
+  cursor: pointer;
+}
+
+.memory-nav-item:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+.memory-nav-item[aria-current='page'] {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.memory-nav-label {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.memory-nav-meta {
+  flex: none;
+  color: var(--ink-3);
+  font: 11px var(--mono);
+}
+
+.memory-nav-meta.is-hot {
+  color: var(--accent);
+}
+
+.memory-nav-item[aria-current='page'] .memory-nav-meta {
+  color: inherit;
+  opacity: 0.72;
+}
+
+.memory-nav-badge {
+  display: inline-flex;
+  height: 17px;
+  min-width: 17px;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: var(--hover);
+  color: var(--ink-2);
+  font: 11px/17px var(--mono);
+}
+
+.memory-nav-badge.is-hot {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+.memory-nav-scopes {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.memory-nav-scope-head {
+  display: flex;
+  width: 100%;
+  min-height: 28px;
+  align-items: center;
+  gap: 3px;
+  padding: 4px 8px 4px 4px;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: var(--ink-2);
+  font-size: 12.5px;
+  line-height: 1.4;
+  text-align: left;
+  cursor: pointer;
+}
+
+.memory-nav-scope-head:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+.memory-nav-scope-head .memory-nav-label {
+  font-weight: 500;
+}
+
+.memory-nav-chev {
+  display: grid;
+  width: 16px;
+  height: 16px;
+  flex: none;
+  place-items: center;
+  color: var(--ink-3);
+  transition: transform 0.15s ease;
+}
+
+.memory-nav-chev .icon {
+  width: 12px;
+  height: 12px;
+}
+
+.memory-nav-chev.is-open {
+  transform: rotate(90deg);
+}
+
+.memory-nav-items.is-entries {
+  margin: 1px 0 5px 15px;
+}
+
+.memory-nav-items.is-entries .memory-nav-item {
+  min-height: 26px;
+  padding: 4px 8px;
+  font-size: 12px;
+}
+
+.memory-nav-empty {
+  margin: 2px 0 2px 24px;
+  color: var(--ink-3);
+  font-size: 12px;
+}
+
+/* ---------- 右边详情：页头 ---------- */
+
+.memory-detail-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.memory-detail-title {
+  min-width: 0;
+  flex: 1;
+}
+
+.memory-detail-title h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.memory-detail-sub {
+  margin: 5px 0 0;
+  color: var(--ink-3);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.memory-detail-head > .settings-button,
+.memory-detail-head > .memory-tag {
+  flex: none;
+  margin-top: 2px;
+}
+
+/* ---------- 标签 tag ---------- */
+
+.memory-tag {
+  display: inline-flex;
+  height: 18px;
+  flex: none;
+  align-items: center;
+  padding: 0 6px;
+  border-radius: 5px;
+  background: var(--hover);
+  color: var(--ink-2);
+  font-size: 11px;
+  font-weight: 400;
+  white-space: nowrap;
+}
+
+.memory-tag.is-hot,
+.memory-tag.is-new {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.memory-tag.is-edit,
+.memory-tag.is-merge {
+  background: var(--gate-tag);
+  color: var(--gate);
+}
+
+.memory-tag.is-delete {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.memory-tag.is-self,
+.memory-tag.is-type-user {
+  background: var(--self-soft);
+  color: var(--self);
+}
+
+.memory-tag.is-scope {
+  background: var(--active);
+  color: var(--ink-2);
+}
+
+/* ---------- 更新记录 ---------- */
+
+.memory-report {
+  display: flex;
+  flex-direction: column;
+}
+
+.memory-items {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 14px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.memory-item {
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  transition: opacity 0.2s;
+}
+
+.memory-item.is-rejected {
+  opacity: 0.6;
+}
+
+.memory-item.is-accepted {
+  border-color: var(--accent-soft);
+}
+
+.memory-item-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+
+.memory-item-title {
+  min-width: 0;
+  font-weight: 500;
+}
+
+/* 条目名和仓库名：放在标题下面一行，小字等宽，不抢标题的位置。 */
+.memory-item-place {
+  margin: 3px 0 0;
+  color: var(--ink-3);
+  font: 11px var(--mono);
+}
+
+.memory-summary {
+  margin: 12px 0 0;
+  color: var(--ink);
+  line-height: 1.7;
+}
+
+.memory-note {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 8px 0 0;
+  color: var(--gate);
+  font-size: 12px;
+}
+
+.memory-note .icon {
+  width: 13px;
+  height: 13px;
+}
+
+.memory-prose {
+  margin: 8px 0 0;
+  color: var(--ink);
+  line-height: 1.7;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.memory-prose.is-removed {
+  color: var(--ink-3);
+  text-decoration: line-through;
+}
+
+.memory-diff ins {
+  border-radius: 3px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  text-decoration: none;
+}
+
+.memory-diff del {
+  border-radius: 3px;
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.memory-merge {
+  margin: 8px 0 0;
+  color: var(--ink-2);
+  font-size: 12px;
+}
+
+.memory-reason {
+  margin: 8px 0 0;
+  color: var(--ink-2);
+  font-size: 12px;
+}
+
+.memory-reason::before {
+  content: '为什么：';
+  color: var(--ink-3);
+}
+
+/* 主人的原话：左边一道竖线，和小黑写的分开。 */
+.memory-evidence {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.memory-evidence li {
+  padding: 2px 0 2px 10px;
+  border-left: 2px solid var(--rail);
+  color: var(--ink-2);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.memory-item-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.memory-decided {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--ink-3);
+  font-size: 12px;
+}
+
+.memory-decided.is-ok {
+  color: var(--accent);
+}
+
+.memory-decided .icon {
+  width: 13px;
+  height: 13px;
+}
+
+.memory-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 4px;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: var(--ink-2);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.memory-link:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+.memory-link .icon {
+  width: 13px;
+  height: 13px;
+}
+
+.memory-item-error {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--danger);
+  font-size: 12px;
+}
+
+.memory-report-foot {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 12px;
+}
+
+/* ---------- 空状态 ---------- */
+
+.memory-empty {
+  max-width: 440px;
+  margin: 32px 0 0;
+  color: var(--ink-2);
+}
+
+.memory-empty h3 {
+  margin: 0 0 6px;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.memory-empty p {
+  margin: 0 0 14px;
+  line-height: 1.6;
+}
+
+/* ---------- 小黑：心情和性格 ---------- */
+
+.memory-self {
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+}
+
+.memory-section-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin-bottom: 4px;
+}
+
+.memory-section-head h3 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.memory-card-meta {
+  color: var(--ink-3);
+  font-size: 12px;
+}
+
+.memory-prose.is-builtin {
+  padding: 10px 12px;
+  border-left: 2px solid var(--self-soft);
+  color: var(--ink);
+}
+
+.memory-mood {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--self-wash);
+}
+
+.memory-mood.is-faded {
+  background: var(--hover);
+  color: var(--ink-2);
+}
+
+.memory-editor textarea {
+  box-sizing: border-box;
+  width: 100%;
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--ink);
+  font: inherit;
+  line-height: 1.7;
+  resize: vertical;
+}
+
+.memory-editor textarea:focus-visible {
+  border-color: var(--accent);
+  outline: 2px solid var(--accent-soft);
+}
+
+.memory-editor footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.memory-editor footer .memory-card-meta {
+  margin-right: auto;
+}
+
+.memory-history {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.memory-history li {
+  display: flex;
+  /* 日期是 12px 等宽、描述是正文字号，靠基线对齐才不会一个翘一个沉。 */
+  align-items: baseline;
+  gap: 8px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.memory-history li:last-child {
+  border-bottom: 0;
+}
+
+.memory-history details {
+  min-width: 0;
+  flex: 1;
+}
+
+.memory-history summary {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  color: var(--ink-2);
+  line-height: 20px;
+  cursor: pointer;
+}
+
+.memory-history time {
+  color: var(--ink-3);
+  /* 等宽日期和描述同一行高，行首和行尾都在一条基线上。 */
+  font: 12px/20px var(--mono);
+}
+
+.memory-history .memory-link {
+  flex: none;
+  line-height: 20px;
+  white-space: nowrap;
+}
+
+/* ---------- 长期记忆条目详情 ---------- */
+
+.memory-crumb {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0 0 5px;
+  color: var(--ink-3);
+  font-size: 11.5px;
+}
+
+.memory-crumb span::before {
+  content: '·';
+  margin-right: 8px;
+  color: var(--rail);
+}
+
+.memory-entry-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.memory-entry-meta time {
+  color: var(--ink-3);
+  font: 11px var(--mono);
+}
+
+.memory-entry-meta .memory-usage {
+  margin-left: auto;
+}
+
+.memory-entry-detail > .memory-prose {
+  margin-top: 16px;
+}
+
+.memory-entry-detail > .memory-file {
+  margin-top: 14px;
+}
+
+.memory-usage {
+  position: relative;
+  display: inline-flex;
+  width: 168px;
+  height: 18px;
+  align-items: center;
+  overflow: hidden;
+  border-radius: 5px;
+  background: var(--hover);
+}
+
+.memory-usage i {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: var(--accent-soft);
+}
+
+.memory-usage.is-near i {
+  background: var(--gate-tag);
+}
+
+.memory-usage.is-full i {
+  background: var(--danger-soft);
+}
+
+.memory-usage span {
+  position: relative;
+  width: 100%;
+  color: var(--ink-2);
+  font: 11px var(--mono);
+  text-align: center;
+}
+
+/* 原文底下的文件地址：点开在预览页看全文（仓库外的文件）。 */
+.memory-file {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  margin-top: 8px;
+  padding: 2px 6px 2px 4px;
+  overflow: hidden;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: var(--ink-3);
+  font: 11px var(--mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.memory-file:hover {
+  background: var(--hover);
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.memory-file .icon {
+  width: 12px;
+  height: 12px;
+  flex: none;
+}
+
+/* ---------- 日记 ---------- */
+
+.memory-day {
+  margin-top: 18px;
+}
+
+.memory-day h3 {
+  margin: 0 0 6px;
+  color: var(--ink-2);
+  font: 600 12px var(--mono);
+}
+
+.memory-day ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.memory-day li {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr);
+  gap: 8px;
+  padding: 5px 0;
+  border-bottom: 1px solid var(--line);
+  line-height: 1.6;
+}
+
+.memory-day time {
+  color: var(--ink-3);
+  font: 12px/1.6 var(--mono);
+}
+
+.memory-day li span {
+  grid-column: 2;
+}
+
+/* 主区域窄了（小窗口）：左栏收窄一点，两列照样并排。 */
+@container (max-width: 820px) {
+  .memory-frame {
+    padding: 22px 20px 0;
+  }
+
+  .memory-body {
+    grid-template-columns: 188px minmax(0, 1fr);
+    gap: 0 20px;
+  }
+
+  .memory-nav {
+    padding-right: 12px;
+  }
+
+  .memory-day li {
+    grid-template-columns: 40px minmax(0, 1fr);
+  }
+}

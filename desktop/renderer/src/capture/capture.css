@@ -1,0 +1,306 @@
+/*
+ * 截图浮层。强调色跟小黑的主题走：选区框、工具栏的选中态都是薄荷绿（暗色主题的 --accent）。
+ * 标注用的红框是截图软件通用的正红。浮层永远压在别的窗口上面，所以面板一律深色底。
+ */
+:root {
+  --capture-accent: #4cc38a;
+  --capture-accent-strong: #63d09b;
+  --capture-accent-ink: #0c1a12;
+  --capture-mark: #ff4d4f;
+  --capture-panel: rgba(22, 26, 24, 0.96);
+  --capture-line: rgba(255, 255, 255, 0.1);
+  --capture-text: #eef2ef;
+  --capture-dim: rgba(0, 0, 0, 0.38);
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: transparent;
+}
+
+body {
+  font: 13px/1.4 -apple-system, 'Segoe UI', 'Microsoft YaHei', sans-serif;
+  color: var(--capture-text);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.capture-root {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  cursor: crosshair;
+}
+
+/* 冻结的画面：物理像素的 PNG 铺满这块屏的 CSS 像素。 */
+.capture-frame {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: fill;
+  pointer-events: none;
+}
+
+/* 还没框到东西时整屏压暗；框出来之后由选区框的阴影接手。 */
+.capture-dim {
+  position: absolute;
+  inset: 0;
+  background: var(--capture-dim);
+  pointer-events: none;
+}
+
+/* 其它候选区域的虚线分割线：很淡，只是提示「整屏 / 窗口 / 面板」各在哪一层。 */
+.capture-guide {
+  position: absolute;
+  box-sizing: border-box;
+  border: 1px dashed rgba(255, 255, 255, 0.3);
+  pointer-events: none;
+}
+
+/*
+ * 选区框：细实线 + 外面一圈深色描边（压在浅色背景上也看得清）。
+ * 那一圈超大的阴影就是选区外的暗化遮罩。
+ */
+.capture-selection {
+  position: absolute;
+  box-sizing: border-box;
+  border: 1.5px solid var(--capture-accent);
+  box-shadow:
+    0 0 0 1px rgba(0, 0, 0, 0.45),
+    0 0 0 100vmax var(--capture-dim);
+  pointer-events: none;
+}
+
+/* 定住之后要能拖着挪，手柄也要能点。 */
+.capture-selection.is-locked {
+  pointer-events: auto;
+  cursor: move;
+}
+
+/* 开着红框工具时，选区里是画画的十字。 */
+.capture-selection.is-drawing {
+  cursor: crosshair;
+}
+
+/* 尺寸徽标：默认挂在选区左上角外面，贴着屏幕顶边时收进框里。 */
+.capture-badge {
+  position: absolute;
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: rgba(18, 22, 20, 0.88);
+  color: var(--capture-text);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+/* 八个手柄：白底绿边，拖它们改选区大小。 */
+.capture-handle {
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  box-sizing: border-box;
+  border: 1.5px solid var(--capture-accent);
+  border-radius: 3px;
+  background: #fff;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35);
+  transform: translate(-50%, -50%);
+}
+
+.capture-handle:hover {
+  background: var(--capture-accent-strong);
+}
+
+/* 画在选区里的红框：尺寸和选区一样大，超出选区的部分裁掉。 */
+.capture-marks {
+  position: absolute;
+  overflow: hidden;
+  fill: none;
+  stroke: var(--capture-mark);
+  pointer-events: none;
+}
+
+.capture-toolbar {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  border: 1px solid var(--capture-line);
+  border-radius: 11px;
+  background: var(--capture-panel);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.42);
+  white-space: nowrap;
+  cursor: default;
+  animation: capture-pop 140ms cubic-bezier(0.2, 0.9, 0.3, 1.2) both;
+}
+
+@keyframes capture-pop {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.96);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.capture-toolbar button,
+.capture-card button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+  transition:
+    background 100ms ease,
+    color 100ms ease;
+}
+
+/* 工具栏全是图标按钮：统一正方形，图标比卡片里的大一号，不看文字也认得出。 */
+.capture-toolbar button {
+  width: 32px;
+  padding: 0;
+}
+
+.capture-toolbar button svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+
+.capture-card button svg {
+  width: 15px;
+  height: 15px;
+  flex: none;
+}
+
+.capture-toolbar button:hover:not(:disabled),
+.capture-card button:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+/* 画红框的工具：图标和选中态都用红，一眼分得出它和别的按钮不是一回事。 */
+.capture-toolbar button.is-mark {
+  color: var(--capture-mark);
+}
+
+.capture-toolbar button.is-mark.is-active {
+  background: rgba(255, 77, 79, 0.22);
+  color: var(--capture-mark);
+}
+
+/* 最常用的复制做成实心绿，和小黑主界面的主按钮一个样。 */
+.capture-toolbar button.is-primary {
+  background: var(--capture-accent);
+  color: var(--capture-accent-ink);
+}
+
+.capture-toolbar button.is-primary:hover:not(:disabled) {
+  background: var(--capture-accent-strong);
+}
+
+/* 卡片头上只放图标的关闭按钮。 */
+.capture-card button.is-icon {
+  width: 30px;
+  padding: 0;
+}
+
+.capture-toolbar button:disabled,
+.capture-card button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+/* 正在执行的那个动作：图标转圈。 */
+.capture-toolbar svg.is-spin {
+  animation: capture-spin 900ms linear infinite;
+}
+
+@keyframes capture-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.capture-divider {
+  width: 1px;
+  height: 18px;
+  margin: 0 3px;
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.capture-card {
+  position: absolute;
+  display: grid;
+  gap: 8px;
+  width: 400px;
+  padding: 12px;
+  border: 1px solid var(--capture-line);
+  border-radius: 12px;
+  background: var(--capture-panel);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+  cursor: default;
+}
+
+.capture-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.capture-card textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 110px;
+  max-height: 240px;
+  padding: 8px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.06);
+  color: inherit;
+  font: inherit;
+  resize: vertical;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.capture-card-actions {
+  display: flex;
+  gap: 4px;
+}
+
+.capture-error {
+  margin: 0;
+  color: #ff8b8b;
+}
+
+.capture-notice {
+  position: absolute;
+  left: 50%;
+  bottom: 32px;
+  transform: translateX(-50%);
+  padding: 6px 12px;
+  border: 1px solid var(--capture-line);
+  border-radius: 8px;
+  background: var(--capture-panel);
+  cursor: default;
+}

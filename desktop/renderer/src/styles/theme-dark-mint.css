@@ -1,0 +1,80 @@
+/*
+ * 暗色的第二套配色「薄荷绿」：在 theme-dark.css 的中性灰之上，再把颜色变量换回偏绿的那一套。
+ * 选中方式：<html data-theme="dark" data-dark-style="mint">（见 appearance.ts）。
+ * 两套暗色共用 theme-dark.css 里的结构类规则（侧栏线、抽屉阴影、小黑的光晕），这里只改颜色。
+ * 选择器多带一个属性，权重比 theme-dark.css 高，导入顺序不用管。
+ */
+
+[data-theme='dark'][data-dark-style='mint'] {
+  --bg: #131715;
+  --side: #181d1a;
+  --surface: #1c221f;
+  --hover: rgb(255 255 255 / 6%);
+  --active: #2a332e;
+  --ink: #e7ece9;
+  --ink-2: #a8b3ad;
+  --ink-3: #7c8781;
+  --line: #28302b;
+  --rail: #333d37;
+  --accent: #4cc38a;
+  --accent-hover: #63d09b;
+  --accent-soft: #1d3227;
+  --accent-ink: #0c1a12;
+  --ink-contrast: #131715;
+  --user-bubble: #202925;
+  --code-bg: #1a201d;
+  --code-ink: #b7c2bb;
+  --gate: #e2ad55;
+  --gate-soft: #2a2313;
+  --gate-line: #57431f;
+  --gate-tag: #3a2e17;
+  --danger: #e58a84;
+  --danger-soft: #2c1b1a;
+  --shadow: 0 1px 2px rgb(0 0 0 / 30%), 0 6px 20px rgb(0 0 0 / 28%);
+  --focus: rgb(76 195 138 / 55%);
+  --shadow-pop: 0 12px 32px rgb(0 0 0 / 50%), 0 2px 6px rgb(0 0 0 / 35%);
+  --shadow-panel: 0 1px 2px rgb(0 0 0 / 30%), 0 4px 12px -4px rgb(0 0 0 / 40%);
+  --shadow-drawer: -12px 0 36px rgb(0 0 0 / 45%);
+  --danger-line: #5a2f2c;
+  --danger-wash: #2a1a19;
+  --ok: #5cc98f;
+  --ok-soft: #1b2f24;
+  --ok-ink: #8fe0b4;
+  --scrim: rgb(0 0 0 / 55%);
+  --toggle-off: #3a443e;
+  --halo: rgb(76 195 138 / 16%);
+  --thumb: rgb(255 255 255 / 14%);
+  --thumb-hover: rgb(255 255 255 / 26%);
+  --thumb-active: rgb(255 255 255 / 36%);
+}
+
+/* 这一套里侧栏比内容区暗一档：中间那条线留着。 */
+[data-theme='dark'][data-dark-style='mint'] .sidebar {
+  border-right-color: var(--line);
+}
+
+[data-theme='dark'][data-dark-style='mint'] .preview-page {
+  --pv-paper: #161a18;
+  --pv-chrome: #1b201d;
+  --pv-rule: #28302b;
+  --pv-guide: #222925;
+  --pv-gutter: #6f7a73;
+  --pv-thumb: rgb(255 255 255 / 18%);
+  --pv-select: rgb(76 195 138 / 22%);
+  --pv-select-blur: rgb(255 255 255 / 8%);
+  --pv-match: rgb(76 195 138 / 14%);
+  --pv-find: rgb(226 173 85 / 22%);
+  --pv-find-strong: rgb(226 173 85 / 38%);
+  --mark-renamed: #6fa8dc;
+}
+
+[data-theme='dark'][data-dark-style='mint'] .memory-page {
+  --self: #a996e0;
+  --self-soft: #27223a;
+  --self-wash: #1f1d2b;
+}
+
+/* 庆祝时身后那团光：这一套里还是薄荷绿。 */
+[data-theme='dark'][data-dark-style='mint'] .xh-avatar[data-mood='celebrate']::before {
+  --xh-aura: rgb(214 237 222 / 90%);
+}

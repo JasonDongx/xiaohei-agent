@@ -1,0 +1,414 @@
+/* 设置页「外观」：外观模式、三行字体设置、代码配色卡片，以及字体选择器的弹出菜单。 */
+
+/* ---- 外观模式：跟随系统 / 亮色 / 暗色，三选一的分段开关 ---- */
+.mode-seg {
+  display: flex;
+  flex: none;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--code-bg);
+}
+
+.mode-option {
+  display: inline-flex;
+  height: 28px;
+  align-items: center;
+  gap: 6px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ink-2);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.mode-option .icon {
+  width: 14px;
+  height: 14px;
+}
+
+/* 暗色风格选项前的小色块：两种都是深色，加一圈线才分得开。 */
+.mode-swatch {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  border: 1px solid var(--rail);
+  border-radius: 4px;
+}
+
+.mode-option:hover {
+  color: var(--ink);
+}
+
+.mode-option.is-active {
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 10%), 0 0 0 1px var(--line);
+}
+
+@media (max-width: 980px) {
+  .settings-row:has(.mode-seg) {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
+
+/* ---- 字体行：左边说明，右边字体 + 字号，下面一行样例 ---- */
+.settings-row.font-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px 20px;
+}
+.font-row-head {
+  display: grid;
+  gap: 3px;
+}
+.font-row-head strong {
+  font-size: 13px;
+  font-weight: 600;
+}
+.font-row-head span {
+  color: var(--ink-2);
+  font-size: 12px;
+  line-height: 1.55;
+}
+.font-row-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+/* 样例用的就是根节点上那几个变量：设置一改，样例和全应用一起变。 */
+.font-row-sample {
+  grid-column: 1 / -1;
+  margin: 0;
+  padding: 10px 12px;
+  overflow: hidden;
+  border-radius: 8px;
+  background: var(--code-bg);
+  color: var(--ink);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.font-row-sample.is-ui {
+  font-family: var(--ui);
+  font-size: 13px;
+}
+.font-row-sample.is-prose {
+  font-family: var(--prose);
+  font-size: calc(15px * var(--prose-scale, 1));
+}
+.font-row-sample.is-code {
+  font-family: var(--mono);
+  font-size: calc(12.5px * var(--code-scale, 1));
+}
+.settings-row.font-row-foot {
+  justify-content: space-between;
+  padding-top: 10px;
+  padding-bottom: 10px;
+  color: var(--ink-3);
+  font-size: 12px;
+}
+
+.font-picker-trigger {
+  display: flex;
+  width: 188px;
+  height: 30px;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px 0 11px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.font-picker-trigger:hover,
+.font-picker-trigger.is-open {
+  border-color: var(--rail);
+}
+.font-picker-trigger .icon {
+  width: 13px;
+  height: 13px;
+  flex: none;
+  color: var(--ink-3);
+}
+.font-picker-name {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 字号：− 15px + ，中间的数字点一下回到默认。 */
+.size-stepper {
+  display: flex;
+  height: 30px;
+  align-items: stretch;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+}
+.size-stepper button {
+  display: grid;
+  width: 28px;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+.size-stepper button:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--ink);
+}
+.size-stepper button:disabled {
+  cursor: default;
+  opacity: 0.35;
+}
+.size-stepper button .icon {
+  width: 13px;
+  height: 13px;
+}
+.size-stepper .size-stepper-value {
+  display: flex;
+  width: 58px;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  border-right: 1px solid var(--line);
+  border-left: 1px solid var(--line);
+  color: var(--ink);
+  font-family: var(--mono);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.size-stepper-value small {
+  color: var(--ink-3);
+  font-size: 10px;
+}
+
+/* ---- 代码配色 ---- */
+.theme-groups {
+  display: grid;
+  gap: 14px;
+}
+.theme-group-label {
+  margin: 0 0 6px;
+  color: var(--ink-3);
+  font-size: 11.5px;
+}
+.theme-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(212px, 1fr));
+  gap: 10px;
+}
+.theme-card {
+  position: relative;
+  display: grid;
+  gap: 0;
+  overflow: hidden;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+}
+.theme-card:hover {
+  border-color: var(--rail);
+}
+.theme-card.is-active {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+.theme-card:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.theme-sample {
+  display: grid;
+  padding: 9px 0 10px;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  overflow: hidden;
+  line-height: 1.6;
+  white-space: pre;
+}
+.theme-sample-line {
+  display: flex;
+  overflow: hidden;
+}
+.theme-sample-gutter {
+  width: 22px;
+  flex: none;
+  margin-right: 8px;
+  padding-right: 6px;
+  border-right: 1px solid;
+  text-align: right;
+}
+.theme-card-name {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 8px 11px;
+  border-top: 1px solid var(--line);
+}
+.theme-card-name strong {
+  flex: none;
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.theme-card-name span {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ink-3);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.theme-card-check {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  width: 18px;
+  height: 18px;
+  padding: 2px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+/* ---- 字体选择器的弹出菜单（挂在 body 上） ---- */
+.font-menu {
+  position: fixed;
+  z-index: 60;
+  display: flex;
+  width: 300px;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: var(--surface);
+  box-shadow: var(--shadow-pop);
+}
+.font-menu-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--line);
+}
+.font-menu-search .icon {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  color: var(--ink-3);
+}
+.font-menu-search input {
+  min-width: 0;
+  flex: 1;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--ink);
+  font-size: 13px;
+}
+.font-menu-list {
+  min-height: 0;
+  flex: 1;
+  padding: 4px;
+  overflow-y: auto;
+}
+.font-menu-group {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 6px 8px 3px;
+  color: var(--ink-3);
+  font-size: 11px;
+}
+.font-menu-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+}
+.font-menu-filter input {
+  margin: 0;
+  accent-color: var(--accent);
+}
+.font-menu-note {
+  margin: 4px 8px 8px;
+  color: var(--ink-3);
+  font-size: 12px;
+}
+.font-option {
+  display: flex;
+  width: 100%;
+  min-height: 30px;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.font-option:hover,
+.font-option:focus-visible {
+  outline: none;
+  background: var(--hover);
+}
+.font-option-text {
+  display: grid;
+  min-width: 0;
+  flex: 1;
+}
+.font-option-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.font-option-hint {
+  color: var(--ink-3);
+  font-size: 11.5px;
+}
+.font-option-check {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  color: var(--accent);
+}
+/* 底下的预览：悬停 / 键盘移到哪个字体就用哪个字体显示。 */
+.font-menu-preview {
+  margin: 0;
+  padding: 10px 12px;
+  overflow: hidden;
+  border-top: 1px solid var(--line);
+  background: var(--code-bg);
+  color: var(--ink);
+  font-size: 15px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 980px) {
+  .settings-row.font-row {
+    grid-template-columns: 1fr;
+  }
+}

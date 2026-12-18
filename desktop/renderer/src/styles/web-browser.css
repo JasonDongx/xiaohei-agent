@@ -1,0 +1,420 @@
+/*
+ * 侧栏「浏览器」页：标签 + 地址栏 + 网页，右边可以展开「问小黑」对话栏。
+ * 用 fixed 定位：切会话、切设置页时不占格、不被卸载，
+ * 只把位置挪出视口，回来还是原来的标签。
+ */
+.web-page {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: var(--sidebar-width);
+  z-index: 15;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+}
+.app-shell.is-sidebar-collapsed .web-page {
+  left: 0;
+}
+/* 藏着的时候不用 display:none：那会把 webview 的尺寸算成 0，回来要重新排一遍。 */
+.web-page.is-away {
+  transform: translateX(-200vw);
+  pointer-events: none;
+}
+
+/* 标签条：和红绿灯（y: 22）对齐，空白处可以拖窗口，标签和按钮要扣出来才点得到。 */
+.web-head {
+  display: flex;
+  height: 44px;
+  min-height: 44px;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px 0 14px;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg);
+  -webkit-app-region: drag;
+}
+/* 侧栏收起后 macOS 的红绿灯压在这一条上，给它让出位置。 */
+.app-shell.is-mac.is-sidebar-collapsed .web-head {
+  padding-left: 84px;
+}
+.web-tabs {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  align-items: center;
+  gap: 4px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.web-tabs::-webkit-scrollbar {
+  display: none;
+}
+.web-tab {
+  display: flex;
+  height: 30px;
+  min-width: 72px;
+  flex: 0 1 180px;
+  align-items: center;
+  border-radius: 8px;
+  color: var(--ink-2);
+  -webkit-app-region: no-drag;
+}
+.web-tab:hover {
+  background: var(--hover);
+}
+.web-tab.is-active {
+  background: var(--active);
+  color: var(--ink);
+}
+.web-tab-main {
+  display: flex;
+  height: 100%;
+  min-width: 0;
+  flex: 1;
+  align-items: center;
+  gap: 6px;
+  padding: 0 2px 0 9px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+.web-tab-main .icon {
+  width: 13px;
+  height: 13px;
+  flex: none;
+  color: var(--ink-3);
+}
+.web-tab-main span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.web-tab-spin {
+  animation: spin 0.9s linear infinite;
+}
+.web-tab-close {
+  display: grid;
+  width: 20px;
+  height: 20px;
+  margin-right: 4px;
+  flex: none;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ink-3);
+  cursor: pointer;
+  opacity: 0;
+}
+.web-tab:hover .web-tab-close,
+.web-tab.is-active .web-tab-close,
+.web-tab-close:focus-visible {
+  opacity: 1;
+}
+.web-tab-close:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.web-tab-close .icon {
+  width: 12px;
+  height: 12px;
+}
+.web-tab-add,
+.web-head-close {
+  flex: none;
+  -webkit-app-region: no-drag;
+}
+
+.web-toolbar {
+  display: flex;
+  height: 44px;
+  min-height: 44px;
+  align-items: center;
+  gap: 4px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg);
+}
+.web-toolbar .icon-button:disabled,
+.web-tab-add:disabled {
+  cursor: default;
+  opacity: 0.35;
+}
+.web-address {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  margin: 0 4px;
+}
+.web-address input {
+  width: 100%;
+  height: 30px;
+  padding: 0 14px;
+  border: 1px solid var(--line);
+  border-radius: 15px;
+  outline: none;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 13px;
+}
+.web-address input:focus {
+  border-color: var(--rail);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.web-address input::placeholder {
+  color: var(--ink-3);
+}
+.web-address input:disabled {
+  opacity: 0.6;
+}
+.web-address-error {
+  position: absolute;
+  top: 36px;
+  left: 12px;
+  z-index: 3;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: 12px;
+}
+.web-ask-toggle {
+  display: flex;
+  height: 28px;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  padding: 0 11px 0 7px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+  color: var(--ink-2);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.web-ask-toggle img {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+}
+.web-ask-toggle:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.web-ask-toggle.is-on {
+  background: var(--active);
+  color: var(--ink);
+}
+
+.web-main {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+}
+.web-body {
+  position: relative;
+  min-width: 0;
+  flex: 1;
+  background: var(--surface);
+}
+.web-view {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  width: 100%;
+  height: 100%;
+  border: none;
+}
+/* 不是当前标签：藏起来也点不到，但不销毁、不改尺寸。 */
+.web-view.is-hidden {
+  pointer-events: none;
+  visibility: hidden;
+}
+/* 浏览器预览（没有 Electron）里没有 webview，给个说明。 */
+.web-fallback {
+  margin: 0;
+  padding: 24px;
+  color: var(--ink-3);
+  font-size: 12.5px;
+}
+/* 空白标签和加载失败时盖在网页上。 */
+.web-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 24px;
+  background: var(--surface);
+  color: var(--ink-3);
+  font-size: 13px;
+  text-align: center;
+}
+.web-overlay p {
+  margin: 0;
+}
+.web-overlay-title {
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 600;
+}
+.web-overlay-url {
+  max-width: 80%;
+  overflow: hidden;
+  font-family: var(--mono);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.web-overlay-retry {
+  margin-top: 8px;
+  padding: 5px 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--ink-2);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.web-overlay-retry:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+/* 右边的「问小黑」对话栏。回答、输入框、页脚沿用划词浮窗的样式（selection-ask-*）。 */
+.web-chat-slot {
+  display: flex;
+  width: 360px;
+  min-width: 0;
+  flex: none;
+  flex-direction: column;
+  border-left: 1px solid var(--line);
+  background: var(--bg);
+}
+.web-chat-slot[hidden],
+.web-chat-pane[hidden] {
+  display: none;
+}
+.web-chat-pane,
+.web-chat {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+}
+.web-chat-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 10px 10px 6px 12px;
+}
+.web-chat-head img {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+}
+.web-chat-head strong {
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+}
+.web-chat-head .icon-button {
+  margin-left: auto;
+}
+.web-chat-scope {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--code-bg);
+  color: var(--ink-3);
+  font-size: 10.5px;
+  letter-spacing: 0.02em;
+}
+.web-chat-context {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin: 0 12px 8px;
+}
+.web-chat-page,
+.web-chat-selection {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  color: var(--ink-3);
+  font-size: 12px;
+}
+.web-chat-page .icon {
+  width: 13px;
+  height: 13px;
+  flex: none;
+}
+.web-chat-page span,
+.web-chat-selection span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.web-chat-selection {
+  padding: 3px 4px 3px 8px;
+  border-left: 2px solid var(--rail);
+  border-radius: 0 6px 6px 0;
+  background: var(--code-bg);
+  color: var(--ink-2);
+}
+.web-chat-selection button {
+  display: grid;
+  width: 18px;
+  height: 18px;
+  margin-left: auto;
+  flex: none;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ink-3);
+  cursor: pointer;
+}
+.web-chat-selection button:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.web-chat-selection button .icon {
+  width: 12px;
+  height: 12px;
+}
+.web-chat-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink-3);
+  font-size: 12px;
+  cursor: pointer;
+}
+.web-chat-toggle input {
+  margin: 0;
+  accent-color: var(--accent);
+}
+.web-chat-toggle:has(input:disabled) {
+  cursor: default;
+  opacity: 0.55;
+}
+.web-chat-sent {
+  margin: 0;
+  color: var(--ink-3);
+  font-size: 11.5px;
+}

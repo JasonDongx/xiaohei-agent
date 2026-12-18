@@ -1,0 +1,611 @@
+/*
+ * 划词浮窗。颜色取自小黑的 logo：黑毛、琥珀眼、薄荷底。
+ * 工具栏只放图标，卡片头上用小黑的脸署名、生成时闪绿光。其余部分保持安静。
+ */
+:root {
+  --fur: #141a17;
+  --ink: #1b2420;
+  --muted: #6c7871;
+  --faint: #9aa49e;
+  --line: #e3ebe6;
+  --mist: #f3f7f4;
+  --surface: #ffffff;
+  --bandana: #2d6a47;
+  --bandana-hover: #24583a;
+  --mint: #d7ecdc;
+  --danger: #b04a4a;
+  --shadow-near: 0 1px 2px rgb(20 26 23 / 8%);
+  --shadow-far: 0 6px 18px rgb(20 26 23 / 10%);
+  /* 工具栏贴着文字，阴影要收得很紧，不然在浅色背景上糊成一圈灰雾。 */
+  --shadow-toolbar: 0 0.5px 1px rgb(20 26 23 / 8%), 0 2px 6px rgb(20 26 23 / 7%);
+  --ui: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif;
+  --mono: "SF Mono", SFMono-Regular, Menlo, monospace;
+
+  color: var(--ink);
+  font-family: var(--ui);
+  font-size: 13px;
+  font-synthesis: none;
+  -webkit-font-smoothing: antialiased;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --fur: #0c100e;
+    --ink: #e6ede8;
+    --muted: #9aa69f;
+    --faint: #6f7a74;
+    --line: #2b3430;
+    --mist: #232a26;
+    --surface: #1a201d;
+    --bandana: #6cc08f;
+    --bandana-hover: #85d0a4;
+    --mint: #233a2c;
+    --danger: #e08a8a;
+    --shadow-near: 0 1px 2px rgb(0 0 0 / 40%);
+    --shadow-far: 0 6px 20px rgb(0 0 0 / 40%);
+    --shadow-toolbar: 0 0.5px 1px rgb(0 0 0 / 35%), 0 2px 6px rgb(0 0 0 / 30%);
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  background: transparent;
+  overflow: hidden;
+  user-select: none;
+}
+
+button,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: default;
+}
+
+button:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--bandana) 55%, transparent);
+  outline-offset: 1px;
+}
+
+/* 透明窗口里给阴影和弹出动画留位置；窗口尺寸按这个元素量。 */
+/* 只留足够放下阴影的边距。 */
+.sel-shell {
+  width: max-content;
+  padding: 4px 8px 12px;
+}
+
+.sel-svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* ---- 选中文字后冒出来的图标工具栏 ---- */
+
+.sel-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: var(--shadow-toolbar);
+  transform-origin: 12px 0;
+  animation: peek 180ms cubic-bezier(0.2, 0.9, 0.3, 1.25) both;
+}
+
+.sel-tool {
+  display: grid;
+  width: 30px;
+  height: 28px;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ink);
+  transition: background 100ms ease, color 100ms ease;
+}
+
+.sel-tool:hover {
+  background: var(--mint);
+  color: var(--bandana);
+}
+
+.sel-tool:active {
+  transform: scale(0.94);
+}
+
+.sel-tool.is-done {
+  color: var(--bandana);
+}
+
+/* 工具栏最左边的小黑：纯展示，不参与点击。和卡片头像同一位置，展开时不跳。 */
+.sel-brand {
+  width: 22px;
+  height: 22px;
+  margin: 0 4px 0 1px;
+  overflow: hidden;
+  border-radius: 6px;
+}
+
+@keyframes peek {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.92);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* logo 已经以头为中心裁过（scripts/make-logo.py），原样放，不再放大，免得切到耳朵尖。 */
+.sel-avatar img,
+.sel-brand img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+/* ---- 结果卡片 ---- */
+
+.sel-card {
+  display: flex;
+  flex-direction: column;
+  width: 360px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+  box-shadow: var(--shadow-near), var(--shadow-far);
+  overflow: hidden;
+  transform-origin: 14px 0;
+  animation: unfold 170ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+@keyframes unfold {
+  from {
+    opacity: 0;
+    transform: scale(0.94) translateY(-3px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.sel-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 8px 0 12px;
+}
+
+/* 头像既是署名，也是状态灯：生成时外圈的绿领巾色在转。 */
+.sel-avatar {
+  width: 24px;
+  height: 24px;
+  flex: none;
+  overflow: hidden;
+  border-radius: 8px;
+  background: var(--fur);
+  outline: 1.5px solid transparent;
+  outline-offset: 1.5px;
+  /* 内描边压住放大后的边缘，22px 下也不会显得糊。 */
+  box-shadow: inset 0 0 0 1px rgb(20 26 23 / 12%);
+}
+
+.sel-avatar.is-busy {
+  animation: sniff 1.1s ease-in-out infinite;
+}
+
+@keyframes sniff {
+  0%,
+  100% {
+    outline-color: color-mix(in srgb, var(--bandana) 25%, transparent);
+  }
+  50% {
+    outline-color: var(--bandana);
+  }
+}
+
+.sel-tabs {
+  display: flex;
+  flex: 1;
+  gap: 2px;
+}
+
+.sel-tabs button {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 9px 0 7px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+/* 标签里的图标和工具栏上的是同一个，用一次就记住对应关系。 */
+.sel-tabs .sel-svg {
+  width: 14px;
+  height: 14px;
+}
+
+.sel-tabs button:hover {
+  color: var(--ink);
+}
+
+.sel-tabs button.is-active {
+  background: var(--mint);
+  color: var(--bandana);
+  font-weight: 600;
+}
+
+.sel-icon {
+  display: grid;
+  width: 26px;
+  height: 26px;
+  flex: none;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--faint);
+}
+
+.sel-icon:hover {
+  background: var(--mist);
+  color: var(--ink);
+}
+
+.sel-icon .sel-svg {
+  width: 15px;
+  height: 15px;
+}
+
+/* 选中的原文：两行以内，安静地待在上面。 */
+.sel-quote {
+  display: -webkit-box;
+  margin: 8px 14px 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.sel-body {
+  max-height: 300px;
+  overflow-y: auto;
+  padding: 10px 14px 12px;
+  user-select: text;
+}
+
+.sel-answer {
+  margin: 0;
+  color: var(--ink);
+  font-size: 15px;
+  line-height: 1.7;
+  letter-spacing: 0.01em;
+  overflow-wrap: anywhere;
+}
+
+/* ---- 回答里的 Markdown：块间距收紧，字号和正文保持一致 ---- */
+
+.sel-answer > :first-child {
+  margin-top: 0;
+}
+
+.sel-answer > :last-child {
+  margin-bottom: 0;
+}
+
+.sel-answer p,
+.sel-answer ul,
+.sel-answer ol,
+.sel-answer pre,
+.sel-answer blockquote,
+.sel-answer table {
+  margin: 0 0 8px;
+}
+
+/* 译文和单词释义靠换行分行，Markdown 里单个换行默认会被吞成空格。 */
+.sel-answer p {
+  white-space: pre-line;
+}
+
+.sel-answer strong {
+  font-weight: 600;
+}
+
+.sel-answer h1,
+.sel-answer h2,
+.sel-answer h3,
+.sel-answer h4,
+.sel-answer h5,
+.sel-answer h6 {
+  margin: 12px 0 4px;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+.sel-answer ul,
+.sel-answer ol {
+  padding-left: 20px;
+}
+
+.sel-answer li + li {
+  margin-top: 2px;
+}
+
+.sel-answer li > p {
+  margin: 0;
+}
+
+.sel-link {
+  color: var(--bandana);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.sel-answer code {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--mist);
+  font-family: var(--mono);
+  font-size: 0.88em;
+}
+
+.sel-answer pre {
+  padding: 8px 10px;
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--mist);
+  line-height: 1.55;
+}
+
+.sel-answer pre code {
+  padding: 0;
+  background: none;
+  font-size: 13px;
+  overflow-wrap: normal;
+}
+
+.sel-answer blockquote {
+  padding: 0 0 0 10px;
+  border-left: 3px solid var(--line);
+  color: var(--muted);
+}
+
+.sel-answer table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+
+.sel-answer th,
+.sel-answer td {
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+
+.sel-answer th {
+  background: var(--mist);
+  font-weight: 600;
+}
+
+.sel-answer hr {
+  margin: 10px 0;
+  border: none;
+  border-top: 1px solid var(--line);
+}
+
+/* 生成中在末尾留一个领巾色的光标：挂在最后一个文字块上，才会跟在字后面而不是另起一行。 */
+.sel-answer.is-streaming > :is(p, h1, h2, h3, h4, h5, h6, blockquote):last-child::after,
+.sel-answer.is-streaming > :is(ul, ol):last-child > li:last-child::after {
+  display: inline-block;
+  width: 2px;
+  height: 1.05em;
+  margin-left: 2px;
+  background: var(--bandana);
+  vertical-align: -0.15em;
+  content: "";
+  animation: caret 0.9s steps(2) infinite;
+}
+
+@keyframes caret {
+  50% {
+    opacity: 0;
+  }
+}
+
+.sel-skeleton {
+  display: grid;
+  gap: 8px;
+  padding: 5px 0 3px;
+}
+
+.sel-skeleton i {
+  display: block;
+  height: 9px;
+  border-radius: 5px;
+  background: linear-gradient(90deg, var(--mist), var(--mint), var(--mist));
+  background-size: 200% 100%;
+  animation: shimmer 1.2s linear infinite;
+}
+
+.sel-skeleton i:last-child {
+  width: 62%;
+}
+
+@keyframes shimmer {
+  to {
+    background-position: -200% 0;
+  }
+}
+
+.sel-error {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  color: var(--danger);
+  font-size: 13.5px;
+  line-height: 1.6;
+}
+
+.sel-hint {
+  margin: 0;
+  color: var(--faint);
+  font-size: 13.5px;
+  line-height: 1.6;
+}
+
+.sel-turn + .sel-turn {
+  margin-top: 14px;
+}
+
+.sel-question {
+  margin: 0 0 4px;
+  color: var(--bandana);
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+
+.sel-ask {
+  padding: 0 10px;
+}
+
+.sel-ask textarea {
+  display: block;
+  width: 100%;
+  min-height: 32px;
+  max-height: 90px;
+  padding: 7px 10px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  outline: none;
+  background: var(--mist);
+  resize: none;
+  font-size: 12.5px;
+  line-height: 1.45;
+  user-select: text;
+}
+
+.sel-ask textarea::placeholder {
+  color: var(--faint);
+}
+
+.sel-ask textarea:focus {
+  border-color: color-mix(in srgb, var(--bandana) 45%, transparent);
+  background: var(--surface);
+}
+
+.sel-foot {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 10px 10px 14px;
+}
+
+.sel-meta {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--faint);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sel-text-button {
+  height: 26px;
+  flex: none;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.sel-text-button:hover:not(:disabled) {
+  background: var(--mist);
+  color: var(--ink);
+}
+
+.sel-text-button:disabled {
+  opacity: 0.4;
+}
+
+.sel-handoff {
+  height: 26px;
+  flex: none;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 7px;
+  background: var(--fur);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.sel-handoff:hover {
+  background: var(--bandana);
+}
+
+@media (prefers-color-scheme: dark) {
+  .sel-handoff {
+    background: var(--bandana);
+    color: var(--fur);
+  }
+
+  .sel-handoff:hover {
+    background: var(--bandana-hover);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sel-toolbar,
+  .sel-card,
+  .sel-avatar.is-busy,
+  .sel-answer.is-streaming :is(p, h1, h2, h3, h4, h5, h6, blockquote, li)::after,
+  .sel-skeleton i {
+    animation: none;
+  }
+
+  .sel-tool {
+    transition: none;
+  }
+}

@@ -1,0 +1,1164 @@
+/*
+ * 仓库预览页：左边文件树 / 未提交的改动，右边标签 + 查看器。
+ * 和浏览器页一样用 fixed 定位：切会话、切设置页时不占格、不被卸载，只把位置挪出视口。
+ *
+ * 版面只有三种面：纸面（读代码的地方）、栏面（侧栏和工具条，比纸面灰一档）、发丝线。代码区的底色跟着代码配色走。
+ * 唯一的装饰是「轨」：行号旁的 1px 竖线，和对话里的工序轨同一个意思（见 cm-theme.ts），
+ * 文件树的缩进线也画成同色的轨。其余一律安静。
+ */
+.preview-page {
+  --pv-paper: #ffffff;
+  --pv-chrome: #f8faf9;
+  --pv-rule: #e4ebe6;
+  --pv-guide: #e6ede8;
+  --pv-gutter: #aeb8b1;
+  --pv-rail: var(--rail);
+  --pv-thumb: rgb(30 60 45 / 20%);
+  --pv-select: rgb(42 111 77 / 15%);
+  --pv-select-blur: rgb(30 70 50 / 8%);
+  --pv-match: rgb(42 111 77 / 10%);
+  --pv-find: rgb(168 105 15 / 18%);
+  --pv-find-strong: rgb(168 105 15 / 34%);
+
+  /* 代码区的颜色（--cm-*、--syn-*、--diff-*）由代码配色主题生成，React 设在这个元素的 style 上（见 code-themes.ts）。 */
+
+  /* git 状态字母和文件名的颜色。 */
+  --mark-modified: var(--gate);
+  --mark-added: var(--accent);
+  --mark-deleted: var(--danger);
+  --mark-renamed: #2d5f8f;
+
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: var(--sidebar-width);
+  z-index: 15;
+  display: flex;
+  background: var(--pv-paper);
+}
+.app-shell.is-sidebar-collapsed .preview-page {
+  left: 0;
+}
+.preview-page.is-away {
+  transform: translateX(-200vw);
+  pointer-events: none;
+}
+
+.pv-spacer {
+  flex: 1;
+}
+
+/* ---- 小图标按钮：工具条、标题栏共用 ---- */
+.pv-icon {
+  display: grid;
+  width: 26px;
+  height: 26px;
+  flex: none;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ink-3);
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+}
+.pv-icon .icon {
+  width: 15px;
+  height: 15px;
+}
+.pv-icon:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--ink);
+}
+.pv-icon.is-on {
+  background: var(--active);
+  color: var(--ink);
+}
+.pv-icon:disabled {
+  cursor: default;
+  opacity: 0.35;
+}
+
+/* ---- 左栏 ---- */
+.pv-side {
+  display: flex;
+  width: 264px;
+  min-width: 0;
+  flex: none;
+  flex-direction: column;
+  border-right: 1px solid var(--pv-rule);
+  background: var(--pv-chrome);
+}
+.pv-side-head {
+  display: flex;
+  height: 44px;
+  min-height: 44px;
+  align-items: center;
+  gap: 8px;
+  padding: 0 8px 0 16px;
+  /* 标题栏是 hidden 的：这一条可以拖动窗口，按钮扣出来才点得到。 */
+  -webkit-app-region: drag;
+}
+/* 侧栏收起后 macOS 的红绿灯压在这一条上，给它让出位置。没有仓库时没有左栏，压在标签那一条上。 */
+.app-shell.is-mac.is-sidebar-collapsed .pv-side-head,
+.app-shell.is-mac.is-sidebar-collapsed .preview-page.is-bare .pv-strip {
+  padding-left: 84px;
+}
+.pv-repo {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ink);
+  font-size: 13.5px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pv-branch {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  gap: 3px;
+  overflow: hidden;
+  color: var(--ink-3);
+  font-family: var(--mono);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pv-branch .icon {
+  width: 12px;
+  height: 12px;
+  flex: none;
+}
+
+/* 文件 | 变更：一条浅槽，选中的那格浮起一张白纸。 */
+.pv-mode {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 2px;
+  margin: 0 10px 8px;
+  padding: 2px;
+  border-radius: 9px;
+  background: var(--hover);
+}
+.pv-mode button {
+  display: flex;
+  height: 26px;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ink-3);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.pv-mode button:hover:not(.is-on) {
+  color: var(--ink-2);
+}
+.pv-mode button.is-on {
+  background: var(--pv-paper);
+  box-shadow: 0 1px 2px rgb(30 60 45 / 10%), 0 0 0 0.5px rgb(30 60 45 / 6%);
+  color: var(--ink);
+  font-weight: 500;
+}
+.pv-mode-count {
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--gate-soft);
+  color: var(--gate);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 16px;
+}
+
+.pv-side-note {
+  margin: 0;
+  padding: 10px 16px;
+  color: var(--ink-3);
+  font-size: 12px;
+  line-height: 1.55;
+}
+.pv-side-empty {
+  padding: 32px 16px;
+  text-align: center;
+}
+.pv-side-empty > p:first-child {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: 13px;
+}
+
+/* ---- 文件树：固定行高，只渲染看得见的行（见 FileTree.tsx） ---- */
+.pv-tree {
+  min-height: 0;
+  flex: 1;
+  overflow-x: hidden;
+  overflow-y: auto;
+  padding: 2px 0 12px;
+  outline: none;
+  scrollbar-color: var(--pv-thumb) transparent;
+  scrollbar-width: thin;
+}
+.pv-tree-space {
+  position: relative;
+}
+.pv-tree-rows {
+  position: absolute;
+  top: 0;
+  right: 6px;
+  left: 6px;
+}
+/*
+ * 缩进 14px 一级。缩进线画在背景上：每一级一根 1px 的轨，正好穿过上一级目录箭头的中心
+ * （左内边距 8px + 箭头宽 12px 的一半）。
+ */
+.pv-tree-row {
+  display: flex;
+  height: 26px;
+  align-items: center;
+  gap: 4px;
+  padding: 0 8px 0 calc(8px + var(--depth) * 14px);
+  border-radius: 6px;
+  background-image: repeating-linear-gradient(to right, var(--pv-guide) 0 1px, transparent 1px 14px);
+  background-position: 14px 0;
+  background-repeat: no-repeat;
+  background-size: calc(var(--depth) * 14px) 100%;
+  color: var(--ink-2);
+  font-size: 12.5px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.pv-tree-row.is-dir {
+  color: var(--ink);
+}
+.pv-tree-row:hover {
+  background-color: var(--hover);
+}
+.pv-tree-row.is-open {
+  background-color: var(--active);
+  color: var(--ink);
+  font-weight: 500;
+}
+/* 键盘光标只在树自己有焦点时画出来，不然鼠标点完留一圈框。 */
+.pv-tree:focus-visible .pv-tree-row.is-cursor {
+  box-shadow: inset 0 0 0 1.5px var(--rail);
+}
+.pv-tree-row.is-note {
+  color: var(--ink-3);
+  font-size: 12px;
+  cursor: default;
+}
+.pv-tree-row.is-note:hover {
+  background-color: transparent;
+}
+.pv-tree-row.is-note .pv-tree-name {
+  padding-left: 16px;
+}
+.pv-tree-row.is-error {
+  color: var(--danger);
+}
+.pv-tree-caret {
+  width: 12px;
+  height: 12px;
+  flex: none;
+  color: var(--ink-3);
+  transition: transform 120ms ease;
+}
+.pv-tree-caret.is-open {
+  transform: rotate(90deg);
+}
+.pv-tree-name {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pv-tree-spin {
+  width: 12px;
+  height: 12px;
+  flex: none;
+  color: var(--ink-3);
+  animation: spin 0.9s linear infinite;
+}
+.pv-tree-mark {
+  width: 12px;
+  flex: none;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  text-align: center;
+}
+.pv-tree-dot {
+  width: 5px;
+  height: 5px;
+  flex: none;
+  margin: 0 3.5px;
+  border-radius: 50%;
+  background: var(--mark-modified);
+  opacity: 0.55;
+}
+.pv-tree-row.is-modified .pv-tree-name,
+.pv-tree-row.is-modified .pv-tree-mark {
+  color: var(--mark-modified);
+}
+.pv-tree-row.is-added .pv-tree-name,
+.pv-tree-row.is-untracked .pv-tree-name,
+.pv-tree-row.is-added .pv-tree-mark,
+.pv-tree-row.is-untracked .pv-tree-mark {
+  color: var(--mark-added);
+}
+.pv-tree-row.is-conflicted .pv-tree-name,
+.pv-tree-row.is-conflicted .pv-tree-mark,
+.pv-tree-row.is-deleted .pv-tree-mark {
+  color: var(--mark-deleted);
+}
+.pv-tree-row.is-renamed .pv-tree-mark {
+  color: var(--mark-renamed);
+}
+
+/* ---- 变更列表 ---- */
+.pv-changes {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+}
+.pv-changes-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px 6px 16px;
+  color: var(--ink-3);
+  font-size: 11.5px;
+}
+.pv-changes-head .pv-segment button {
+  height: 20px;
+  min-width: 24px;
+  padding: 0 5px;
+}
+.pv-changes-head .pv-segment .icon {
+  width: 13px;
+  height: 13px;
+}
+/* 变更树里的行：增删行数靠右，状态字母在最后。 */
+.pv-changes .pv-tree-row .pv-counts {
+  margin-left: 4px;
+}
+.pv-changes .pv-tree-row.is-dir .pv-counts {
+  opacity: 0.75;
+}
+.pv-tree-row.is-deleted .pv-tree-name {
+  color: var(--ink-3);
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in srgb, var(--danger) 45%, transparent);
+}
+.pv-changes-list {
+  min-height: 0;
+  flex: 1;
+  margin: 0;
+  padding: 0 6px 12px;
+  overflow-y: auto;
+  list-style: none;
+  scrollbar-color: var(--pv-thumb) transparent;
+  scrollbar-width: thin;
+}
+.pv-change {
+  display: flex;
+  width: 100%;
+  height: 28px;
+  align-items: center;
+  gap: 8px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink);
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+.pv-change:hover {
+  background: var(--hover);
+}
+.pv-change.is-open {
+  background: var(--active);
+}
+.pv-change-mark {
+  width: 12px;
+  flex: none;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  text-align: center;
+}
+.pv-change.is-modified .pv-change-mark {
+  color: var(--mark-modified);
+}
+.pv-change.is-added .pv-change-mark,
+.pv-change.is-untracked .pv-change-mark {
+  color: var(--mark-added);
+}
+.pv-change.is-deleted .pv-change-mark,
+.pv-change.is-conflicted .pv-change-mark {
+  color: var(--mark-deleted);
+}
+.pv-change.is-renamed .pv-change-mark {
+  color: var(--mark-renamed);
+}
+.pv-change.is-deleted .pv-change-name {
+  color: var(--ink-3);
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in srgb, var(--danger) 45%, transparent);
+}
+.pv-change-name {
+  flex: none;
+  max-width: 60%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pv-change-dir {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  color: var(--ink-3);
+  font-size: 11.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pv-change .pv-counts {
+  margin-left: auto;
+}
+
+.pv-counts {
+  display: inline-flex;
+  flex: none;
+  gap: 6px;
+  font-family: var(--mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.pv-add {
+  color: var(--accent);
+}
+.pv-del {
+  color: var(--danger);
+}
+
+/* ---- 右边：标题栏里的标签 ---- */
+.pv-main {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+}
+.pv-strip {
+  display: flex;
+  height: 44px;
+  min-height: 44px;
+  align-items: flex-end;
+  gap: 8px;
+  padding: 0 8px 0 10px;
+  border-bottom: 1px solid var(--pv-rule);
+  background: var(--pv-chrome);
+  -webkit-app-region: drag;
+}
+.pv-strip-close {
+  margin-bottom: 8px;
+}
+.pv-tabs {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  align-items: flex-end;
+  gap: 2px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.pv-tabs::-webkit-scrollbar {
+  display: none;
+}
+/* 当前标签是一张和下面纸面连在一起的白纸：盖住标题栏的底线。 */
+.pv-tab {
+  position: relative;
+  display: flex;
+  height: 33px;
+  min-width: 84px;
+  max-width: 220px;
+  flex: 0 1 auto;
+  align-items: center;
+  margin-bottom: -1px;
+  border: 1px solid transparent;
+  border-bottom: 0;
+  border-radius: 9px 9px 0 0;
+  color: var(--ink-3);
+  /* 悬停底色是 z-index: -1 的伪元素：这里自成一层，它才不会掉到标题栏背景后面。 */
+  isolation: isolate;
+  -webkit-app-region: no-drag;
+}
+.pv-tab:hover:not(.is-active) {
+  color: var(--ink-2);
+}
+.pv-tab:hover:not(.is-active)::before {
+  position: absolute;
+  inset: 3px 0 4px;
+  z-index: -1;
+  border-radius: 7px;
+  background: var(--hover);
+  content: '';
+}
+.pv-tab.is-active {
+  border-color: var(--pv-rule);
+  background: var(--pv-paper);
+  color: var(--ink);
+}
+.pv-tab-main {
+  display: flex;
+  height: 100%;
+  min-width: 0;
+  flex: 1;
+  align-items: center;
+  gap: 6px;
+  padding: 0 4px 0 12px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+.pv-tab.is-active .pv-tab-main {
+  font-weight: 500;
+}
+.pv-tab-glyph {
+  width: 13px;
+  height: 13px;
+  flex: none;
+  color: var(--ink-3);
+}
+.pv-tab.is-active .pv-tab-glyph {
+  color: var(--accent);
+}
+.pv-tab-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pv-tab-dir {
+  flex: none;
+  color: var(--ink-3);
+  font-size: 11px;
+  font-weight: 400;
+}
+.pv-tab-close {
+  display: grid;
+  width: 20px;
+  height: 20px;
+  margin-right: 6px;
+  flex: none;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ink-3);
+  cursor: pointer;
+  opacity: 0;
+}
+.pv-tab:hover .pv-tab-close,
+.pv-tab.is-active .pv-tab-close,
+.pv-tab-close:focus-visible {
+  opacity: 1;
+}
+.pv-tab-close:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.pv-tab-close .icon {
+  width: 12px;
+  height: 12px;
+}
+
+.pv-content {
+  min-height: 0;
+  flex: 1;
+  background: var(--pv-paper);
+}
+
+/* ---- 查看器 ---- */
+.pv-viewer {
+  display: flex;
+  height: 100%;
+  min-height: 0;
+  flex-direction: column;
+}
+.pv-bar {
+  display: flex;
+  height: 36px;
+  min-height: 36px;
+  align-items: center;
+  gap: 12px;
+  padding: 0 10px 0 16px;
+  border-bottom: 1px solid var(--pv-rule);
+  background: var(--pv-paper);
+}
+.pv-crumbs {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  align-items: center;
+  overflow: hidden;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+/* 目录那几段先缩，文件名一直完整。 */
+.pv-crumb {
+  min-width: 2ch;
+  flex: 0 1 auto;
+  overflow: hidden;
+  padding: 2px 3px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ink-3);
+  font: inherit;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* 浏览器预览里仓库外的目录没地方打开，只显示文字（span）。 */
+button.pv-crumb {
+  cursor: pointer;
+}
+button.pv-crumb:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.pv-crumb-sep {
+  flex: none;
+  padding: 0 1px;
+  color: var(--pv-gutter);
+}
+.pv-crumb-file {
+  flex: none;
+  padding: 2px 3px;
+  color: var(--ink);
+  font-weight: 500;
+}
+.pv-bar-tools {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+}
+.pv-meta {
+  color: var(--ink-3);
+  font-family: var(--mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.pv-tool-sep {
+  width: 1px;
+  height: 14px;
+  margin: 0 2px;
+  background: var(--pv-rule);
+}
+.pv-segment {
+  display: flex;
+  gap: 1px;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--hover);
+}
+.pv-segment button {
+  display: grid;
+  height: 22px;
+  min-width: 26px;
+  place-items: center;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-3);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.pv-segment button .icon {
+  width: 14px;
+  height: 14px;
+}
+.pv-segment button:hover:not(.is-on) {
+  color: var(--ink-2);
+}
+.pv-segment button.is-on {
+  background: var(--pv-paper);
+  box-shadow: 0 1px 2px rgb(30 60 45 / 10%);
+  color: var(--ink);
+}
+.pv-status {
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  line-height: 17px;
+  white-space: nowrap;
+}
+.pv-status.is-modified,
+.pv-status.is-renamed {
+  background: var(--gate-soft);
+  color: var(--gate);
+}
+.pv-status.is-added,
+.pv-status.is-untracked {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.pv-status.is-deleted,
+.pv-status.is-conflicted {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+.pv-nav {
+  display: flex;
+  align-items: center;
+}
+.pv-nav-count {
+  min-width: 44px;
+  color: var(--ink-2);
+  font-family: var(--mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+/* 并排对比时两栏的标题，和下面两个编辑器一样各占一半。 */
+.pv-diff-heads {
+  display: flex;
+  height: 26px;
+  min-height: 26px;
+  border-bottom: 1px solid var(--pv-rule);
+  background: var(--pv-chrome);
+}
+.pv-diff-heads > span {
+  display: flex;
+  min-width: 0;
+  flex: 1 1 0;
+  align-items: center;
+  gap: 8px;
+  padding: 0 16px;
+  color: var(--ink-3);
+  font-size: 11px;
+}
+.pv-diff-heads > span + span {
+  border-left: 1px solid var(--pv-rule);
+}
+.pv-diff-heads b {
+  color: var(--ink-2);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+.pv-diff-heads code {
+  font-family: var(--mono);
+}
+.pv-diff-heads em {
+  font-style: normal;
+}
+
+.pv-note {
+  margin: 0;
+  padding: 6px 16px;
+  border-bottom: 1px solid var(--gate-line);
+  background: var(--gate-soft);
+  color: var(--gate);
+  font-size: 12px;
+}
+.pv-viewer-body {
+  position: relative;
+  min-height: 0;
+  flex: 1;
+}
+.code-host {
+  height: 100%;
+  background: var(--cm-bg);
+}
+.pv-state {
+  display: flex;
+  height: 100%;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin: 0;
+  padding: 24px;
+  color: var(--ink-3);
+  font-size: 13px;
+  text-align: center;
+}
+.pv-state p {
+  margin: 0;
+}
+.pv-state > p:first-child {
+  color: var(--ink-2);
+}
+.pv-state-hint {
+  font-size: 12px;
+}
+.pv-state.is-error > p:first-child {
+  color: var(--danger);
+}
+.pv-state button {
+  margin-top: 8px;
+  padding: 5px 14px;
+  border: 1px solid var(--pv-rule);
+  border-radius: 8px;
+  background: var(--pv-paper);
+  color: var(--ink-2);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.pv-state button:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.pv-image {
+  display: flex;
+  height: 100%;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  overflow: auto;
+  /* 透明图片看得出边界。 */
+  background: repeating-conic-gradient(var(--pv-chrome) 0% 25%, var(--pv-paper) 0% 50%) 0 0 / 16px 16px;
+}
+.pv-image img {
+  max-width: 100%;
+  max-height: 100%;
+  border-radius: 4px;
+  box-shadow: 0 0 0 1px var(--pv-rule);
+  object-fit: contain;
+}
+.pv-pdf {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+/* HTML 预览：白底，透明文档在深色主题下也是网页默认的黑字白底。 */
+.pv-html {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: #fff;
+}
+.pv-html.is-hidden {
+  display: none;
+}
+
+/* ---- 空着的时候 ---- */
+.pv-empty {
+  display: flex;
+  height: 100%;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 24px;
+  text-align: center;
+}
+.pv-empty p {
+  margin: 0;
+}
+.pv-empty-title {
+  color: var(--ink-2);
+  font-size: 14px;
+}
+.pv-empty-keys {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--ink-3);
+  font-size: 12px;
+}
+.pv-empty-keys kbd {
+  display: inline-grid;
+  min-width: 20px;
+  height: 20px;
+  place-items: center;
+  margin: 0 1px;
+  padding: 0 5px;
+  border: 1px solid var(--pv-rule);
+  border-bottom-width: 2px;
+  border-radius: 5px;
+  background: var(--pv-paper);
+  color: var(--ink-2);
+  font-family: var(--mono);
+  font-size: 11px;
+}
+.pv-empty-action {
+  margin-top: 6px;
+  padding: 6px 14px;
+  border: 1px solid var(--pv-rule);
+  border-radius: 999px;
+  background: var(--pv-paper);
+  color: var(--accent);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.pv-empty-action:hover {
+  border-color: var(--rail);
+  background: var(--accent-soft);
+}
+
+/* ---- Markdown：一张排好的文档，字体跟着设置里的阅读字体走 ---- */
+.pv-doc-scroll {
+  height: 100%;
+  overflow: auto;
+  background: var(--pv-paper);
+  scrollbar-color: var(--pv-thumb) transparent;
+  scrollbar-width: thin;
+}
+.pv-doc {
+  max-width: 740px;
+  margin: 0 auto;
+  padding: 40px 48px 120px;
+  color: var(--ink);
+  font-family: var(--prose);
+  font-size: calc(15px * var(--prose-scale, 1));
+  line-height: 1.8;
+  word-break: break-word;
+}
+.pv-doc-chunk {
+  /* 屏幕外的段不参与布局和绘制；高度先按估计值占位，滚到才真正排。 */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 600px;
+}
+.pv-doc-chunk:first-of-type > :first-child {
+  margin-top: 0;
+}
+/* 开头的 front matter：一张安静的属性卡，不抢正文标题的位置。 */
+.pv-doc-meta {
+  margin: 0 0 32px;
+  padding: 4px 18px;
+  border: 1px solid var(--pv-rule);
+  border-left: 2px solid var(--rail);
+  border-radius: 10px;
+  background: var(--pv-chrome);
+  font-family: var(--ui);
+  font-size: 0.87em;
+  line-height: 1.6;
+}
+.pv-doc-meta dl {
+  margin: 0;
+}
+.pv-doc-meta dl > div {
+  display: grid;
+  grid-template-columns: minmax(0, 8em) minmax(0, 1fr);
+  gap: 16px;
+  padding: 9px 0;
+}
+.pv-doc-meta dl > div + div {
+  border-top: 1px solid var(--pv-rule);
+}
+.pv-doc-meta dt {
+  color: var(--ink-3);
+  font-family: var(--mono);
+  font-size: 0.92em;
+  overflow-wrap: anywhere;
+}
+.pv-doc-meta dd {
+  margin: 0;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+.pv-doc .pv-doc-meta pre {
+  margin: 0;
+  padding: 0;
+  overflow-x: auto;
+  border: none;
+  border-radius: 0;
+  background: none;
+  color: var(--ink-2);
+  font-family: var(--mono);
+  font-size: calc(12.5px * var(--code-scale, 1));
+  line-height: 1.6;
+}
+.pv-doc h1,
+.pv-doc h2,
+.pv-doc h3,
+.pv-doc h4,
+.pv-doc h5,
+.pv-doc h6 {
+  color: var(--ink);
+  font-weight: 650;
+  line-height: 1.4;
+}
+.pv-doc h1 {
+  margin: 0 0 20px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--pv-rule);
+  font-size: 1.73em;
+  letter-spacing: -0.01em;
+}
+.pv-doc h2 {
+  margin: 40px 0 12px;
+  font-size: 1.33em;
+}
+.pv-doc h3 {
+  margin: 30px 0 8px;
+  font-size: 1.1em;
+}
+.pv-doc h4,
+.pv-doc h5,
+.pv-doc h6 {
+  margin: 24px 0 6px;
+  font-size: 1em;
+}
+.pv-doc p,
+.pv-doc ul,
+.pv-doc ol,
+.pv-doc pre,
+.pv-doc blockquote,
+.pv-doc table {
+  margin: 0 0 16px;
+}
+.pv-doc ul,
+.pv-doc ol {
+  padding-left: 24px;
+}
+.pv-doc li + li {
+  margin-top: 4px;
+}
+.pv-doc li > p {
+  margin: 0;
+}
+.pv-doc li::marker {
+  color: var(--ink-3);
+}
+.pv-doc li:has(> input[type='checkbox']) {
+  list-style: none;
+  margin-left: -20px;
+}
+.pv-doc input[type='checkbox'] {
+  margin: 0 6px 0 0;
+  accent-color: var(--accent);
+  vertical-align: -1px;
+}
+.pv-doc a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--accent) 35%, transparent);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+.pv-doc a:hover {
+  text-decoration-color: var(--accent);
+}
+.pv-doc strong {
+  font-weight: 650;
+}
+.pv-doc code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--code-bg);
+  color: var(--code-ink);
+  font-family: var(--mono);
+  font-size: 0.84em;
+}
+.pv-doc pre {
+  padding: 14px 18px;
+  overflow-x: auto;
+  border: 1px solid var(--pv-rule);
+  border-radius: 10px;
+  background: var(--pv-chrome);
+  line-height: 1.65;
+  scrollbar-color: var(--pv-thumb) transparent;
+  scrollbar-width: thin;
+}
+.pv-doc pre code {
+  padding: 0;
+  background: none;
+  color: var(--ink);
+  font-size: calc(12.5px * var(--code-scale, 1));
+  white-space: pre;
+}
+.pv-doc blockquote {
+  padding: 2px 0 2px 16px;
+  border-left: 2px solid var(--rail);
+  color: var(--ink-2);
+}
+.pv-doc blockquote > :last-child {
+  margin-bottom: 0;
+}
+.pv-doc table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  border-collapse: collapse;
+  font-family: var(--ui);
+  font-size: 0.87em;
+  line-height: 1.55;
+}
+.pv-doc th,
+.pv-doc td {
+  padding: 7px 14px 7px 0;
+  border-bottom: 1px solid var(--pv-rule);
+  text-align: left;
+  vertical-align: top;
+}
+.pv-doc th {
+  border-bottom-color: var(--rail);
+  color: var(--ink);
+  font-weight: 600;
+}
+.pv-doc hr {
+  margin: 32px 0;
+  border: none;
+  border-top: 1px solid var(--pv-rule);
+}
+.pv-doc img {
+  max-width: 100%;
+  height: auto;
+  border-radius: 8px;
+}
+.pv-doc-anchor {
+  color: inherit;
+}
+.pv-doc-blocked {
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--code-bg);
+  color: var(--ink-3);
+  font-family: var(--ui);
+  font-size: 12.5px;
+}
+
+@media (max-width: 1180px) {
+  .pv-side {
+    width: 220px;
+  }
+  .pv-doc {
+    padding: 32px 32px 96px;
+  }
+}
+
+@media (max-width: 720px) {
+  .pv-doc-meta dl > div {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pv-tree-caret {
+    transition: none;
+  }
+}

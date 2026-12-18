@@ -1,0 +1,51 @@
+/*
+ * 应用内划词浮条。全局划词读不到小黑自己窗口里的选区，这里由 renderer 的 getSelection()
+ * 补一份，位置用视口坐标（fixed），选区滚出视口时直接收起。
+ */
+.in-app-selection {
+  position: fixed;
+  z-index: 45;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  animation: in-app-selection-in 120ms ease-out;
+}
+
+.in-app-selection button {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 9px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ink-2);
+  font-size: 12.5px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.in-app-selection button:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+.in-app-selection button:active {
+  background: var(--active);
+}
+
+@keyframes in-app-selection-in {
+  from {
+    opacity: 0;
+    transform: translateY(2px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}

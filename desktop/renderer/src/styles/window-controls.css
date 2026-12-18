@@ -1,0 +1,129 @@
+/*
+ * Windows / Linux 的窗口按钮：最小化、最大化 / 还原、关闭。
+ * 窗口没有系统边框，这三个按钮固定在右上角，盖在当前页面自己的顶栏上。
+ * --win-controls 是各顶栏右侧要让出的宽度：浏览器预览和 macOS 上是 0，页面照原样排。
+ */
+
+:root {
+  --win-controls: 0px;
+}
+
+html.is-frameless {
+  --win-controls: 138px;
+}
+
+.win-controls {
+  position: fixed;
+  top: 0;
+  right: 0;
+  z-index: 40;
+  display: flex;
+  height: 34px;
+  /* 整条挂在上层，但只有按钮本身接鼠标：按钮之间的缝不接，拖窗口靠下面的顶栏。 */
+  pointer-events: none;
+  -webkit-app-region: no-drag;
+}
+
+.win-control {
+  display: grid;
+  width: 46px;
+  height: 34px;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink-2);
+  cursor: pointer;
+  pointer-events: auto;
+  -webkit-app-region: no-drag;
+}
+
+.win-control:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+/* 关闭沿用 Windows 的红底白字；暗色下底色一样，只是字更亮。 */
+.win-control.is-close:hover {
+  background: #e5484d;
+  color: #fff;
+}
+
+.win-control svg {
+  width: 10px;
+  height: 10px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.1;
+}
+
+/* 各页面的顶栏给按钮让出位置。 */
+html.is-frameless .content-header {
+  padding-right: calc(20px + var(--win-controls));
+}
+
+html.is-frameless .pv-bar {
+  padding-right: calc(10px + var(--win-controls));
+}
+
+html.is-frameless .pv-strip {
+  padding-right: calc(8px + var(--win-controls));
+}
+
+html.is-frameless .web-head {
+  padding-right: calc(10px + var(--win-controls));
+}
+
+/*
+ * 右上角这块归窗口按钮：会顶到这里的拖拽顶栏要让开，否则系统把这一块当成标题栏，
+ * 真实鼠标的点击和悬停都进不到页面（用调试协议注入的点击能进，所以只有真点才看得出来）。
+ * no-drag 只有作为拖拽元素的后代才会从拖拽区里扣掉，窗口按钮是独立的浮层、不是顶栏的后代，
+ * 所以在每个这样的顶栏里垫一块同宽的 no-drag：顶栏自己那些按钮照旧能点，按钮条这块也能点。
+ */
+html.is-frameless .content-header,
+html.is-frameless .pv-strip,
+html.is-frameless .web-head {
+  position: relative;
+}
+
+html.is-frameless .content-header::after,
+html.is-frameless .pv-strip::after,
+html.is-frameless .web-head::after {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: var(--win-controls);
+  pointer-events: none;
+  content: '';
+  -webkit-app-region: no-drag;
+}
+
+/* 这两页没有顶栏：标题行往下让一截，别顶到按钮下面。 */
+html.is-frameless .memory-frame {
+  padding-top: 40px;
+}
+
+/* 没有系统标题栏了：左上角放一枚品牌标记（macOS 那边是红绿灯的位置，不加）。 */
+.sidebar-titlebar-brand {
+  display: none;
+  min-width: 0;
+  align-items: center;
+  gap: 7px;
+  margin-right: auto;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+html.is-frameless .sidebar-titlebar-brand {
+  display: flex;
+}
+
+.sidebar-titlebar-brand img {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  border-radius: 5px;
+}

@@ -1,0 +1,700 @@
+.composer-wrap {
+  width: min(var(--content-width), calc(100% - 48px));
+  margin: 0 auto;
+  padding: 0 0 12px;
+}
+
+.composer {
+  /* skill 菜单按它定位。 */
+  position: relative;
+  padding: 12px 10px 10px 16px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+
+/* 只在打字时亮边框：点完底栏的下拉，焦点会留在 select 上，用 :focus-within 整个输入框会一直亮着。 */
+.composer:has(textarea:focus) {
+  border-color: var(--focus);
+}
+
+/* 输入框和底下那层 skill 高亮共用一套字体、字距和换行规则：差一点，底色就漂出字外。 */
+.composer-field {
+  position: relative;
+}
+.composer textarea,
+.composer-highlight-inner {
+  /* 输入框和提问气泡用同一套问答字体，打出来什么样、发出去就什么样。 */
+  font-family: var(--prose);
+  font-size: calc(15px * var(--prose-scale, 1));
+  line-height: 1.47;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+}
+
+.composer textarea {
+  /* 压在 skill 高亮层上面：下面那层只负责画底色，字、光标、选区都得是输入框自己的。 */
+  position: relative;
+  z-index: 1;
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  max-height: 200px;
+  padding: 0 6px 0 0;
+  resize: none;
+  overflow-y: auto;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--ink);
+}
+
+/* 输入框里的 skill 调用：一层同样文字的影子垫在 textarea 底下，只给 `/名字` 一段画底色，字本身透明。
+   输入、光标、选区还是 textarea 在管，这层不拦鼠标也不参与选中。 */
+.composer-highlight {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  padding: 0 6px 0 0;
+  overflow: hidden;
+  color: transparent;
+  pointer-events: none;
+  user-select: none;
+}
+.composer-highlight mark {
+  /* 只碰颜色，不碰 padding 和 margin：行内盒子一变，换行位置就和输入框对不上了。 */
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--accent) 16%, var(--surface));
+  box-shadow: inset 0 -1.5px 0 color-mix(in srgb, var(--accent) 32%, transparent);
+  color: transparent;
+}
+
+/* 输入框窄一些，滚动条不抢正文的宽度。 */
+.composer textarea::-webkit-scrollbar {
+  width: 8px;
+}
+.composer textarea::-webkit-scrollbar-thumb {
+  border-width: 3px;
+}
+
+.composer textarea::placeholder {
+  color: var(--ink-3);
+}
+
+/* 划词「引用」：贴在输入框顶部的卡片，左边一道竖线，和发出去后气泡里的引用块同一个样子。
+   每张最多 3 行，全文在悬停提示里；引了很多段时列表自己滚，不把输入框顶到屏幕外。 */
+.composer-quotes {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 168px;
+  margin: 0 0 10px;
+  padding: 0 6px 0 0;
+  overflow-y: auto;
+  list-style: none;
+}
+.composer-quote {
+  display: flex;
+  flex: none;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 6px 4px 6px 12px;
+  border-radius: 8px;
+  background: var(--code-bg);
+  box-shadow: inset 3px 0 0 var(--rail);
+  animation: composer-quote-in 160ms ease-out;
+}
+/* 只淡入不位移：列表有 overflow，位移会把最后一张卡片的底边裁掉。 */
+@keyframes composer-quote-in {
+  from {
+    opacity: 0;
+  }
+}
+.composer-quote-text {
+  display: -webkit-box;
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  color: var(--ink-2);
+  font-size: calc(13px * var(--prose-scale, 1));
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+.composer-quote-remove {
+  display: grid;
+  width: 20px;
+  height: 20px;
+  flex: none;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-3);
+  cursor: pointer;
+  place-items: center;
+}
+.composer-quote-remove .icon {
+  width: 13px;
+  height: 13px;
+}
+.composer-quote-remove:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+/* 待发送的图：缩略图一排，右上角叉掉。 */
+.composer-images {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.composer-image {
+  position: relative;
+  width: 64px;
+  height: 64px;
+  margin: 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--code-bg);
+  overflow: hidden;
+}
+.composer-image img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+/* 缩略图整块可点，点开看大图。 */
+.composer-image-open {
+  display: block;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: zoom-in;
+}
+.composer-image.is-loading {
+  display: grid;
+  color: var(--ink-3);
+  place-items: center;
+}
+.composer-image.is-loading .icon {
+  width: 18px;
+  height: 18px;
+  animation: spin 900ms linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+/* 删除键平时淡，悬停缩略图才实。 */
+.composer-image-remove {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  display: grid;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: rgb(0 0 0 / 55%);
+  color: #fff;
+  cursor: pointer;
+  opacity: 0;
+  place-items: center;
+  transition: opacity 120ms ease;
+}
+.composer-image-remove .icon {
+  width: 11px;
+  height: 11px;
+  stroke-width: 2.6;
+}
+.composer-image:hover .composer-image-remove,
+.composer-image-remove:focus-visible {
+  opacity: 1;
+}
+.composer-image-error {
+  margin: 0;
+  color: var(--danger);
+  font-size: 12px;
+}
+
+.composer textarea:disabled {
+  opacity: 1;
+}
+
+.composer-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.composer-scope {
+  margin-left: -6px;
+  overflow: hidden;
+  background: transparent;
+  text-overflow: ellipsis;
+}
+
+/* 还没发过问时可以换空间：和模型下拉一样是 Picker 的按钮，菜单样式在 picker.css。 */
+.composer-scope.is-picker {
+  flex: 0 1 auto;
+  gap: 5px;
+  height: 26px;
+  border: 0;
+  border-radius: 7px;
+  cursor: pointer;
+}
+
+.composer-scope.is-picker > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.composer-scope.is-picker .icon {
+  flex: none;
+}
+
+/* 仓库选择器外面套一层定位壳：hover 时把图标位换成小叉，点它直接切回自由对话。
+   小叉是独立的 button，不能塞进 Picker 的按钮里（button 不能套 button）。 */
+.composer-scope-wrap {
+  position: relative;
+  display: inline-flex;
+  flex: 0 1 auto;
+  min-width: 0;
+  margin-left: -6px;
+}
+
+.composer-scope-wrap > .composer-scope.is-picker {
+  margin-left: 0;
+  min-width: 0;
+}
+
+/* 平时藏着只占位；hover 选择框或键盘聚焦到它时才露出来，正好盖住原来的图标。 */
+.composer-scope-clear {
+  position: absolute;
+  top: 2px;
+  left: 3px;
+  display: grid;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-3);
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  place-items: center;
+  transition: opacity 90ms ease;
+}
+
+.composer-scope-clear .icon {
+  width: 13px;
+  height: 13px;
+}
+
+.composer-scope-clear:hover {
+  color: var(--ink);
+}
+
+/* 菜单开着时不换（还是文件夹图标），不然「下拉」突然变成「删除」太怪。 */
+.composer-scope-wrap.is-clearable:not(:has(.is-open)):hover .composer-scope-clear,
+.composer-scope-wrap.is-clearable:has(.composer-scope-clear:focus-visible) .composer-scope-clear {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.composer-scope-wrap.is-clearable:not(:has(.is-open)):hover .composer-scope-icon,
+.composer-scope-wrap.is-clearable:has(.composer-scope-clear:focus-visible) .composer-scope-icon {
+  visibility: hidden;
+}
+
+/* hover 背景挂在壳上：鼠标移到小叉（它盖在按钮上面）时按钮本身不再算 :hover。 */
+.composer-scope-wrap:hover > .composer-scope.is-picker:not(:disabled),
+.composer-scope.is-picker.is-open {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+/* 仓库名旁边的当前分支，只读；名字太长时省略，完整名字在悬停气泡（data-tip）里。 */
+.composer-branch {
+  position: relative;
+  display: inline-flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  color: var(--ink-3);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.composer-branch .icon {
+  width: 13px;
+  height: 13px;
+  flex: none;
+}
+
+.composer-branch > span {
+  overflow: hidden;
+  font-family: var(--mono);
+  text-overflow: ellipsis;
+}
+
+/* 气泡贴在分支上方，样式和 Picker 菜单一致；原生 title 要等一秒多才出，所以自绘。长名字按字符折行。 */
+.composer-branch::after {
+  content: attr(data-tip);
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 0;
+  z-index: 30;
+  width: max-content;
+  max-width: min(480px, 70vw);
+  padding: 6px 9px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  box-shadow: var(--shadow-pop);
+  color: var(--ink-2);
+  font-family: var(--mono);
+  line-height: 1.45;
+  opacity: 0;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+  white-space: normal;
+}
+
+/* 悬停停一小会儿才出，鼠标路过不闪；移开立刻收。 */
+.composer-branch:hover::after {
+  opacity: 1;
+  transition: opacity 120ms ease-out 250ms;
+}
+
+.composer-model {
+  margin-left: auto;
+  overflow: hidden;
+  color: var(--ink-3);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 可选模型时：显示短名和箭头，点开是 Picker 自绘的菜单。 */
+.composer-model.is-picker {
+  display: inline-flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+  height: 26px;
+  padding: 0 6px 0 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.composer-model.is-picker > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.composer-model.is-picker .icon {
+  width: 13px;
+  height: 13px;
+  flex: none;
+}
+
+.composer-model.is-picker:hover:not(:disabled),
+.composer-model.is-picker.is-open {
+  background: var(--hover);
+  color: var(--ink-2);
+}
+
+/* 跑着的时候模型和思考强度不能换：文字照常显示，不走全局按钮的半透明，只是点不动。 */
+.composer-scope.is-picker:disabled,
+.composer-model.is-picker:disabled {
+  cursor: default;
+  opacity: 1;
+}
+
+/* 菜单从上方弹出，开着时箭头朝上。 */
+.composer-bar .picker-chevron {
+  transition: transform 120ms ease;
+}
+
+.composer-bar .is-open .picker-chevron {
+  transform: rotate(180deg);
+}
+
+/* 上下文上限紧跟在模型后面（按模型记）；位置窄时先截模型名，档位保持完整。 */
+.composer-model.composer-context {
+  flex: none;
+  margin-left: -4px;
+}
+
+/* 思考强度紧跟在模型后面；位置窄时先截模型名，档位保持完整。 */
+.composer-model.composer-effort {
+  flex: none;
+  margin-left: -4px;
+}
+
+/* 确认模式是同行的第三块，也得紧跟模型组：只有模型那一项吃掉左边空白，
+   否则两个 auto 会把空白平分，模型和思考强度就停在中间了。 */
+.composer-model.composer-approval {
+  flex: none;
+  margin-left: 0;
+}
+
+.send-button {
+  position: relative;
+  display: grid;
+  width: 32px;
+  height: 32px;
+  flex: none;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 9px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  cursor: pointer;
+}
+
+/* 图标按钮的悬浮解释：原生 title 要等一秒、样式也改不了，这里自己画一个，
+   挂在按钮里向上弹（按钮贴底栏，往下会出窗口）。 */
+.button-tip {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 8px);
+  z-index: 20;
+  width: max-content;
+  max-width: 210px;
+  padding: 7px 10px;
+  border-radius: 9px;
+  background: var(--ink);
+  color: var(--ink-contrast);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 18px;
+  text-align: left;
+  white-space: normal;
+  box-shadow: var(--shadow);
+  pointer-events: none;
+  opacity: 0;
+  transform: translateY(3px);
+  transition: opacity 120ms ease, transform 120ms ease;
+}
+
+.send-button:hover > .button-tip,
+.send-button:focus-visible > .button-tip {
+  opacity: 1;
+  transform: none;
+}
+
+.send-button .icon {
+  width: 17px;
+  height: 17px;
+  stroke-width: 2;
+}
+
+.send-button:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+
+.send-button:disabled {
+  opacity: 1;
+  background: var(--active);
+  color: var(--ink-3);
+}
+
+.send-button.is-stop {
+  background: var(--ink);
+  color: var(--ink-contrast);
+}
+
+.send-button.is-stop:hover {
+  background: color-mix(in srgb, var(--ink) 86%, var(--bg));
+}
+
+/* 「做完再发」是次要动作：浅底绿字，和插入的实心绿分开。 */
+.send-button.is-queue {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.send-button.is-queue:hover:not(:disabled) {
+  background: var(--active);
+}
+
+/* 排队的消息：贴在输入框顶上的一条托盘，左右各缩进一点，看得出是输入框的附属。 */
+.composer-queue {
+  margin: 0 14px;
+  padding: 6px 8px 6px 12px;
+  border: 1px solid var(--line);
+  border-bottom: 0;
+  border-radius: 12px 12px 0 0;
+  background: var(--code-bg);
+}
+.composer-queue-head {
+  margin: 0 0 2px;
+  color: var(--ink-3);
+  font-size: 12px;
+  line-height: 18px;
+}
+.composer-queue ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.composer-queue-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  color: var(--ink-2);
+  font-size: 13px;
+}
+.composer-queue-item > .icon {
+  width: 13px;
+  height: 13px;
+  flex: none;
+  color: var(--ink-3);
+}
+.composer-queue-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.composer-queue-meta {
+  flex: none;
+  color: var(--ink-3);
+  font-size: 12px;
+}
+.composer-queue-send {
+  flex: none;
+  height: 24px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 7px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: 12px;
+  cursor: pointer;
+}
+.composer-queue-send:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+.composer-queue-send:disabled {
+  background: var(--active);
+  color: var(--ink-3);
+  cursor: default;
+}
+.composer-queue-action {
+  display: grid;
+  width: 24px;
+  height: 24px;
+  flex: none;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ink-3);
+  cursor: pointer;
+  place-items: center;
+}
+.composer-queue-action .icon {
+  width: 14px;
+  height: 14px;
+}
+.composer-queue-action:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--ink);
+}
+.composer-queue-action:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+.composer-hint {
+  margin: 8px 0 0;
+  color: var(--ink-3);
+  font-size: 12px;
+  text-align: center;
+}
+.composer-hint kbd {
+  color: var(--ink-3);
+}
+
+/* 开头打「/」弹出的 skill 菜单：贴着输入框上沿，和输入框等宽。外观跟自绘下拉（picker.css）一致。
+   焦点一直留在输入框里，键盘走到的项靠 is-active 标出来。 */
+.skill-menu {
+  position: absolute;
+  z-index: 20;
+  right: 0;
+  bottom: calc(100% + 6px);
+  left: 0;
+  display: flex;
+  max-height: 280px;
+  flex-direction: column;
+  gap: 1px;
+  padding: 4px;
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: var(--shadow-pop);
+}
+.skill-menu-item {
+  display: flex;
+  min-width: 0;
+  flex: none;
+  align-items: baseline;
+  gap: 10px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 13px;
+  line-height: 18px;
+}
+.skill-menu-item.is-active {
+  background: var(--active);
+}
+.skill-menu-name {
+  flex: none;
+  color: var(--ink);
+  font-family: var(--mono);
+}
+.skill-menu-desc {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ink-3);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.skill-menu-empty {
+  margin: 0;
+  padding: 6px 8px;
+  color: var(--ink-3);
+  font-size: 12px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .skill-menu {
+    animation: picker-up 120ms ease-out;
+  }
+}

@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 640" role="img">
+  <title>小黑 02-dot mono</title>
+  <rect width="640" height="640" fill="#ffffff"/>
+  <rect x="112" y="200" width="112" height="262" rx="56" fill="#1b2420" transform="rotate(14 168 220)"/>
+  <rect x="416" y="200" width="112" height="262" rx="56" fill="#1b2420" transform="rotate(-14 472 220)"/>
+  <circle cx="320" cy="340" r="186" fill="#1b2420"/>
+  <circle cx="262" cy="322" r="22" fill="#ffffff"/>
+  <circle cx="378" cy="322" r="22" fill="#ffffff"/>
+  <ellipse cx="320" cy="404" rx="28" ry="18" fill="#ffffff"/>
+</svg>

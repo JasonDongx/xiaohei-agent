@@ -1,0 +1,235 @@
+// 端到端：真的启动 Host 服务，模型端是本机的假网关。
+// 验证「运行和连接分开」：提问那条连接断了，运行照跑；界面按序号接回，补发积压，再批确认、停止都管用。
+import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { after, before, describe, it } from 'node:test';
+import { fakeGateway } from '../test-fixtures/fake-gateway.ts';
+import { frames, type Frame } from '../test-fixtures/sse-frames.ts';
+import type { HostEvent, SessionView } from './protocol.ts';
+import { startDesktopServer, type RunningDesktopServer } from './server.ts';
+
+describe('运行和连接分开（真 Host 服务 + 假网关）', () => {
+  const gateway = fakeGateway();
+  const saved = { ...process.env };
+  let root = '';
+  let server: RunningDesktopServer;
+  let origin = '';
+
+  const api = (pathname: string, init: RequestInit = {}) =>
+    fetch(`${origin}${pathname}`, { ...init, headers: { 'content-type': 'application/json', ...init.headers } });
+  const json = async <T>(response: Response): Promise<T> => (await response.json()) as T;
+  const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  before(async () => {
+    root = await mkdtemp(path.join(tmpdir(), 'xh-run-e2e-'));
+    process.env.XIAOHEI_BASE_URL = await gateway.listen();
+    process.env.XIAOHEI_API_KEY = 'test_key';
+    process.env.XIAOHEI_MODEL = 'api/claude-fake';
+    process.env.PI_CODING_AGENT_DIR = path.join(root, 'data', 'pi-agent');
+    server = await startDesktopServer({
+      host: '127.0.0.1',
+      port: 0,
+      dataDir: path.join(root, 'data'),
+      webRoot: path.join(root, 'web'),
+    });
+    origin = `http://127.0.0.1:${server.port}`;
+    // 手动模式：跑命令要问，运行就会停在确认上，正好用来模拟「人不在」。
+    await api('/api/prefs', { method: 'PUT', body: JSON.stringify({ approvalMode: 'manual' }) });
+  });
+
+  after(async () => {
+    await server.close();
+    await gateway.close();
+    for (const key of ['XIAOHEI_BASE_URL', 'XIAOHEI_API_KEY', 'XIAOHEI_MODEL', 'PI_CODING_AGENT_DIR']) {
+      if (saved[key] === undefined) delete process.env[key];
+      else process.env[key] = saved[key];
+    }
+    await rm(root, { recursive: true, force: true });
+  });
+
+  /** 新建一个自由对话会话。标题先手动改掉，免得自动起名也去占假网关的脚本。 */
+  async function newSession(): Promise<string> {
+    const { session } = await json<{ session: SessionView }>(
+      await api('/api/sessions', { method: 'POST', body: JSON.stringify({ workspaceId: null }) }),
+    );
+    await api(`/api/sessions/${session.id}`, { method: 'PATCH', body: JSON.stringify({ title: '端到端' }) });
+    return session.id;
+  }
+
+  /** 发一问，读到任务停在确认上，然后把这条连接掐掉（像手机锁屏）。返回运行 id 和确认 id。 */
+  async function startThenDisconnect(sessionId: string): Promise<{ runId: string; approvalId: string; seen: number }> {
+    gateway.steps([{ tool: 'bash', input: { command: 'echo hello > out.txt' } }, { text: '写好了' }]);
+    const abort = new AbortController();
+    const response = await api(`/api/sessions/${sessionId}/chat`, {
+      method: 'POST',
+      body: JSON.stringify({ message: '写个文件' }),
+      signal: abort.signal,
+    });
+    let runId = '';
+    let approvalId = '';
+    let seen = 0;
+    for await (const frame of frames(response)) {
+      seen = frame.id ?? seen;
+      assert.equal(frame.name, '', '提问那条连接上的都是新事件，不带 backlog');
+      if (frame.event.type === 'run.started') runId = frame.event.runId;
+      if (frame.event.type === 'approval.requested') {
+        approvalId = frame.event.approval.id;
+        break;
+      }
+    }
+    abort.abort();
+    assert.ok(runId && approvalId, '应该读到 run.started 和 approval.requested');
+    return { runId, approvalId, seen };
+  }
+
+  const sessionOf = async (id: string) =>
+    (await json<{ sessions: SessionView[] }>(await api('/api/sessions'))).sessions.find((item) => item.id === id)!;
+
+  it('提问的连接断了：运行照跑，会话列表里能看到它；按序号接回后批确认，跑到结束', async () => {
+    const sessionId = await newSession();
+    const { runId, approvalId, seen } = await startThenDisconnect(sessionId);
+    await sleep(150);
+
+    // 断开不再等于中断：运行还在，会话上没有「被中断」的标记。
+    const live = await sessionOf(sessionId);
+    assert.equal(live.activeRun?.runId, runId);
+    assert.equal(live.interruptedAt, undefined);
+
+    // 从头接回：确认还挂着，积压带 backlog 标记。
+    const events = await api(`/api/runs/${runId}/events?after=0`);
+    assert.equal(events.status, 200);
+    const received: Frame[] = [];
+    let decided = false;
+    for await (const frame of frames(events)) {
+      received.push(frame);
+      if (frame.event.type === 'approval.requested' && !decided) {
+        decided = true;
+        const answered = await api(`/api/runs/${runId}/approvals/${approvalId}`, {
+          method: 'POST',
+          body: JSON.stringify({ decision: 'allow' }),
+        });
+        assert.equal(answered.status, 200);
+      }
+    }
+
+    const types = received.map((frame) => frame.event.type);
+    assert.equal(types[0], 'run.started');
+    assert.ok(types.includes('approval.requested'));
+    assert.deepEqual(types.at(-1), 'run.completed', '流要在运行收尾时结束，最后一条是结局');
+    assert.ok(types.indexOf('tool.completed') > types.indexOf('approval.requested'));
+    // 批之前的都是补发的积压，批之后的是新事件。
+    const approvalAt = types.indexOf('approval.requested');
+    assert.ok(received.slice(0, approvalAt + 1).every((frame) => frame.name === 'backlog'));
+    assert.ok(received.slice(approvalAt + 1).every((frame) => frame.name === ''));
+    // 序号只增不减，并且比断开前看到的更新。
+    const ids = received.map((frame) => frame.id!);
+    assert.deepEqual(ids, [...ids].sort((a, b) => a - b));
+    assert.ok(ids.at(-1)! > seen);
+
+    // 运行收尾后：会话列表里不再有 activeRun，标成做完了。
+    const done = await sessionOf(sessionId);
+    assert.equal(done.activeRun, undefined);
+    assert.equal(done.finishedKind, 'done');
+
+    // 收尾后一阵子内仍能接回看结局；游标在最新处时没有新东西，流立刻结束。
+    const late = await api(`/api/runs/${runId}/events?after=${ids.at(-1)}`);
+    assert.equal(late.status, 200);
+    assert.equal((await late.text()).trim(), '');
+
+    // 后台整理记忆的任务要等它跑完，免得测试结束时它还在连假网关。
+    await api(`/api/runs/${runId}/memory`);
+  });
+
+  it('刚跑完的回复在实时事件里就带分叉用的条目 id，和重新加载历史得到的一致', async () => {
+    const sessionId = await newSession();
+    gateway.steps([{ tool: 'read', input: { path: 'nope.txt' } }, { text: '读完了' }]);
+    const response = await api(`/api/sessions/${sessionId}/chat`, {
+      method: 'POST',
+      body: JSON.stringify({ message: '读一下' }),
+    });
+    const events: HostEvent[] = [];
+    for await (const frame of frames(response)) events.push(frame.event);
+    const runId = events.find((event) => event.type === 'run.started')?.runId;
+
+    // 这一问有两轮回复（调工具一轮、收尾一轮），每轮各补一条。
+    const entries = events.filter((event) => event.type === 'message.entry');
+    assert.equal(entries.length, 2);
+    const completed = events.filter((event) => event.type === 'message.completed');
+    assert.deepEqual(
+      entries.map((event) => event.messageId),
+      completed.map((event) => event.messageId),
+    );
+    // 补的事件要排在对应回复收尾之后，界面才有条目可补。
+    for (const entry of entries) {
+      const completedAt = events.findIndex((event) => event.type === 'message.completed' && event.messageId === entry.messageId);
+      assert.ok(completedAt >= 0 && completedAt < events.indexOf(entry));
+    }
+
+    const { items } = await json<{ items: { kind: string; id: string; entryId?: string }[] }>(
+      await api(`/api/sessions/${sessionId}/messages`),
+    );
+    for (const entry of entries) {
+      assert.equal(items.find((item) => item.kind === 'assistant' && item.id === entry.messageId)?.entryId, entry.entryId);
+    }
+
+    // 后台整理记忆的任务要等它跑完，免得测试结束时它还在连假网关。
+    if (runId) await api(`/api/runs/${runId}/memory`);
+  });
+
+  it('断线之后在另一条连接上停止：停止管用，接回的流收到 run.cancelled 并结束', async () => {
+    const sessionId = await newSession();
+    const { runId } = await startThenDisconnect(sessionId);
+    await sleep(150);
+    assert.equal((await sessionOf(sessionId)).activeRun?.runId, runId, '断开后运行还在');
+
+    const events = await api(`/api/runs/${runId}/events`);
+    const received: HostEvent['type'][] = [];
+    let cancelled = false;
+    for await (const frame of frames(events)) {
+      received.push(frame.event.type);
+      if (frame.event.type === 'approval.requested' && !cancelled) {
+        cancelled = true;
+        assert.equal((await api(`/api/runs/${runId}/cancel`, { method: 'POST' })).status, 202);
+      }
+    }
+
+    assert.equal(received.at(-1), 'run.cancelled');
+    const after = await sessionOf(sessionId);
+    assert.equal(after.activeRun, undefined);
+    assert.equal(after.interruptedAt, undefined, '用户主动停止不算被打断');
+  });
+
+  it('不存在的运行返回 404；游标不是非负整数返回 400', async () => {
+    const missing = await api('/api/runs/run-nope/events');
+    assert.equal(missing.status, 404);
+    assert.match((await json<{ error: string }>(missing)).error, /已经结束/);
+
+    const sessionId = await newSession();
+    const { runId } = await startThenDisconnect(sessionId);
+    for (const bad of ['abc', '-1', '1.5', '']) {
+      const response = await api(`/api/runs/${runId}/events?after=${encodeURIComponent(bad)}`);
+      assert.equal(response.status, 400, `after=${bad}`);
+    }
+    // 收拾：停掉这个还挂在确认上的运行。
+    await api(`/api/runs/${runId}/cancel`, { method: 'POST' });
+    for (let tries = 0; tries < 50 && (await sessionOf(sessionId)).activeRun; tries++) await sleep(50);
+    assert.equal((await sessionOf(sessionId)).activeRun, undefined);
+  });
+
+  it('标准 SSE 重连：用 Last-Event-ID 头代替 after', async () => {
+    const sessionId = await newSession();
+    const { runId, seen } = await startThenDisconnect(sessionId);
+
+    const response = await api(`/api/runs/${runId}/events`, { headers: { 'last-event-id': String(seen) } });
+    // 游标已经在最新处：接上后应该什么积压也没有，只是保持连接等新事件。
+    const reader = response.body!.getReader();
+    const raced = await Promise.race([reader.read().then(() => 'data'), sleep(200).then(() => 'quiet')]);
+    assert.equal(raced, 'quiet');
+    await reader.cancel();
+
+    await api(`/api/runs/${runId}/cancel`, { method: 'POST' });
+    for (let tries = 0; tries < 50 && (await sessionOf(sessionId)).activeRun; tries++) await sleep(50);
+  });
+});

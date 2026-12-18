@@ -1,0 +1,1838 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>小黑 · 主人给自己做的桌面端 Agent</title>
+<meta name="description" content="小黑是主人给自己做的桌面端 Agent，代码分享出来，每个人都能改成自己的。目前只适配 macOS。">
+<meta name="theme-color" content="#f4f7f4">
+<link rel="icon" type="image/png" href="icon.png">
+<link rel="apple-touch-icon" href="icon.png">
+<script>document.documentElement.classList.add('js');</script>
+<style>
+/*
+ * 小黑官网。色板、字体、确认卡片、工序轨都照桌面端（desktop/renderer/src/styles）来，
+ * 看着和应用是同一套东西。没有任何外部请求：字体用系统的，素材都在 ../xiaohei-avatar 和同目录。
+ *
+ * 小黑的视频是白底（#fffeff）的，用 multiply 叠在页面上（同应用）。multiply 只能混到同一层里
+ * 画在它前面的东西：别给小黑的祖先加 opacity / transform 动画，会自成一层、白底就露出来。
+ */
+:root {
+  /* 整页用一层很淡的灰绿纸色，白卡片和演示窗口浮在上面，不刺眼。 */
+  --bg: #f4f7f4;
+  --side: #eef3ef;
+  --mint: #eef3ef;
+  --surface: #ffffff;
+  --hover: rgb(30 70 50 / 5.5%);
+  --active: #e0ebe4;
+  --ink: #1b2420;
+  --ink-2: #596661;
+  --ink-3: #8a948e;
+  --line: #dde6df;
+  --rail: #cfdcd3;
+  --accent: #2a6f4d;
+  --accent-hover: #245f42;
+  --accent-soft: #e2efe6;
+  --user-bubble: #edf4ef;
+  --code-bg: #f3f7f4;
+  --code-ink: #44514a;
+  --gate: #a8690f;
+  --gate-line: #ecd6a6;
+  --gate-tag: #f3e4bf;
+  --danger: #b04a4a;
+  --danger-soft: #fbefee;
+  --risky-line: #efc9c6;
+  --shadow: 0 1px 2px rgb(30 60 45 / 4%), 0 6px 20px rgb(30 60 45 / 6%);
+  --ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Helvetica Neue", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang SC", "Helvetica Neue", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --mono: "SF Mono", SFMono-Regular, ui-monospace, Menlo, Consolas, monospace;
+  --wide: 1120px;
+  --nav-h: 52px;
+  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+
+  color-scheme: light;
+  color: var(--ink);
+  background: var(--bg);
+  font: 16px/1.6 var(--ui);
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -webkit-text-size-adjust: 100%;
+  scroll-behavior: smooth;
+  scroll-padding-top: var(--nav-h);
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); }
+img, video, svg { display: block; }
+button { font: inherit; color: inherit; }
+a { color: inherit; }
+[hidden] { display: none !important; }
+::selection { background: rgb(42 111 77 / 18%); }
+
+a:focus-visible,
+button:focus-visible {
+  outline: 2px solid rgb(42 111 77 / 45%);
+  outline-offset: 3px;
+  border-radius: 8px;
+}
+
+.icon {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* ---------- 顶栏：毛玻璃，滚动后才有底线 ---------- */
+.nav {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  height: var(--nav-h);
+  border-bottom: 1px solid transparent;
+  background: rgb(244 247 244 / 78%);
+  -webkit-backdrop-filter: saturate(180%) blur(20px);
+  backdrop-filter: saturate(180%) blur(20px);
+  transition: border-color 200ms ease;
+}
+.nav.is-scrolled { border-bottom-color: var(--line); }
+.nav-inner {
+  display: flex;
+  max-width: var(--wide);
+  height: 100%;
+  align-items: center;
+  gap: 28px;
+  margin: 0 auto;
+  padding: 0 22px;
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 15px;
+  font-weight: 600;
+  text-decoration: none;
+}
+.brand img { width: 24px; height: 24px; border-radius: 7px; }
+.nav-links { display: flex; align-items: center; gap: 26px; margin-left: auto; }
+.nav-link { color: var(--ink-2); font-size: 13px; text-decoration: none; transition: color 150ms ease; }
+.nav-link:hover { color: var(--ink); }
+.nav-cta {
+  display: inline-flex;
+  height: 28px;
+  align-items: center;
+  padding: 0 14px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 13px;
+  text-decoration: none;
+  transition: background 150ms ease;
+}
+.nav-cta:hover { background: var(--accent-hover); }
+
+/* ---------- 小黑：视频叠在一起，只播当前那段 ---------- */
+@property --aura {
+  syntax: '<color>';
+  inherits: false;
+  initial-value: rgb(252 253 252 / 0%);
+}
+.xd {
+  position: relative;
+  mix-blend-mode: multiply;
+  pointer-events: none;
+  user-select: none;
+  --xd-side: 6%;
+}
+/* 身后的光：等你点头是琥珀，做完是淡绿，平时透明（同应用）。 */
+.xd::before {
+  --aura: rgb(252 253 252 / 0%);
+  position: absolute;
+  inset: 6% 2% 0;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, var(--aura), rgb(252 253 252 / 0%));
+  content: '';
+  transition: --aura 700ms ease;
+}
+.xd[data-mood='waiting']::before { --aura: rgb(250 230 190 / 95%); }
+.xd[data-mood='celebrate']::before { --aura: rgb(214 237 222 / 90%); }
+.xd .float { position: relative; animation: hover 5.6s ease-in-out infinite; }
+.xd .float::before { display: block; padding-top: 100%; content: ''; }
+/* 左右两边用一层白雾盖开：之前是拿两层 mask 做 intersect（底边 × 左右），
+   但 hover 的位移落在半像素上时，Chrome 隔几帧就会在交出来的底边冒一行 1px 残线（100%、125% 缩放时看得见）。
+   白雾乘页面底色 = 页面背景，效果和透明渐隐一样，而且只用单层 mask，不再出残线。 */
+.xd .float::after {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    to right,
+    #fff 0%,
+    rgb(255 255 255 / 0%) var(--xd-side),
+    rgb(255 255 255 / 0%) calc(100% - var(--xd-side)),
+    #fff 100%
+  );
+  content: '';
+  pointer-events: none;
+}
+.xd .clip,
+.xd .still {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  --from: 100%;
+  --to: 100%;
+  -webkit-mask-image: linear-gradient(to bottom, #000 var(--from), rgb(0 0 0 / 0%) var(--to));
+  mask-image: linear-gradient(to bottom, #000 var(--from), rgb(0 0 0 / 0%) var(--to));
+}
+.xd .clip { opacity: 0; transition: opacity 320ms ease; }
+.xd .clip.is-active { opacity: 1; }
+.xd[data-clip='working'] { --xd-side: 4%; }
+.xd .still { display: none; }
+/* 空会话里的待机半身像：底边化进页面，成一个浮着的胸像。 */
+.hero-dog .clip[data-clip='idle'],
+.hero-dog .still,
+.m-dog-hero .clip[data-clip='idle'],
+.m-dog-hero .still { --from: 72%; --to: 100%; }
+
+/* ---------- 首屏：上面留出一口气，下面不留整屏空白，下一节的标题在首屏底边露个头 ---------- */
+.hero {
+  padding: clamp(44px, 9vh, 96px) 22px clamp(24px, 4vh, 40px);
+  text-align: center;
+}
+.hero-dog {
+  width: clamp(150px, 18vw, 188px);
+  margin: 0 auto;
+  animation: appear 900ms var(--ease) both;
+}
+.hero-title {
+  margin: 0;
+  font: 600 clamp(28px, 4.2vw, 48px)/1.28 var(--display);
+  letter-spacing: -0.01em;
+}
+.hero-title .line { display: block; }
+.hero-title .wave { display: inline-block; margin-left: 0.08em; font-size: 0.92em; transform-origin: 70% 80%; animation: wave 1.1s ease-in-out 2; }
+.hero-title .paw { display: inline-block; margin-left: 0.1em; font-size: 0.88em; vertical-align: -0.04em; }
+/* 和应用首页「我是小黑」同一支荧光笔。 */
+.name {
+  padding: 0 0.06em;
+  border-radius: 0.06em;
+  background: linear-gradient(transparent 66%, var(--accent-soft) 66%);
+  color: var(--accent);
+}
+.hero-sub {
+  margin: 12px auto 0;
+  max-width: 46em;
+  color: var(--ink-2);
+  font-size: clamp(15px, 1.45vw, 17.5px);
+  text-wrap: balance;
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 12px 26px;
+  margin-top: 22px;
+}
+.button {
+  display: inline-flex;
+  height: 40px;
+  align-items: center;
+  padding: 0 23px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 16px;
+  text-decoration: none;
+  transition: background 150ms ease;
+}
+.button:hover { background: var(--accent-hover); }
+.more {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  color: var(--accent);
+  font-size: 16px;
+  text-decoration: none;
+}
+.more:hover { text-decoration: underline; text-underline-offset: 4px; }
+.more .icon { width: 14px; height: 14px; stroke-width: 2; }
+.hero-note { max-width: 36em; margin: 16px auto 0; color: var(--ink-3); font-size: 13px; text-wrap: balance; }
+.hero-copy > * { animation: rise 800ms var(--ease) both; }
+.hero-copy > :nth-child(2) { animation-delay: 80ms; }
+.hero-copy > :nth-child(3) { animation-delay: 140ms; }
+.hero-copy > :nth-child(4) { animation-delay: 200ms; }
+
+/* ---------- 每一节 ---------- */
+.section { padding: clamp(56px, 8vh, 88px) 22px; }
+.section-head { max-width: 720px; margin: 0 auto; text-align: center; }
+.eyebrow { margin: 0 0 8px; color: var(--accent); font-size: 15px; font-weight: 600; }
+.h2 { margin: 0; font: 600 clamp(30px, 4.4vw, 46px)/1.18 var(--display); text-wrap: balance; }
+.nowrap { white-space: nowrap; }
+.section-lead {
+  margin: 14px auto 0;
+  color: var(--ink-2);
+  font-size: clamp(15.5px, 1.5vw, 17.5px);
+  text-wrap: balance;
+}
+
+/* ---------- 功能 ---------- */
+.bento {
+  display: grid;
+  max-width: var(--wide);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+  margin: 40px auto 0;
+}
+.card {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  padding: 22px 22px 24px;
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  background: var(--surface);
+  box-shadow: 0 1px 2px rgb(30 60 45 / 4%), 0 8px 24px rgb(30 60 45 / 5%);
+}
+.card.is-wide { grid-column: span 2; justify-content: center; }
+.card-icon { width: 22px; height: 22px; color: var(--accent); }
+.card-title { margin: 13px 0 0; font: 600 19px/1.3 var(--display); }
+.card-text { margin: 7px 0 0; color: var(--ink-2); font-size: 14.5px; line-height: 1.65; text-wrap: pretty; }
+.card-text code,
+.mode-desc code {
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--code-bg);
+  color: var(--code-ink);
+  font: 12.5px var(--mono);
+  white-space: nowrap;
+}
+.card-cols {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 26px;
+  align-items: center;
+}
+.viz { margin-top: auto; padding-top: 18px; min-width: 0; }
+.card-viz { min-width: 0; }
+
+/* 审批的三种档位 */
+.modes { display: flex; flex-direction: column; gap: 8px; margin: 14px 0 0; padding: 0; list-style: none; }
+.modes li { display: flex; align-items: flex-start; gap: 10px; }
+.mode-pill {
+  display: inline-flex;
+  flex: none;
+  height: 22px;
+  align-items: center;
+  gap: 4px;
+  padding: 0 8px;
+  border-radius: 6px;
+  background: var(--hover);
+  color: var(--ink-2);
+  font-size: 12px;
+  font-weight: 600;
+}
+.mode-pill.is-on { background: var(--accent-soft); color: var(--accent); }
+.mode-pill i { font-style: normal; font-weight: 500; font-size: 10.5px; opacity: 0.8; }
+.mode-desc { color: var(--ink-2); font-size: 13.5px; line-height: 22px; }
+
+/* 记忆 */
+.memo { margin: 0; padding: 0; list-style: none; }
+.memo > li {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+  line-height: 20px;
+}
+.memo-kind { flex: none; color: var(--accent); font: 11.5px/20px var(--mono); }
+.memo-text { min-width: 0; flex: 1; color: var(--ink-2); }
+.memo-undo { flex: none; color: var(--ink-3); font-size: 11.5px; white-space: nowrap; }
+/* 小黑今天的心情：头像带一圈做完时的淡绿光，心情像它说的一句话。 */
+.xh-mood { display: flex; align-items: flex-start; gap: 10px; margin-bottom: 12px; }
+.xh-mood img { width: 30px; height: 30px; flex: none; border-radius: 9px; object-fit: cover; box-shadow: 0 0 0 3px var(--accent-soft); }
+.xh-bubble { min-width: 0; flex: 1; padding: 9px 12px 10px; border-radius: 4px 12px 12px; background: var(--mint); }
+.xh-bubble-label { margin: 0; color: var(--accent); font-size: 11.5px; font-weight: 600; line-height: 1.5; }
+.xh-bubble-text { margin: 3px 0 0; color: var(--ink); font-size: 13px; line-height: 1.65; text-wrap: balance; }
+/* 性格：几个小标签，和下面的记忆共用一列左侧标签。 */
+.xh-traits { display: flex; min-width: 0; flex: 1; flex-wrap: wrap; gap: 5px; margin: 0; padding: 0; list-style: none; }
+.xh-traits li { padding: 0 8px; border: 1px solid var(--line); border-radius: 999px; color: var(--ink-2); font-size: 11.5px; line-height: 20px; white-space: nowrap; }
+
+/* 代码查看 */
+.code-view { overflow: hidden; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+.cv-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--line);
+  background: var(--mint);
+  font-size: 11.5px;
+}
+.cv-file { min-width: 0; overflow: hidden; color: var(--ink-2); font-family: var(--mono); text-overflow: ellipsis; white-space: nowrap; }
+.cv-stat { flex: none; font: 11px var(--mono); }
+.cv-stat .add { color: var(--accent); }
+.cv-stat .del { color: var(--danger); }
+.cv-code { padding: 8px 10px 8px 4px; overflow-x: auto; color: var(--code-ink); font: 11px/1.75 var(--mono); }
+.cv-line { display: flex; gap: 8px; white-space: pre; }
+.cv-line i { flex: none; width: 18px; color: var(--ink-3); font-style: normal; text-align: right; user-select: none; }
+.cv-line .kw { color: #cf222e; }
+.cv-line .fn { color: #8250df; }
+.cv-line .ty { color: #0550ae; }
+.cv-line .cm { color: #6e7781; }
+.cv-line.is-add { margin: 0 -10px; padding: 0 10px 0 4px; background: #e6ffec; color: var(--ink); }
+.cv-line.is-add i { color: var(--accent); }
+
+/* 定时任务 */
+.sched { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.sched li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 9px;
+  background: var(--mint);
+  font-size: 12px;
+}
+.sched-when { flex: none; color: var(--ink-2); font: 11px var(--mono); }
+.sched-name { min-width: 0; flex: 1; overflow: hidden; color: var(--ink); text-overflow: ellipsis; white-space: nowrap; }
+.sched-tag { flex: none; padding: 1px 6px; border-radius: 5px; background: var(--surface); color: var(--ink-3); font-size: 10.5px; }
+.sched-next { flex: none; color: var(--ink-3); font-size: 10.5px; }
+
+/* Skill */
+.slash-box { overflow: hidden; border: 1px solid var(--line); border-radius: 11px; background: var(--surface); box-shadow: var(--shadow); }
+.slash-input { margin: 0; padding: 8px 11px; border-bottom: 1px solid var(--line); font-size: 12.5px; }
+.slash-key {
+  padding: 0 4px;
+  border-radius: 4px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font: 600 12px var(--mono);
+}
+.slash-menu { margin: 0; padding: 4px; list-style: none; }
+.slash-menu li { display: flex; align-items: baseline; gap: 8px; padding: 5px 7px; border-radius: 6px; font-size: 11.5px; }
+.slash-menu li.is-on { background: var(--mint); }
+.slash-name { flex: none; color: var(--ink); font: 11.5px var(--mono); }
+.slash-desc { min-width: 0; overflow: hidden; color: var(--ink-3); text-overflow: ellipsis; white-space: nowrap; }
+
+/* MCP */
+.json {
+  margin: 0;
+  padding: 11px 13px;
+  overflow-x: auto;
+  border-radius: 10px;
+  background: var(--code-bg);
+  color: var(--code-ink);
+  font: 11.5px/1.7 var(--mono);
+}
+.json .j-k { color: #0550ae; }
+.json .j-s { color: var(--accent); }
+.json .j-p { color: var(--ink-3); }
+
+/* 划词 */
+.pick-para { margin: 0; color: var(--ink-2); font-size: 13.5px; line-height: 1.8; }
+.pick-para mark { border-radius: 3px; background: rgb(42 111 77 / 16%); color: var(--ink); }
+.pick-bar {
+  display: flex;
+  width: max-content;
+  max-width: 100%;
+  gap: 2px;
+  margin: 8px 0 0 auto;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: 0 4px 14px rgb(30 60 45 / 14%), 0 0 0 1px var(--line);
+  color: var(--ink-2);
+  font-size: 11.5px;
+}
+.pick-bar span { padding: 3px 9px; border-radius: 7px; white-space: nowrap; }
+.pick-bar .is-on { background: var(--mint); color: var(--ink); }
+
+.more-line { margin: 26px auto 0; color: var(--ink-3); font-size: 13px; text-align: center; }
+.more-line b { color: var(--ink-2); font-weight: 500; }
+
+/* ---------- 主界面演示：一个真的窗口，按 1280×820 设计（1280 宽的屏幕上小黑就长这样），JS 按容器宽度缩放 ---------- */
+.player { max-width: 1120px; margin: 40px auto 0; }
+/* frame 不裁剪：窗口阴影要能完整落在框外，裁成直角会在四个圆角外留下带硬边的灰角。
+   JS 缩放前窗口是原大 1280，由 #app 的 overflow-x: clip 兜住，不撑出横向滚动条。 */
+#app { overflow-x: clip; }
+.frame { position: relative; width: 100%; aspect-ratio: 1280 / 820; }
+.window {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: grid;
+  width: 1280px;
+  height: 820px;
+  grid-template-columns: 260px minmax(0, 1fr) 304px;
+  overflow: hidden;
+  border: 1px solid #d6e0d8;
+  border-radius: 16px;
+  background: var(--bg);
+  box-shadow: 0 1px 2px rgb(20 50 35 / 5%), 0 12px 36px -8px rgb(20 50 35 / 14%);
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.5;
+  transform-origin: 0 0;
+  user-select: none;
+  /* 窗口里照真应用的画布色（#fcfdfc）和侧栏色，不受页面纸色的影响。 */
+  --bg: #fcfdfc;
+  --side: #eef3ef;
+}
+/* 空会话还没有右侧栏：整个不出现，连开关也不画（和真应用一样）。 */
+.window[data-phase='idle'] .m-aside { display: none; }
+.window[data-phase='idle'] .m-main { grid-column: 2 / -1; }
+.window[data-phase='idle'] .m-panel-toggle { display: none; }
+/* 窄屏：只留对话和输入框，窗口按 480×700 另排。 */
+.window[data-layout='narrow'] { width: 480px; height: 700px; grid-template-columns: minmax(0, 1fr); }
+.window[data-layout='narrow'] .m-side,
+.window[data-layout='narrow'] .m-aside,
+.window[data-layout='narrow'] .m-panel-toggle { display: none; }
+.window[data-layout='narrow'] .m-main { grid-column: 1 / -1; }
+/* 窄屏里左侧栏是收起的：开关还在，只是没有底色。 */
+.window[data-layout='narrow'] .m-side-toggle { background: none; color: var(--ink-2); }
+
+/* 左侧栏：照 sidebar.css —— 顶栏 56px 放三个 28px 按钮（搜索 / 新建自由对话 / 新建会话），树左右 8px 内边距、行高 32，底部品牌 + 五个入口。 */
+.m-side { position: relative; display: flex; min-width: 0; min-height: 0; flex-direction: column; border-right: 1px solid var(--line); background: var(--side); }
+.m-lights { position: absolute; top: 16px; left: 14px; z-index: 1; display: flex; gap: 8px; }
+.m-lights i { width: 12px; height: 12px; border-radius: 50%; }
+.m-lights i:nth-child(1) { background: #ff5f57; }
+.m-lights i:nth-child(2) { background: #febc2e; }
+.m-lights i:nth-child(3) { background: #28c840; }
+.m-titlebar { display: flex; height: 56px; min-height: 56px; flex: none; align-items: center; justify-content: flex-end; padding: 0 10px 0 92px; }
+.m-actions { display: flex; align-items: center; gap: 4px; }
+.m-iconbtn { display: grid; width: 28px; height: 28px; flex: none; place-items: center; border-radius: 7px; color: var(--ink-2); }
+.m-iconbtn .icon { width: 16px; height: 16px; }
+/* 展开着的侧栏开关（同应用的 .icon-button.is-on）。 */
+.m-iconbtn.is-on { background: var(--active); color: var(--ink); }
+.m-new { display: grid; width: 28px; height: 28px; flex: none; place-items: center; border-radius: 7px; background: var(--accent); color: #fff; }
+.m-new .icon { width: 16px; height: 16px; }
+.m-tree { flex: 1; min-height: 0; padding: 0 8px 12px; overflow: hidden; }
+.m-group + .m-group { margin-top: 14px; }
+.m-gtitle { display: flex; height: 30px; align-items: center; gap: 4px; margin: 0; padding: 0 8px; color: var(--ink-3); font-size: 12px; font-weight: 500; }
+.m-gtitle .icon { width: 12px; height: 12px; }
+.m-row { position: relative; display: flex; height: 32px; align-items: center; border-radius: 8px; color: var(--ink); font-size: 13px; }
+.m-row + .m-row { margin-top: 1px; }
+.m-row-title { min-width: 0; flex: 1; padding: 0 4px 0 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.m-row.is-active { background: var(--active); }
+.m-row.is-active .m-row-title { font-weight: 500; }
+.m-row.is-more .m-row-title { color: var(--ink-3); font-size: 12px; }
+.m-dot { width: 6px; height: 6px; flex: none; margin-right: 13px; border-radius: 50%; background: var(--accent); animation: pulse 1.6s ease-in-out infinite; }
+.m-dot.is-wait { background: var(--gate); animation: none; }
+.m-side-foot { display: flex; flex: none; align-items: center; gap: 2px; padding: 8px 10px 12px 18px; border-top: 1px solid var(--line); }
+.m-brand { display: flex; min-width: 0; flex: 1; align-items: center; gap: 8px; }
+.m-brand img { width: 24px; height: 24px; border-radius: 7px; object-fit: cover; }
+.m-brand strong { font-size: 14px; font-weight: 600; letter-spacing: -0.01em; }
+.m-foot-btn { display: grid; width: 28px; height: 28px; flex: none; place-items: center; color: var(--ink-2); }
+.m-foot-btn .icon { width: 16px; height: 16px; }
+
+/* 中间：对话 */
+.m-main { display: flex; min-width: 0; min-height: 0; flex-direction: column; }
+.m-head { display: flex; height: 56px; min-height: 56px; flex: none; align-items: center; gap: 10px; padding: 0 20px 0 24px; border-bottom: 1px solid var(--line); background: var(--bg); }
+.m-title { max-width: 50%; margin: 0; overflow: hidden; color: var(--ink); font-size: 14px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.m-scope { display: inline-flex; min-width: 0; height: 24px; align-items: center; gap: 6px; padding: 0 8px; border-radius: 6px; background: var(--hover); color: var(--ink-2); font-size: 12px; white-space: nowrap; }
+.m-scope .icon { width: 13px; height: 13px; }
+.m-head-spacer { flex: 1; }
+.m-round { color: var(--ink-3); font-family: var(--mono); font-size: 11.5px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* 顶栏两头的开关：左边收侧栏（⌘B），右边收右侧栏（⌘⌥B），展开时都带底色。 */
+.m-side-toggle { margin-left: -6px; }
+.m-panel-toggle { margin-right: -6px; }
+.m-body { flex: 1; min-height: 0; overflow: hidden; }
+/* 空会话：小黑 212 + 问候语 28px，和输入框一起在中间（对应应用的 workbench.is-empty）。 */
+.window[data-phase='idle'] .m-main { padding-bottom: 6%; }
+.window[data-phase='idle'] .m-body { flex: none; margin-top: auto; }
+.window[data-phase='idle'] .m-foot { margin-bottom: auto; }
+/* 空会话整块入场（同应用 empty-rise），狗和问候语一起升起来；底色要垫在包着小黑的那一层
+   （不是 .xd 自己）：自成一层以后 mix-blend 只混得到层内的底色，不垫的话小黑的白底会露成一块白方块。 */
+.m-empty { display: flex; flex-direction: column; align-items: center; padding-bottom: 26px; animation: empty-rise 520ms var(--ease) both; }
+.m-dog-face { margin-bottom: 10px; background: var(--bg); box-shadow: 0 0 0 12px var(--bg); }
+.m-dog-hero { width: 212px; }
+.m-greet { margin: 0; color: var(--ink); font: 600 28px/1.55 var(--display); letter-spacing: -0.015em; text-align: center; animation: empty-rise 520ms 90ms var(--ease) both; }
+.m-greet .line { display: block; }
+.m-name { padding: 0 2px; border-radius: 3px; background: linear-gradient(transparent 64%, var(--accent-soft) 64%); color: var(--accent); }
+.m-greet .emoji { display: inline-block; margin-left: 3px; font-size: 0.88em; vertical-align: -0.04em; }
+
+/* 对话流（照 conversation.css / markdown.css）：内容宽 = 列宽 - 48、块间距 18、提问和回复都是 15px。 */
+.m-convo { display: flex; width: calc(100% - 48px); max-width: 760px; flex-direction: column; gap: 18px; margin: 0 auto; padding: 28px 0 0; }
+.m-user-row { display: flex; justify-content: flex-end; animation: row-in 300ms var(--ease) both; }
+.m-user-entry { display: flex; min-width: 0; max-width: 80%; }
+.m-user-bubble { min-width: 0; max-width: 100%; margin: 0; padding: 10px 16px; border-radius: 12px; background: var(--user-bubble); color: var(--ink); font-size: 15px; line-height: 1.6; white-space: pre-wrap; word-break: break-word; }
+
+/* 工序轨 */
+.m-rail { position: relative; margin: 0; padding: 0; list-style: none; }
+.m-step { position: relative; display: flex; min-height: 30px; align-items: flex-start; gap: 15px; animation: row-in 300ms var(--ease) both; }
+.m-node { position: relative; z-index: 1; display: grid; width: 20px; height: 20px; flex: none; margin: 5px 0 0 3px; place-items: center; border-radius: 50%; background: var(--bg); color: var(--accent); }
+.m-node .icon { width: 13px; height: 13px; stroke-width: 2.2; }
+.m-node .i-check,
+.m-node .i-loader { display: none; }
+.m-step.is-complete .m-node .i-check { display: block; }
+.m-step.is-running .m-node { color: var(--ink-2); }
+.m-step.is-running .m-node .i-loader { display: block; animation: spin 0.9s linear infinite; }
+.m-step-main { display: flex; min-width: 0; flex: 1; height: 30px; align-items: center; gap: 8px; margin: 0 -8px; padding: 0 8px; border-radius: 8px; color: var(--ink-2); font-size: 13px; }
+.m-step-name { min-width: 52px; flex: none; }
+.m-step.is-running .m-step-name { color: var(--ink); }
+.m-step-detail { min-width: 0; overflow: hidden; color: var(--ink-2); font-family: var(--mono); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.m-path-base { font-weight: 500; }
+.m-path-dir { margin-left: 8px; color: var(--ink-3); }
+.m-step-decision { flex: none; color: var(--ink-3); font-size: 12px; }
+.m-step-end { display: inline-flex; flex: none; align-items: center; gap: 8px; margin-left: auto; }
+.m-step-note { color: var(--ink-3); font-family: var(--mono); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.m-step-caret { width: 14px; height: 14px; color: var(--ink-3); }
+/* 思考：节点是图标，预览比工具步骤淡一档；还在想的时候图标一明一暗。 */
+.m-step.is-thought .m-node { color: var(--ink-3); }
+.m-step.is-thought .m-step-name { color: var(--ink-3); }
+.m-thought-preview { color: var(--ink-3); font-family: var(--ui); font-size: 12.5px; }
+.m-step.is-thought.is-live .m-node .icon { animation: thinking-pulse 1.4s ease-in-out infinite; }
+.m-step.is-thought.is-live .m-thought-preview { color: var(--ink-2); }
+
+/* 闸门：节点是静止的琥珀圆点，白底卡片加琥珀描边，和应用的 .gate 一样。 */
+.m-step.is-gate .m-node { margin-top: 13px; color: var(--gate); }
+.m-gate-node::after { position: absolute; inset: 6px; border-radius: 50%; background: currentColor; box-shadow: 0 0 0 3px var(--gate-tag); content: ''; }
+.m-gate-card { min-width: 0; flex: 1; margin: 0 0 10px; padding: 12px 14px; border: 1px solid var(--risky-line); border-radius: 12px; background: var(--surface); box-shadow: var(--shadow); }
+.m-gate-head { margin: 0; color: var(--ink); font-size: 14px; line-height: 20px; }
+.m-gate-head strong { font-weight: 600; }
+.m-gate-why { display: inline-block; margin: 6px 0 0; padding: 2px 8px; border-radius: 6px; background: var(--danger-soft); color: var(--danger); font-size: 12.5px; }
+.m-gate-cmd { max-height: 280px; margin: 10px 0 0; padding: 10px 14px; border-radius: 8px; background: var(--code-bg); color: var(--code-ink); font: 12px/1.6 var(--mono); white-space: pre-wrap; word-break: break-word; }
+.m-gate-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
+.m-btn { display: inline-flex; height: 30px; align-items: center; padding: 0 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); font-size: 13px; }
+.m-btn.is-primary { border-color: var(--accent); background: var(--accent); color: #fff; }
+.m-gate-wait { margin-left: 4px; color: var(--ink-3); font-size: 12px; }
+
+/* 回复：26px 头像 + 15px 正文，下挂用量行。 */
+.m-answer-row { display: flex; min-width: 0; gap: 12px; }
+.m-avatar { width: 26px; height: 26px; flex: none; margin-top: 1px; border-radius: 8px; object-fit: cover; }
+.m-assistant-content { min-width: 0; flex: 1; }
+.m-assistant-message { color: var(--ink); font-size: 15px; line-height: 1.75; word-break: break-word; }
+.m-assistant-message p { margin: 0 0 12px; animation: row-in 320ms var(--ease) both; }
+.m-assistant-message p:last-child { margin-bottom: 0; }
+.m-assistant-message code { padding: 1px 5px; border-radius: 5px; background: var(--code-bg); color: var(--code-ink); font-family: var(--mono); font-size: 0.88em; }
+.m-meta { display: flex; min-height: 24px; align-items: center; gap: 10px; margin-top: 8px; }
+.m-usage { color: var(--ink-3); font-family: var(--mono); font-size: 11.5px; font-variant-numeric: tabular-nums; line-height: 1.7; }
+.m-usage b { color: var(--ink-2); font-weight: 500; }
+.m-fork { width: 14px; height: 14px; color: var(--ink-3); }
+
+/* 输入框：同应用的 composer-wrap / composer / composer-bar */
+.m-foot { width: calc(100% - 48px); max-width: 760px; flex: none; margin: 0 auto; padding: 0 0 12px; }
+.m-composer { padding: 12px 10px 10px 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); box-shadow: var(--shadow); }
+.m-ph { min-height: 44px; overflow: hidden; color: var(--ink-3); font-size: 15px; line-height: 1.47; }
+.m-bar { display: flex; align-items: center; gap: 8px; margin-top: 4px; color: var(--ink-2); font-size: 12px; }
+.m-scope-pick { display: inline-flex; flex: 0 1 auto; min-width: 0; height: 26px; align-items: center; gap: 5px; margin-left: -6px; padding: 0 6px 0 8px; border-radius: 7px; color: var(--ink-2); font-size: 12px; white-space: nowrap; }
+.m-scope-pick .icon { width: 13px; height: 13px; flex: none; }
+.m-chev { color: var(--ink-3); }
+.m-bar-branch { display: inline-flex; flex: 0 1 auto; min-width: 0; align-items: center; gap: 4px; color: var(--ink-3); font-size: 12px; white-space: nowrap; }
+.m-bar-branch .icon { width: 13px; height: 13px; flex: none; }
+.m-bar-branch code { overflow: hidden; font-family: var(--mono); text-overflow: ellipsis; }
+.m-pick { display: inline-flex; flex: 0 1 auto; min-width: 0; height: 26px; align-items: center; gap: 3px; padding: 0 6px 0 8px; color: var(--ink-3); font-size: 12px; white-space: nowrap; }
+.m-pick .icon { width: 13px; height: 13px; flex: none; }
+.m-pick > span { overflow: hidden; text-overflow: ellipsis; }
+.m-pick-model { margin-left: auto; }
+.m-pick-effort { flex: none; margin-left: -4px; }
+.m-pick-mode { flex: none; margin-left: 0; }
+.m-send { display: grid; width: 32px; height: 32px; flex: none; place-items: center; border-radius: 9px; background: var(--accent); color: #fff; }
+.m-send .icon { width: 17px; height: 17px; stroke-width: 2; }
+.m-send .i-stop { display: none; }
+.m-send.is-off { background: var(--active); color: var(--ink-3); }
+.m-send.is-stop { background: var(--ink); }
+.m-send.is-stop .i-send { display: none; }
+.m-send.is-stop .i-stop { display: block; }
+.m-hint { margin: 8px 0 0; color: var(--ink-3); font-size: 12px; text-align: center; }
+.m-hint kbd { font-family: var(--mono); font-size: 11.5px; }
+.window[data-layout='narrow'] .m-hint,
+.window[data-layout='narrow'] .m-pick-effort,
+.window[data-layout='narrow'] .m-bar-branch { display: none; }
+
+/* 右侧栏：304px，卡片照 context-panel.css（圆角 16、内边距 14/16/16、浅投影），顺序：仓库、上下文（含折叠的 Tools / MCP / Skills）。 */
+.m-aside { position: relative; z-index: 1; display: flex; min-width: 0; min-height: 0; flex-direction: column; gap: 12px; padding: 208px 16px 24px 4px; }
+.m-card { min-width: 0; padding: 14px 16px 16px; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); box-shadow: 0 1px 2px rgb(30 60 45 / 4%), 0 4px 12px -4px rgb(30 60 45 / 9%); }
+.m-place { display: flex; min-width: 0; align-items: center; gap: 8px; }
+.m-place > .icon { color: var(--ink-3); }
+.m-place strong { min-width: 0; overflow: hidden; color: var(--ink); font-size: 13.5px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.m-place-btn { display: grid; width: 24px; height: 24px; flex: none; margin: -4px -6px -4px auto; place-items: center; color: var(--ink-2); }
+.m-place-btn .icon { width: 14px; height: 14px; }
+.m-path { margin: 4px 0 0 24px; overflow: hidden; color: var(--ink-3); font-family: var(--mono); font-size: 11.5px; text-overflow: ellipsis; white-space: nowrap; }
+.m-branch { display: flex; min-width: 0; align-items: center; gap: 8px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); font-size: 12.5px; }
+.m-branch > .icon { width: 14px; height: 14px; flex: none; margin: 0 1px; color: var(--ink-3); }
+.m-branch code { min-width: 0; overflow: hidden; color: var(--ink); font-family: var(--mono); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.m-branch-sync { flex: none; margin-left: auto; color: var(--ink-3); font-size: 11.5px; }
+.m-changes { display: flex; min-width: 0; align-items: center; gap: 8px; margin-top: 8px; font-family: var(--mono); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.m-changes > .icon { width: 14px; height: 14px; flex: none; margin: 0 1px; color: var(--ink-3); }
+.m-add { color: #2f7d4d; }
+.m-del { color: var(--danger); }
+.m-ctx-title { margin: 0; color: var(--ink); font-size: 13.5px; font-weight: 600; }
+.m-usage-line { display: flex; align-items: baseline; gap: 4px; margin: 10px 0 8px; font-variant-numeric: tabular-nums; }
+.m-usage-line strong { color: var(--ink); font-family: var(--mono); font-size: 15px; font-weight: 600; }
+.m-usage-line span { color: var(--ink-3); font-size: 12px; }
+.m-usage-total { margin-left: auto; font-family: var(--mono); }
+.m-ctx-bar { display: flex; height: 6px; gap: 2px; overflow: hidden; border-radius: 999px; background: var(--code-bg); }
+.m-ctx-bar i { display: block; min-width: 4px; flex: none; border-radius: 999px; }
+.m-parts { display: grid; gap: 2px; margin: 12px 0 0; padding: 0; list-style: none; }
+.m-parts li { display: grid; height: 24px; grid-template-columns: 8px minmax(0, 1fr) auto 44px; align-items: center; gap: 10px; color: var(--ink-2); font-size: 12.5px; }
+.m-parts i { width: 8px; height: 8px; border-radius: 2px; }
+.m-parts span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.m-parts b { color: var(--ink-3); font-family: var(--mono); font-size: 12px; font-weight: 400; text-align: right; font-variant-numeric: tabular-nums; }
+.m-parts b:last-child { color: var(--ink); }
+.m-ctx-bar .is-system, .m-parts .is-system { background: #5b84c4; }
+.m-ctx-bar .is-tools, .m-parts .is-tools { background: #e08a3c; }
+.m-ctx-bar .is-mcp, .m-parts .is-mcp { background: #c4586b; }
+.m-ctx-bar .is-skills, .m-parts .is-skills { background: #8b6cc4; }
+.m-ctx-bar .is-memory, .m-parts .is-memory { background: #d4a72c; }
+.m-ctx-bar .is-messages, .m-parts .is-messages { background: var(--accent); }
+.m-compact { margin: 10px 0 0; padding: 0; color: var(--accent); font-size: 12px; }
+.m-folds { margin-top: 12px; padding-top: 8px; border-top: 1px solid var(--line); }
+.m-fold { display: flex; height: 28px; align-items: center; gap: 6px; margin: 0 -8px; padding: 0 8px; color: var(--ink-2); font-size: 12.5px; }
+.m-fold + .m-fold { margin-top: 2px; }
+.m-fold .m-caret { width: 14px; height: 14px; color: var(--ink-3); transform: rotate(-90deg); }
+.m-fold .m-count { margin-left: auto; color: var(--ink-3); font-family: var(--mono); font-size: 12px; font-weight: 400; }
+
+/* 跑着时的小黑：右侧栏最上面，宽 212（应用的 --xh-size），底边藏在仓库卡片后面 */
+.m-dog-panel { position: absolute; top: 6px; right: 52px; width: 212px; }
+.window[data-layout='narrow'] .m-dog-panel { z-index: 2; top: 1px; right: 8px; left: auto; width: 56px; }
+.window[data-layout='narrow'] .m-round { margin-right: 56px; }
+
+/* ---------- 播放器控件：像视频进度条，也像章节 ---------- */
+.player-bar { display: flex; align-items: center; gap: 14px; margin-top: 18px; }
+.play {
+  display: grid;
+  width: 38px;
+  height: 38px;
+  flex: none;
+  place-items: center;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  color: var(--ink);
+  cursor: pointer;
+}
+.play:hover { background: var(--hover); }
+.play .icon { width: 14px; height: 14px; fill: currentColor; stroke: none; }
+.play .i-play { display: none; margin-left: 2px; }
+.play:not(.is-playing) .i-pause { display: none; }
+.play:not(.is-playing) .i-play { display: block; }
+.chapters { display: flex; min-width: 0; flex: 1; gap: 6px; }
+.chapter {
+  display: flex;
+  min-width: 0;
+  flex: var(--w, 1) 1 0;
+  flex-direction: column;
+  gap: 7px;
+  padding: 4px 0 0;
+  border: 0;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+.chapter .bar { display: block; height: 4px; overflow: hidden; border-radius: 99px; background: var(--rail); }
+.chapter .bar i { display: block; width: 0; height: 100%; border-radius: inherit; background: var(--accent); }
+.chapter .lab {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  overflow: hidden;
+  color: var(--ink-3);
+  font-size: 12.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chapter .lab em { font: 10.5px var(--mono); font-style: normal; opacity: 0.75; }
+.chapter:hover .lab { color: var(--ink-2); }
+.chapter.is-on .lab { color: var(--ink); font-weight: 600; }
+.chapter.is-on .lab em { color: var(--accent); opacity: 1; }
+.chapter.is-on .bar { background: var(--accent-soft); }
+
+/* 主界面四个角落的说明 */
+.legend {
+  display: grid;
+  max-width: 1120px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 18px;
+  margin: 40px auto 0;
+  padding: 0;
+  list-style: none;
+}
+.legend li { padding-top: 12px; border-top: 1px solid var(--rail); }
+.legend b { display: block; font-size: 13.5px; font-weight: 600; }
+.legend span { display: block; margin-top: 4px; color: var(--ink-2); font-size: 12.5px; line-height: 1.65; text-wrap: pretty; }
+
+/* ---------- 为什么做：左边一句话，右边主人的随笔 ---------- */
+.idea {
+  display: grid;
+  width: 100%;
+  max-width: var(--wide);
+  grid-template-columns: minmax(0, 0.95fr) minmax(0, 1.05fr);
+  gap: clamp(32px, 6vw, 88px);
+  align-items: start;
+  margin: 0 auto;
+}
+.idea-head .eyebrow { margin-bottom: 10px; }
+/* 这一节的大标题就是主旨：按逗号分两行，关键词用和首屏「小黑」同一支荧光笔。
+   字号按左栏宽度取：第二行 11 个字，在 981px 到 1440px 之间都放得下一行。 */
+.idea-head .idea-motto {
+  font-size: clamp(28px, 3.4vw, 42px);
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+}
+.idea-motto > span { display: block; }
+.idea-motto mark {
+  padding: 0 0.06em;
+  border-radius: 0.06em;
+  background: linear-gradient(transparent 64%, var(--accent-soft) 64%);
+  color: var(--accent);
+}
+.idea-prose { padding-top: 30px; }
+.idea-prose p {
+  margin: 0 0 16px;
+  color: var(--ink-2);
+  font-size: clamp(15.5px, 1.35vw, 17px);
+  line-height: 1.85;
+  text-wrap: pretty;
+}
+.idea-prose p { color: var(--ink); }
+.idea-prose .idea-by { margin: 22px 0 0; color: var(--ink-3); font-size: 13px; }
+.idea-story { margin: 20px 0 0; padding: 2px 0 2px 16px; border-left: 2px solid var(--rail); }
+.idea-prose .idea-story p { margin: 0; color: var(--ink-2); font-size: 15px; line-height: 1.8; }
+.idea-prose .idea-story .idea-story-label { margin: 0 0 4px; color: var(--accent); font-size: 12.5px; font-weight: 600; }
+.principles {
+  display: grid;
+  width: 100%;
+  max-width: var(--wide);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 22px;
+  margin: clamp(36px, 6vh, 56px) auto 0;
+}
+.principle { padding-top: 16px; border-top: 1px solid var(--rail); }
+.principle-tag { margin: 0 0 8px; color: var(--accent); font-size: 12.5px; font-weight: 600; }
+.principle h3 { margin: 0; font: 600 19px/1.4 var(--display); text-wrap: balance; }
+.principle p { margin: 8px 0 0; color: var(--ink-2); font-size: 14.5px; line-height: 1.7; text-wrap: pretty; }
+.principle a { color: var(--accent); text-decoration: none; }
+.principle a:hover { text-decoration: underline; text-underline-offset: 2px; }
+.principle strong { color: var(--ink); font-weight: 600; }
+
+/* ---------- 开始用 ---------- */
+.setup { display: flex; max-width: 700px; flex-direction: column; gap: 14px; margin: 36px auto 0; }
+.setup-block {
+  padding: 20px 22px 22px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: var(--surface);
+  box-shadow: 0 1px 2px rgb(30 60 45 / 4%), 0 8px 24px rgb(30 60 45 / 5%);
+}
+.setup-label { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; font: 600 15.5px/1.3 var(--display); }
+.setup-label i {
+  display: grid;
+  width: 21px;
+  height: 21px;
+  flex: none;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font: normal 600 11.5px var(--mono);
+}
+.setup-note { margin: 10px 0 0; color: var(--ink-3); font-size: 13px; line-height: 1.65; text-wrap: pretty; }
+.setup-note code,
+.api-v code { padding: 1px 5px; border-radius: 5px; background: var(--code-bg); color: var(--code-ink); font: 12px var(--mono); }
+.repo-link {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 11px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--mint);
+  color: var(--ink);
+  font: 13px/1.6 var(--mono);
+  text-decoration: none;
+  word-break: break-all;
+  transition: border-color 150ms ease, color 150ms ease;
+}
+.repo-link:hover { border-color: var(--accent); color: var(--accent); }
+.repo-link .icon { width: 15px; height: 15px; margin-top: 2px; color: var(--ink-2); }
+.repo-link .repo-out { flex: none; margin-left: auto; color: var(--ink-3); }
+.repo-link:hover .icon { color: inherit; }
+.api-card { padding: 3px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--mint); }
+.api-row { display: flex; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); font-size: 13.5px; line-height: 1.65; }
+.api-row:first-child { border-top: 0; }
+.api-k { flex: none; width: 58px; color: var(--ink-3); font-size: 12.5px; line-height: 22px; }
+.api-v { min-width: 0; color: var(--ink-2); overflow-wrap: anywhere; }
+.api-v b { color: var(--ink); font-weight: 600; }
+.terminal {
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+  text-align: left;
+}
+.terminal-bar {
+  display: flex;
+  height: 40px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 10px 0 18px;
+  border-bottom: 1px solid var(--line);
+  color: var(--ink-3);
+  font: 12px var(--mono);
+}
+.copy { display: inline-flex; height: 28px; align-items: center; gap: 6px; padding: 0 10px; border: 0; border-radius: 7px; background: transparent; color: var(--ink-2); font: 12.5px var(--ui); cursor: pointer; }
+.copy:hover { background: var(--hover); color: var(--ink); }
+.copy .icon { width: 14px; height: 14px; }
+.copy.is-done { color: var(--accent); }
+.commands { margin: 0; padding: 16px 20px 18px; overflow-x: auto; color: var(--code-ink); font: 13.5px/2 var(--mono); }
+.commands .prompt { color: var(--ink-3); user-select: none; }
+.commands .comment { color: var(--ink-3); }
+
+.footer { border-top: 1px solid var(--line); color: var(--ink-3); font-size: 12.5px; }
+.footer a { color: inherit; text-decoration: none; }
+.footer a:hover { color: var(--ink-2); }
+.footer-inner { display: flex; max-width: var(--wide); flex-wrap: wrap; justify-content: space-between; gap: 8px 24px; margin: 0 auto; padding: 20px 22px 32px; }
+
+/* ---------- 进场（只给文字和卡片，别套在小黑的祖先上） ---------- */
+.js [data-reveal] {
+  opacity: 0;
+  transform: translateY(16px);
+  transition: opacity 800ms var(--ease), transform 800ms var(--ease);
+  transition-delay: var(--delay, 0ms);
+}
+.js [data-reveal].is-in { opacity: 1; transform: none; }
+
+@keyframes hover {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-5px); }
+}
+@keyframes appear {
+  from { opacity: 0; transform: translateY(10px) scale(0.98); }
+}
+@keyframes rise {
+  from { opacity: 0; transform: translateY(14px); }
+}
+@keyframes pulse {
+  50% { opacity: 0.35; }
+}
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+@keyframes thinking-pulse {
+  50% { opacity: 0.35; }
+}
+@keyframes row-in {
+  from { opacity: 0; transform: translateY(4px); }
+}
+@keyframes empty-rise {
+  from { opacity: 0; transform: translateY(10px); }
+}
+@keyframes wave {
+  0%, 60%, 100% { transform: rotate(0deg); }
+  15% { transform: rotate(16deg); }
+  30% { transform: rotate(-10deg); }
+  45% { transform: rotate(12deg); }
+}
+
+/* ---------- 响应式 ---------- */
+@media (max-width: 980px) {
+  .bento { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .card.is-wide { grid-column: auto; }
+  .card-cols { grid-template-columns: minmax(0, 1fr); gap: 18px; }
+  .legend { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .principles { grid-template-columns: minmax(0, 1fr); }
+  .idea { grid-template-columns: minmax(0, 1fr); gap: 20px; }
+  .idea-prose { padding-top: 0; }
+}
+@media (max-width: 760px) {
+  .bento { grid-template-columns: minmax(0, 1fr); }
+  .chapter .zh { display: none; }
+  .chapter .lab { justify-content: flex-start; gap: 0; }
+  .chapter .lab em { font-size: 10.5px; }
+}
+@media (max-width: 560px) {
+  .nav-link { display: none; }
+  /* 手机上按屏宽缩：320 宽也能一句一行。 */
+  .idea-head .idea-motto { font-size: clamp(24px, 7.4vw, 30px); }
+  .legend { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+  .player-bar { gap: 10px; }
+  .chapters { gap: 4px; }
+  .chapter .lab em { font-size: 9.5px; letter-spacing: -0.02em; }
+  .commands { padding: 14px 14px 16px; font-size: 12.5px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root { scroll-behavior: auto; }
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+  .js [data-reveal] { opacity: 1; transform: none; }
+  .xd .clip { display: none; }
+  .xd .still { display: block; }
+}
+</style>
+</head>
+<body>
+
+<header class="nav" id="nav">
+  <div class="nav-inner">
+    <a class="brand" href="#top" aria-label="小黑，回到顶部">
+      <img src="icon.png" alt="" width="24" height="24">
+      <span>小黑</span>
+    </a>
+    <nav class="nav-links" aria-label="页面导航">
+      <a class="nav-link" href="#idea">为什么做</a>
+      <a class="nav-link" href="#app">主界面</a>
+      <a class="nav-link" href="#features">功能</a>
+      <a class="nav-cta" href="#start">把小黑领回家</a>
+    </nav>
+  </div>
+</header>
+
+<main id="top">
+
+  <section class="hero" aria-labelledby="hero-title">
+    <div class="xd hero-dog" data-mood="idle" aria-hidden="true">
+      <div class="float">
+        <video class="clip is-active" data-clip="idle" src="../xiaohei-avatar/idle.mp4"
+          muted loop playsinline autoplay preload="auto" disablepictureinpicture disableremoteplayback tabindex="-1"></video>
+        <img class="still" src="../xiaohei-avatar/xiaohei.png.webp" alt="">
+      </div>
+    </div>
+    <div class="hero-copy">
+      <h1 class="hero-title" id="hero-title">
+        <span class="line">嗨，你好<span class="wave">👋</span></span>
+        <span class="line">我是<span class="name">小黑</span>，<span class="nowrap">一个桌面端 Agent<span class="paw">🐾</span></span></span>
+      </h1>
+      <div class="actions">
+        <a class="button" href="#start">把小黑领回家</a>
+        <a class="more" href="#app">看它跑一轮<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></a>
+      </div>
+      <p class="hero-note">目前只适配 macOS；Windows 可以让 AI 来改，大部分代码是通用的</p>
+    </div>
+  </section>
+
+  <section class="section" id="idea" aria-labelledby="idea-title">
+    <div class="idea">
+      <div class="idea-head" data-reveal>
+        <p class="eyebrow">为什么做</p>
+        <h2 class="h2 idea-motto" id="idea-title"><span>每天用得最久的软件，</span><span>值得长成<mark>你喜欢的样子</mark></span></h2>
+      </div>
+      <div class="idea-prose" data-reveal style="--delay: 80ms">
+        <p>现在自己做并不难：底子交给 Pi，功能让 AI 来写</p>
+        <p>别家 Agent 有好点子，看到了就能搬过来</p>
+        
+        <div class="idea-story">
+          <p class="idea-story-label">小黑的形象就是这么来的</p>
+          <p>看到 Muse 的形象设计很有趣，就把我的狗狗照片发给它设计了一版，很可爱，很快就搬进小黑了。</p>
+          <p class="idea-by">—— 小黑的主人</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="principles">
+      <article class="principle" data-reveal>
+        <p class="principle-tag">拿来就用</p>
+        <h3>不用从零搭</h3>
+        <p>Pi 已经接好，会话管理、流式对话、上下文管理、记忆、审批、定时任务也都做好了。</p>
+      </article>
+      <article class="principle" data-reveal style="--delay: 60ms">
+        <p class="principle-tag">开源</p>
+        <h3>想怎么改，就怎么改</h3>
+        <p>源码都在你手里，哪里不顺眼，就让 AI 改掉。改完，它就是你自己的。</p>
+      </article>
+      <article class="principle" data-reveal style="--delay: 120ms">
+        <p class="principle-tag">Pi 打底</p>
+        <h3>能力不弱，更省 Token</h3>
+        <p><a href="https://arxiv.org/abs/2612.05657" target="_blank" rel="noreferrer">HarnessTax</a> 的 Harness 测评指出，<strong class="nowrap">Pi 一直站在成本-成功率帕累托前沿</strong>。</p>
+      </article>
+    </div>
+  </section>
+
+  <section class="section" id="app" aria-labelledby="app-title">
+    <div class="section-head" data-reveal>
+      <p class="eyebrow">主界面</p>
+      <h2 class="h2" id="app-title">打开就是这个样子</h2>
+      <p class="section-lead">照真实界面做的模拟：数据是假的，状态是真的</p>
+    </div>
+
+    <div class="player" id="player">
+      <div class="frame" id="frame">
+        <div class="window" id="win" data-layout="wide" data-phase="idle" aria-hidden="true">
+
+          <aside class="m-side">
+            <span class="m-lights"><i></i><i></i><i></i></span>
+            <div class="m-titlebar">
+              <div class="m-actions">
+                <span class="m-iconbtn"><svg class="icon" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.34-4.34"/></svg></span>
+                <span class="m-iconbtn"><svg class="icon" viewBox="0 0 24 24"><path d="M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z"/><path d="M12 8v6"/><path d="M9 11h6"/></svg></span>
+                <span class="m-new"><svg class="icon" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="M12 5v14"/></svg></span>
+              </div>
+            </div>
+            <div class="m-tree">
+              <div class="m-group">
+                <p class="m-gtitle">置顶<svg class="icon" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></p>
+                <div class="m-row"><span class="m-row-title">置顶会话不跟着排序动</span></div>
+              </div>
+              <div class="m-group">
+                <p class="m-gtitle">自由对话<svg class="icon" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></p>
+                <div class="m-row"><span class="m-row-title">你好</span></div>
+                <div class="m-row"><span class="m-row-title">帮我写个周报提纲</span></div>
+              </div>
+              <div class="m-group">
+                <p class="m-gtitle">my-agent<svg class="icon" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></p>
+                <div class="m-row is-active">
+                  <span class="m-row-title" id="side-title">新会话</span>
+                  <span class="m-dot" id="side-dot" hidden></span>
+                </div>
+                <div class="m-row"><span class="m-row-title">Web 页面无法选择模型的原因</span></div>
+                <div class="m-row"><span class="m-row-title">设定时任务的状态标识</span></div>
+                <div class="m-row is-more"><span class="m-row-title">再显示 5 条（还有 7 条）</span></div>
+              </div>
+            </div>
+            <div class="m-side-foot">
+              <div class="m-brand"><img src="icon.png" alt=""><strong>小黑</strong></div>
+              <span class="m-foot-btn"><svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></svg></span>
+              <span class="m-foot-btn"><svg class="icon" viewBox="0 0 24 24"><path d="M18 5h4"/><path d="M20 3v4"/><path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401"/></svg></span>
+              <span class="m-foot-btn"><svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg></span>
+              <span class="m-foot-btn"><svg class="icon" viewBox="0 0 24 24"><path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/><circle cx="12" cy="12" r="3"/></svg></span>
+            </div>
+          </aside>
+
+          <div class="m-main">
+            <header class="m-head">
+              <span class="m-iconbtn m-side-toggle is-on"><svg class="icon" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/></svg></span>
+              <h1 class="m-title" id="m-title">新会话</h1>
+              <span class="m-scope"><svg class="icon" viewBox="0 0 24 24"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>my-agent</span>
+              <span class="m-head-spacer"></span>
+              <span class="m-round" id="m-round" hidden>第 1 轮 · 00:12</span>
+              <span class="m-iconbtn m-panel-toggle is-on"><svg class="icon" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M15 3v18"/></svg></span>
+            </header>
+            <div class="m-body">
+              <div class="m-empty" id="m-empty">
+                <div class="m-dog-face">
+                  <div class="xd m-dog m-dog-hero" id="mock-hero-dog" data-mood="idle">
+                    <div class="float">
+                      <video class="clip is-active" data-clip="idle" src="../xiaohei-avatar/idle.mp4" muted loop playsinline preload="none" disablepictureinpicture disableremoteplayback tabindex="-1"></video>
+                      <img class="still" src="../xiaohei-avatar/xiaohei.png.webp" alt="">
+                    </div>
+                  </div>
+                </div>
+                <p class="m-greet">
+                  <span class="line">嗨，你好<span class="emoji">👋</span></span>
+                  <span class="line">我是<span class="m-name">小黑</span>，很高兴为您服务<span class="emoji">🐾</span></span>
+                </p>
+              </div>
+
+              <div class="m-convo" id="m-convo" hidden>
+                <article class="m-user-row">
+                  <div class="m-user-entry">
+                    <p class="m-user-bubble">把侧栏的会话按仓库分组，再加个折叠</p>
+                  </div>
+                </article>
+
+                <ol class="m-rail">
+                  <li class="m-step is-thought is-live" id="m-think">
+                    <i class="m-node"><svg class="icon" viewBox="0 0 24 24"><path d="M12 18V5"/><path d="M15 13a4.17 4.17 0 0 1-3-4 4.17 4.17 0 0 1-3 4"/><path d="M17.707 6.294A3 3 0 1 0 12 5a3 3 0 1 0-5.707 1.294"/><path d="M17.996 5.125a4 4 0 0 1 2.526 5.77"/><path d="M18 18a4 4 0 0 0 2-7.465"/><path d="M19.967 17.482a4 4 0 1 1-7.967.517 4 4 0 1 1-7.967-.517"/><path d="M6 18a4 4 0 0 1-2-7.465"/><path d="M6.004 5.125a4 4 0 0 0-2.526 5.77"/></svg></i>
+                    <div class="m-step-main">
+                      <span class="m-step-name">思考</span>
+                      <code class="m-step-detail m-thought-preview">先看侧栏现在怎么分组，再动 SessionSidebar…</code>
+                      <span class="m-step-end"><svg class="icon m-step-caret" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></span>
+                    </div>
+                  </li>
+                  <li class="m-step" data-step="grep" hidden>
+                    <i class="m-node"><svg class="icon i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg><svg class="icon i-loader" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg></i>
+                    <div class="m-step-main">
+                      <span class="m-step-name">搜索代码</span>
+                      <code class="m-step-detail">groupSessions <span class="m-path-dir">desktop/renderer/src</span></code>
+                      <span class="m-step-end"><span class="m-step-note">3 处</span><svg class="icon m-step-caret" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></span>
+                    </div>
+                  </li>
+                  <li class="m-step" data-step="read" hidden>
+                    <i class="m-node"><svg class="icon i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg><svg class="icon i-loader" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg></i>
+                    <div class="m-step-main">
+                      <span class="m-step-name">读取文件</span>
+                      <code class="m-step-detail"><span class="m-path-base">SessionSidebar.tsx</span><span class="m-path-dir">desktop/renderer/src</span></code>
+                      <span class="m-step-end"><span class="m-step-note">212 行</span><svg class="icon m-step-caret" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></span>
+                    </div>
+                  </li>
+                  <li class="m-step" data-step="edit" hidden>
+                    <i class="m-node"><svg class="icon i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg><svg class="icon i-loader" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg></i>
+                    <div class="m-step-main">
+                      <span class="m-step-name">修改文件</span>
+                      <code class="m-step-detail"><span class="m-path-base">SessionSidebar.tsx</span><span class="m-path-dir">desktop/renderer/src</span></code>
+                      <span class="m-step-end"><span class="m-step-note">+42 −8</span><svg class="icon m-step-caret" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></span>
+                    </div>
+                  </li>
+                  <li class="m-step" data-step="test" hidden>
+                    <i class="m-node"><svg class="icon i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg><svg class="icon i-loader" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg></i>
+                    <div class="m-step-main">
+                      <span class="m-step-name">执行命令</span>
+                      <code class="m-step-detail">npm test</code>
+                      <span class="m-step-end"><svg class="icon m-step-caret" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></span>
+                    </div>
+                  </li>
+                  <li class="m-step is-gate" id="m-gate" hidden>
+                    <i class="m-node m-gate-node"></i>
+                    <div class="m-gate-card">
+                      <p class="m-gate-head"><strong>执行命令</strong></p>
+                      <span class="m-gate-why">推送到远端</span>
+                      <pre class="m-gate-cmd">git push origin main</pre>
+                      <div class="m-gate-actions">
+                        <span class="m-btn is-primary">允许</span>
+                        <span class="m-btn">拒绝</span>
+                        <span class="m-gate-wait">拒绝不会中断，小黑会换办法</span>
+                      </div>
+                    </div>
+                  </li>
+                  <li class="m-step is-complete" data-step="push" hidden>
+                    <i class="m-node"><svg class="icon i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg><svg class="icon i-loader" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg></i>
+                    <div class="m-step-main">
+                      <span class="m-step-name">执行命令</span>
+                      <code class="m-step-detail">git push origin main</code>
+                      <span class="m-step-decision">已允许</span>
+                      <span class="m-step-end"><svg class="icon m-step-caret" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></span>
+                    </div>
+                  </li>
+                </ol>
+
+                <article class="m-answer-row" id="m-answer" hidden>
+                  <img class="m-avatar" src="icon.png" alt="">
+                  <div class="m-assistant-content">
+                    <div class="m-assistant-message">
+                      <p>改好了：侧栏现在按仓库分组，分组可以折叠。</p>
+                      <p><code>groupSessions()</code> 把会话按仓库归好，折叠状态记在 <code>ui-prefs.json</code>，下次打开还在。</p>
+                      <p>1039 个测试和类型检查都过了，改动也推到了 <code>main</code>。</p>
+                    </div>
+                    <div class="m-meta" id="m-summary" hidden>
+                      <span class="m-usage"><span><b>2</b> 轮</span> · <span><b>5</b> 次工具</span> · <span>用时 <b>12 秒</b></span> · <span>新输入 <b>18.4K</b></span> · <span>缓存 <b>32.6K</b></span> · <span>输出 <b>1.9K</b></span></span>
+                      <svg class="icon m-fork" viewBox="0 0 24 24"><path d="M15 6a9 9 0 0 0-9 9V3"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/></svg>
+                    </div>
+                  </div>
+                </article>
+              </div>
+            </div>
+
+            <div class="m-foot">
+              <div class="m-composer">
+                <p class="m-ph" id="m-ph">告诉小黑你想做什么…</p>
+                <div class="m-bar">
+                  <span class="m-scope-pick"><svg class="icon" viewBox="0 0 24 24"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>my-agent<svg class="icon" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></span>
+                  <span class="m-bar-branch"><svg class="icon" viewBox="0 0 24 24"><path d="M15 6a9 9 0 0 0-9 9V3"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/></svg><code>main</code></span>
+                  <span class="m-pick m-pick-model"><span>deepseek-flash · 通用 API</span><svg class="icon" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></span>
+                  <span class="m-pick m-pick-effort"><span>思考 high</span><svg class="icon" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></span>
+                  <span class="m-pick m-pick-mode"><span>自动</span><svg class="icon" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></span>
+                  <span class="m-send is-off" id="m-send">
+                    <svg class="icon i-send" viewBox="0 0 24 24"><path d="M12 19V5M6.5 10.5 12 5l5.5 5.5"/></svg>
+                    <svg class="icon i-stop" viewBox="0 0 24 24"><rect x="6.5" y="6.5" width="11" height="11" rx="2" fill="currentColor" stroke="none"/></svg>
+                  </span>
+                </div>
+              </div>
+              <p class="m-hint" id="m-hint"><span id="m-hint-idle"><kbd>Enter</kbd> 发送 · <kbd>Shift + Enter</kbd> 换行 · <kbd>/</kbd> 调用 skill</span><span id="m-hint-run" hidden><kbd>Enter</kbd> 插入 · <kbd>⌥ Enter</kbd> 做完再发 · <kbd>Shift + Enter</kbd> 换行 · 点方块停止</span></p>
+            </div>
+          </div>
+
+          <aside class="m-aside">
+            <section class="m-card">
+              <div class="m-place">
+                <svg class="icon" viewBox="0 0 24 24"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>
+                <strong>my-agent</strong>
+                <span class="m-place-btn"><svg class="icon" viewBox="0 0 24 24"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg></span>
+              </div>
+              <p class="m-path">~/Code/testCode/my-agent</p>
+              <div class="m-branch"><svg class="icon" viewBox="0 0 24 24"><path d="M15 6a9 9 0 0 0-9 9V3"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/></svg><code>main</code><span class="m-branch-sync">已同步</span></div>
+              <div class="m-changes"><svg class="icon" viewBox="0 0 24 24"><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/><path d="M9 10h6"/><path d="M12 13V7"/><path d="M9 17h6"/></svg><span class="m-add">+659</span><span class="m-del">−229</span></div>
+            </section>
+            <section class="m-card">
+              <h2 class="m-ctx-title">上下文</h2>
+              <div class="m-usage-line"><strong>18%</strong><span>已用</span><span class="m-usage-total">177K / 1M</span></div>
+              <div class="m-ctx-bar"><i class="is-system" style="width:0.0965%"></i><i class="is-tools" style="width:0.13%"></i><i class="is-mcp" style="width:0.21%"></i><i class="is-skills" style="width:0.85%"></i><i class="is-memory" style="width:0.24%"></i><i class="is-messages" style="width:16.17%"></i></div>
+              <ul class="m-parts">
+                <li><i class="is-system"></i><span>系统提示词</span><b>965</b><b>0.1%</b></li>
+                <li><i class="is-tools"></i><span>Tools</span><b>1.3K</b><b>0.1%</b></li>
+                <li><i class="is-mcp"></i><span>MCP</span><b>2.1K</b><b>0.2%</b></li>
+                <li><i class="is-skills"></i><span>Skills</span><b>8.5K</b><b>0.9%</b></li>
+                <li><i class="is-memory"></i><span>记忆</span><b>2.4K</b><b>0.2%</b></li>
+                <li><i class="is-messages"></i><span>对话消息</span><b>162K</b><b>16.2%</b></li>
+              </ul>
+              <p class="m-compact">压缩上下文</p>
+              <div class="m-folds">
+                <div class="m-fold"><svg class="icon m-step-caret" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg><span>Tools</span><span class="m-count">9</span></div>
+                <div class="m-fold"><svg class="icon m-step-caret" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg><span>MCP</span><span class="m-count">4</span></div>
+                <div class="m-fold"><svg class="icon m-step-caret" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg><span>Skills</span><span class="m-count">12</span></div>
+              </div>
+            </section>
+          </aside>
+
+          <div class="xd m-dog-panel" id="mock-panel-dog" hidden>
+            <div class="float">
+              <video class="clip" data-clip="idle" src="../xiaohei-avatar/idle.mp4" muted loop playsinline preload="none" disablepictureinpicture disableremoteplayback tabindex="-1"></video>
+              <video class="clip" data-clip="making" src="../xiaohei-avatar/making.mp4" muted loop playsinline preload="none" disablepictureinpicture disableremoteplayback tabindex="-1"></video>
+              <video class="clip" data-clip="working" src="../xiaohei-avatar/working.mp4" muted loop playsinline preload="none" disablepictureinpicture disableremoteplayback tabindex="-1"></video>
+              <video class="clip" data-clip="level-up" src="../xiaohei-avatar/level-up.mp4" muted loop playsinline preload="none" disablepictureinpicture disableremoteplayback tabindex="-1"></video>
+              <img class="still" src="../xiaohei-avatar/xiaohei.png.webp" alt="">
+            </div>
+          </div>
+
+        </div>
+
+      </div>
+
+      <div class="player-bar">
+        <button class="play is-playing" id="play" type="button" aria-label="暂停">
+          <svg class="icon i-pause" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="6" width="3.6" height="12" rx="1.2"/><rect x="13.4" y="6" width="3.6" height="12" rx="1.2"/></svg>
+          <svg class="icon i-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 6v12l10-6z"/></svg>
+        </button>
+        <div class="chapters" role="group" aria-label="跳到某个状态">
+          <button class="chapter is-on" type="button" data-i="0" style="--w: 3000" aria-label="待命 idle"><span class="bar"><i></i></span><span class="lab"><span class="zh">待命</span><em>idle</em></span></button>
+          <button class="chapter" type="button" data-i="1" style="--w: 2400" aria-label="琢磨 making"><span class="bar"><i></i></span><span class="lab"><span class="zh">琢磨</span><em>making</em></span></button>
+          <button class="chapter" type="button" data-i="2" style="--w: 5200" aria-label="干活 working"><span class="bar"><i></i></span><span class="lab"><span class="zh">干活</span><em>working</em></span></button>
+          <button class="chapter" type="button" data-i="3" style="--w: 3600" aria-label="等你点头 waiting"><span class="bar"><i></i></span><span class="lab"><span class="zh">等你点头</span><em>waiting</em></span></button>
+          <button class="chapter" type="button" data-i="4" style="--w: 3600" aria-label="做完 celebrate"><span class="bar"><i></i></span><span class="lab"><span class="zh">做完</span><em>celebrate</em></span></button>
+        </div>
+      </div>
+    </div>
+
+    <ul class="legend">
+      <li><b>左边 · 会话</b><span>按仓库分组；⌘K 搜索，⌘B 收起</span></li>
+      <li><b>中间 · 对话</b><span>每一步摆在工序轨上，要确认的卡片横在轨上</span></li>
+      <li><b>右边 · 上下文</b><span>小黑的样子就是状态，⌘⌥B 收起</span></li>
+      <li><b>底下 · 输入框</b><span>换模型、切审批档位，打 / 叫 skill</span></li>
+    </ul>
+  </section>
+
+  <section class="section" id="features" aria-labelledby="features-title">
+    <div class="section-head" data-reveal>
+      <p class="eyebrow">功能</p>
+      <h2 class="h2" id="features-title">会干活，也懂分寸</h2>
+      <p class="section-lead">该问的会问，该记的会记；能自己办的，不烦你</p>
+    </div>
+
+    <div class="bento">
+
+      <article class="card" data-reveal>
+        <svg class="icon card-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 5 6v5c0 4.4 3 8.3 7 10 4-1.7 7-5.6 7-10V6z"/><path d="m9 12 2.2 2.2L15 10.4"/></svg>
+        <h3 class="card-title">三种审批档位</h3>
+        <p class="card-text">动文件、跑命令、开网页前先问你，松紧在输入框上随时切。</p>
+        <ul class="modes">
+          <li><span class="mode-pill">手动</span><span class="mode-desc">改文件、跑命令都先问，只读命令直接跑</span></li>
+          <li><span class="mode-pill is-on">自动<i>默认</i></span><span class="mode-desc">仓库里改文件不问，命令先过审查模型</span></li>
+          <li><span class="mode-pill">全自动</span><span class="mode-desc">只拦私钥、证书和 <code>.git/</code> 里的文件</span></li>
+        </ul>
+      </article>
+
+      <article class="card is-wide" data-reveal style="--delay: 60ms">
+        <div class="card-cols">
+          <div>
+            <svg class="icon card-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 5h4"/><path d="M20 3v4"/><path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401"/></svg>
+            <h3 class="card-title">记忆，还有性格和心情</h3>
+            <p class="card-text">偏好跟着你走，仓库的约定只在仓库里记。每天凌晨整理前一天的对话：记忆更新，性格慢慢长，心情每天一换。改了什么都能撤回。</p>
+          </div>
+          <div class="card-viz" aria-hidden="true">
+            <div class="xh-mood">
+              <img src="icon.png" alt="">
+              <div class="xh-bubble">
+                <p class="xh-bubble-label">今天的心情</p>
+                <p class="xh-bubble-text">被主人一句「这样挺好」夸到，松了一大口气。今天想做得更稳一点。</p>
+              </div>
+            </div>
+            <ul class="memo">
+              <li><span class="memo-kind">性格</span><ul class="xh-traits"><li>先给结论</li><li>不确定就直说</li><li>说话软一点</li></ul></li>
+              <li><span class="memo-kind">偏好</span><span class="memo-text">改完代码先留在工作区，等你看过再提交</span><span class="memo-undo">撤回</span></li>
+              <li><span class="memo-kind">仓库</span><span class="memo-text">放临时文件用 .tmp/，别用 /tmp</span><span class="memo-undo">撤回</span></li>
+            </ul>
+          </div>
+        </div>
+      </article>
+
+      <article class="card is-wide" data-reveal>
+        <div class="card-cols">
+          <div>
+            <svg class="icon card-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m8 8-4 4 4 4"/><path d="m16 8 4 4-4 4"/><path d="m13.5 5-3 14"/></svg>
+            <h3 class="card-title">代码查看</h3>
+            <p class="card-text">对话里的本机路径点一下就打开：文件树、行号、⌘F，Markdown、图片、PDF 都能看。</p>
+          </div>
+          <div class="card-viz" aria-hidden="true">
+            <div class="code-view">
+              <div class="cv-head"><span class="cv-file">SessionSidebar.tsx</span><span class="cv-stat"><b class="add">+42</b> <b class="del">−8</b></span></div>
+              <div class="cv-code">
+                <div class="cv-line"><i>12</i><span><span class="kw">export function</span> <span class="fn">groupSessions</span>(sessions) {</span></div>
+                <div class="cv-line"><i>13</i><span>  <span class="kw">const</span> groups = <span class="kw">new</span> <span class="ty">Map</span>();</span></div>
+                <div class="cv-line"><i>14</i><span>  <span class="cm">// 按仓库分组，没绑的进「自由对话」</span></span></div>
+                <div class="cv-line"><i>15</i><span>  <span class="kw">for</span> (<span class="kw">const</span> s <span class="kw">of</span> sessions) {</span></div>
+                <div class="cv-line is-add"><i>+</i><span>  groups.get(key)?.push(s);</span></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </article>
+
+      <article class="card" data-reveal style="--delay: 60ms">
+        <svg class="icon card-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.2 2"/></svg>
+        <h3 class="card-title">定时任务</h3>
+        <p class="card-text">到点自己在仓库里跑一问。没发现就安静归档，连续失败 3 次自动停用。</p>
+        <div class="viz" aria-hidden="true">
+          <ul class="sched">
+            <li><span class="sched-when">工作日 09:00</span><span class="sched-name">看 CI 有没有红</span><span class="sched-tag">无发现</span></li>
+            <li><span class="sched-when">每周五 17:00</span><span class="sched-name">写周报草稿</span><span class="sched-next">下次 周五</span></li>
+          </ul>
+        </div>
+      </article>
+
+      <article class="card" data-reveal>
+        <svg class="icon card-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14"/><path d="M5 20h14"/><path d="M12 4v16"/></svg>
+        <h3 class="card-title">选中就能问</h3>
+        <p class="card-text">在任何应用里选中一段字，就能翻译、解释、追问；对话里选中，还能引用进输入框接着问。</p>
+        <div class="viz" aria-hidden="true">
+          <p class="pick-para">接近窗口上限时，<mark>pi 会把早先的对话压成摘要</mark>，只保留最近的部分。</p>
+          <div class="pick-bar"><span class="is-on">问小黑</span><span>翻译</span><span>引用</span><span>复制</span></div>
+        </div>
+      </article>
+
+      <article class="card" data-reveal style="--delay: 60ms">
+        <svg class="icon card-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 4 8 20"/></svg>
+        <h3 class="card-title">Skill</h3>
+        <p class="card-text">打 <code>/</code> 选 skill，读 <code>~/.agents/skills</code>，仓库里的不加载。</p>
+        <div class="viz" aria-hidden="true">
+          <div class="slash-box">
+            <p class="slash-input"><span class="slash-key">/cr</span> 看看这次改动有没有坑</p>
+            <ul class="slash-menu">
+              <li class="is-on"><span class="slash-name">/cr</span><span class="slash-desc">审查仓库本次改动</span></li>
+              <li><span class="slash-name">/commit</span><span class="slash-desc">整理并提交本次改动</span></li>
+              <li><span class="slash-name">/read-quick</span><span class="slash-desc">长文先判断值不值得读</span></li>
+            </ul>
+          </div>
+        </div>
+      </article>
+
+      <article class="card" data-reveal style="--delay: 120ms">
+        <svg class="icon card-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 2.5v5"/><path d="M15 2.5v5"/><path d="M6 7.5h12v3.5a6 6 0 0 1-12 0z"/><path d="M12 17v4.5"/></svg>
+        <h3 class="card-title">MCP 服务</h3>
+        <p class="card-text">填网址或命令，或直接粘贴 Claude Desktop、Cursor 的 <code>mcpServers</code>；支持 OAuth，工具可按需加载。</p>
+        <div class="viz" aria-hidden="true">
+<pre class="json"><span class="j-p">{</span>
+  <span class="j-k">"gitlab"</span>: {
+    <span class="j-k">"url"</span>: <span class="j-s">"http://…/mcp"</span>,
+    <span class="j-k">"exposure"</span>: <span class="j-s">"deferred"</span>
+  }
+<span class="j-p">}</span></pre>
+        </div>
+      </article>
+
+    </div>
+
+    <p class="more-line" data-reveal><b>还有</b>　浏览器卡片 · 手机远程 · 最多 6 个会话同时跑</p>
+  </section>
+
+  <section class="section" id="start" aria-labelledby="start-title">
+    <div class="section-head" data-reveal>
+      <p class="eyebrow">开始用</p>
+      <h2 class="h2" id="start-title">把小黑领回家</h2>
+      <p class="section-lead">拿去用，或者改成你自己的；需要 macOS 或 Windows 和 Node.js 22.19 以上</p>
+    </div>
+
+    <div class="setup">
+      <div class="setup-block" data-reveal>
+        <p class="setup-label"><i>1</i>代码</p>
+        <a class="repo-link" href="https://github.com/JasonDongx/xiaohei-agent2" target="_blank" rel="noreferrer">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="5.5" r="2"/><circle cx="6" cy="18.5" r="2"/><path d="M6 7.5v9"/><circle cx="18" cy="8.5" r="2"/><path d="M18 10.5a4 4 0 0 1-4 4H9"/></svg>
+          <span>github.com/JasonDongx/xiaohei-agent2</span>
+          <svg class="icon repo-out" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 16 16 8M9.5 8H16v6.5"/></svg>
+        </a>
+        <p class="setup-note">GitHub 仓库，clone 到本地。</p>
+      </div>
+
+      <div class="setup-block" data-reveal>
+        <p class="setup-label"><i>2</i>跑起来</p>
+        <div class="terminal">
+          <div class="terminal-bar">
+            <span>在仓库根目录</span>
+            <button class="copy" type="button" id="copy" aria-live="polite">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2.5"/><path d="M16 8V6.5A2.5 2.5 0 0 0 13.5 4h-7A2.5 2.5 0 0 0 4 6.5v7A2.5 2.5 0 0 0 6.5 16H8"/></svg>
+              <span id="copy-label">复制</span>
+            </button>
+          </div>
+<pre class="commands" id="commands"><span class="prompt">$ </span>npm install
+<span class="prompt">$ </span>npm run desktop:cert   <span class="comment"># 只跑一次：在钥匙串里建本机签名证书</span>
+<span class="prompt">$ </span>npm run desktop:pack   <span class="comment"># 打包成 小黑.app，装进「应用程序」</span></pre>
+        </div>
+      </div>
+
+      <div class="setup-block" data-reveal>
+        <p class="setup-label"><i>3</i>填模型</p>
+        <div class="api-card">
+          <div class="api-row"><span class="api-k">在哪填</span><span class="api-v">「设置 → 模型 → 模型来源」里选 <b>通用 API</b></span></div>
+          <div class="api-row"><span class="api-k">API Key</span><span class="api-v">DeepSeek 官方申请的 <code>sk-</code> 开头那个；换别的 OpenAI 兼容服务就填对应的 Key</span></div>
+          <div class="api-row"><span class="api-k">地址</span><span class="api-v">默认 <code>https://api.deepseek.com/v1</code>，只填域名时会自动补 <code>/v1</code></span></div>
+          <div class="api-row"><span class="api-k">然后</span><span class="api-v">勾上要用的模型，自动保存，下一问生效</span></div>
+        </div>
+        <p class="setup-note">Key 只存在本机（权限 600），不进安装包。</p>
+      </div>
+    </div>
+  </section>
+
+</main>
+
+<footer class="footer">
+  <div class="footer-inner">
+    <span>小黑 · 基于 Pi</span>
+    <a href="#top">回到顶部 ↑</a>
+  </div>
+</footer>
+
+<script>
+(() => {
+  const $ = (sel, root = document) => root.querySelector(sel);
+  const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
+  const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
+  const play = (video) => {
+    const result = video.play();
+    if (result) result.catch(() => undefined);
+  };
+  const setClass = (node, name, on) => {
+    if (node.classList.contains(name) !== on) node.classList.toggle(name, on);
+  };
+  const setHidden = (node, hidden) => {
+    if (node.hidden !== hidden) node.hidden = hidden;
+  };
+
+  /* 顶栏：滚动后才有底线。 */
+  const nav = $('#nav');
+  const onNav = () => nav.classList.toggle('is-scrolled', scrollY > 8);
+  addEventListener('scroll', onNav, { passive: true });
+  onNav();
+
+  /* 进场 */
+  const reveal = new IntersectionObserver((entries) => {
+    for (const entry of entries) {
+      if (!entry.isIntersecting) continue;
+      entry.target.classList.add('is-in');
+      reveal.unobserve(entry.target);
+    }
+  }, { rootMargin: '0px 0px -8% 0px' });
+  $$('[data-reveal]').forEach((el) => reveal.observe(el));
+
+  /* 首屏的小黑：滚出视口、切到后台、减少动效时停下。 */
+  const heroVideo = $('.hero-dog video');
+  let heroVisible = false;
+  const syncHero = () => {
+    if (!heroVideo) return;
+    if (heroVisible && !document.hidden && !reduceMotion.matches) play(heroVideo);
+    else heroVideo.pause();
+  };
+  new IntersectionObserver(([entry]) => {
+    heroVisible = entry.isIntersecting;
+    syncHero();
+  }).observe(heroVideo);
+
+  /* 复制命令：不带提示符和注释（zsh 交互模式不认 # 注释）。 */
+  const copy = $('#copy');
+  const copyLabel = $('#copy-label');
+  const commands = $('#commands');
+  const commandText = () =>
+    [...commands.childNodes]
+      .filter((node) => !(node.nodeType === 1 && (node.classList.contains('prompt') || node.classList.contains('comment'))))
+      .map((node) => node.textContent)
+      .join('')
+      .split('\n')
+      .map((line) => line.trimEnd())
+      .join('\n');
+  const fallbackCopy = (text) => {
+    const area = document.createElement('textarea');
+    area.value = text;
+    area.setAttribute('readonly', '');
+    area.style.position = 'fixed';
+    area.style.opacity = '0';
+    document.body.append(area);
+    area.select();
+    const ok = document.execCommand('copy');
+    area.remove();
+    return ok;
+  };
+  let copyTimer = 0;
+  copy.addEventListener('click', async () => {
+    let ok = false;
+    try {
+      await navigator.clipboard.writeText(commandText());
+      ok = true;
+    } catch {
+      ok = fallbackCopy(commandText());
+    }
+    copy.classList.toggle('is-done', ok);
+    copyLabel.textContent = ok ? '已复制' : '没复制上，请手动选中';
+    clearTimeout(copyTimer);
+    copyTimer = setTimeout(() => {
+      copy.classList.remove('is-done');
+      copyLabel.textContent = '复制';
+    }, 1800);
+  });
+
+  /* ---------- 主界面演示：一轮对话按时间播，像一段视频 ---------- */
+  const PHASES = [
+    { key: 'idle', dur: 3000 },
+    { key: 'making', dur: 2400 },
+    { key: 'working', dur: 5200 },
+    { key: 'waiting', dur: 3600 },
+    { key: 'celebrate', dur: 3600 },
+  ];
+  const CLIP_OF = { idle: 'idle', making: 'making', working: 'working', waiting: 'idle', celebrate: 'level-up' };
+  const STEP_START = [0.03, 0.23, 0.43, 0.63];
+  const STEP_END = [0.17, 0.37, 0.57, 0.85];
+  const ANSWER_AT = [0.05, 0.2, 0.35];
+
+  const player = $('#player');
+  const frame = $('#frame');
+  const win = $('#win');
+  const playBtn = $('#play');
+  const chapters = $$('.chapter');
+  const fills = chapters.map((chapter) => $('.bar i', chapter));
+
+  const ui = {
+    empty: $('#m-empty'),
+    convo: $('#m-convo'),
+    title: $('#m-title'),
+    sideTitle: $('#side-title'),
+    sideDot: $('#side-dot'),
+    round: $('#m-round'),
+    think: $('#m-think'),
+    steps: ['grep', 'read', 'edit', 'test'].map((key) => $(`[data-step="${key}"]`)),
+    gate: $('#m-gate'),
+    push: $('[data-step="push"]'),
+    answerBox: $('#m-answer'),
+    answerPs: $$('#m-answer p'),
+    summary: $('#m-summary'),
+    placeholder: $('#m-ph'),
+    hintIdle: $('#m-hint-idle'),
+    hintRun: $('#m-hint-run'),
+    send: $('#m-send'),
+    panelDog: $('#mock-panel-dog'),
+  };
+
+  const state = { i: 0, elapsed: 0, playing: true, visible: false, raf: 0, last: 0 };
+  let renderedPhase = -1;
+
+  /* 窗口按容器宽度缩放：宽屏 980×700，窄屏换成只留对话的 480×640（不超过原大）。 */
+  const narrow = matchMedia('(max-width: 960px)');
+  let lastW = 0;
+  let lastNarrow = null;
+  function fit() {
+    const n = narrow.matches;
+    // 先改容器宽度再量：窄屏容器锁 480，窗口不会超过原大，再整。
+    player.style.maxWidth = n ? '480px' : '';
+    const w = frame.clientWidth;
+    if (w === lastW && n === lastNarrow) return;
+    lastW = w;
+    lastNarrow = n;
+    const dw = n ? 480 : 1280;
+    const dh = n ? 700 : 820;
+    frame.style.aspectRatio = `${dw} / ${dh}`;
+    win.dataset.layout = n ? 'narrow' : 'wide';
+    win.style.transform = `scale(${w / dw})`;
+  }
+
+  function setDogClip(dog, clip) {
+    if (!dog || dog.dataset.clip === clip) return;
+    const switching = dog.dataset.clip !== undefined;
+    dog.dataset.clip = clip;
+    for (const video of $$('.clip', dog)) {
+      const on = video.dataset.clip === clip;
+      video.classList.toggle('is-active', on);
+      if (on && switching) {
+        try { video.currentTime = 0; } catch { /* 还没加载好，算了 */ }
+      }
+    }
+  }
+
+  const playable = () => state.playing && state.visible && !document.hidden && !reduceMotion.matches;
+
+  /* 只动窗口里的那两只小黑（首屏那只自己管）。 */
+  function syncDogs() {
+    const on = playable();
+    for (const dog of $$('#player .xd')) {
+      const dogVisible = !dog.closest('[hidden]');
+      for (const video of $$('.clip', dog)) {
+        if (dogVisible && on && video.classList.contains('is-active')) play(video);
+        else video.pause();
+      }
+    }
+  }
+
+  /* 按当前阶段和进度把窗口摆成该有的样子；每帧调，只动真正变了的东西。 */
+  function render(i, p) {
+    const phase = PHASES[i];
+    const idle = i === 0;
+    win.dataset.phase = phase.key;
+    setHidden(ui.empty, !idle);
+    setHidden(ui.convo, idle);
+    const title = idle ? '新会话' : '侧栏按仓库分组';
+    if (ui.title.textContent !== title) {
+      ui.title.textContent = title;
+      ui.sideTitle.textContent = title;
+    }
+    setHidden(ui.round, i === 0 || i === 4);
+    setHidden(ui.sideDot, idle || i === 4);
+    setClass(ui.sideDot, 'is-wait', i === 3);
+    setHidden(ui.panelDog, idle);
+    ui.panelDog.dataset.mood = phase.key;
+    setDogClip(ui.panelDog, CLIP_OF[phase.key]);
+
+    setClass(ui.think, 'is-live', i === 1);
+    ui.steps.forEach((row, k) => {
+      let hidden = i <= 1;
+      let running = false;
+      if (i === 2) {
+        hidden = p < STEP_START[k];
+        running = p < STEP_END[k];
+      }
+      setHidden(row, hidden);
+      if (!hidden) {
+        setClass(row, 'is-complete', !running);
+        setClass(row, 'is-running', running);
+      }
+    });
+
+    // 等你点头：先挂闸门卡片；一键允许（p 过 0.7）后变成轨上普通的一步，写着「已允许」，和真应用一样。
+    const allowed = i === 4 || (i === 3 && p >= 0.7);
+    setHidden(ui.gate, !(i === 3 && p < 0.7));
+    setHidden(ui.push, !allowed || i < 3);
+
+    setHidden(ui.answerBox, i !== 4);
+    ui.answerPs.forEach((para, k) => setHidden(para, !(i === 4 && p >= ANSWER_AT[k])));
+    setHidden(ui.summary, !(i === 4 && p >= 0.52));
+
+    const running = i >= 1 && i <= 3;
+    const placeholder = running ? '补充说明或纠正方向，小黑在当前这步结束后会看到…' : '告诉小黑你想做什么…';
+    if (ui.placeholder.textContent !== placeholder) ui.placeholder.textContent = placeholder;
+    setHidden(ui.hintIdle, running);
+    setHidden(ui.hintRun, !running);
+    setClass(ui.send, 'is-stop', running);
+    setClass(ui.send, 'is-off', !running);
+  }
+
+  function paint() {
+    const phase = PHASES[state.i];
+    const p = Math.min(1, state.elapsed / phase.dur);
+    chapters.forEach((chapter, k) => {
+      setClass(chapter, 'is-on', k === state.i);
+      setClass(chapter, 'is-past', k < state.i);
+      if (k === state.i) chapter.setAttribute('aria-current', 'true');
+      else chapter.removeAttribute('aria-current');
+      fills[k].style.width = k < state.i ? '100%' : k === state.i ? `${(p * 100).toFixed(1)}%` : '0%';
+    });
+    render(state.i, p);
+    if (state.i !== renderedPhase) {
+      renderedPhase = state.i;
+      syncDogs();
+    }
+  }
+
+  function tick(now) {
+    state.raf = 0;
+    const dt = Math.min(100, now - state.last);
+    state.last = now;
+    if (state.playing && state.visible && !document.hidden) {
+      state.elapsed += dt;
+      let phase = PHASES[state.i];
+      while (state.elapsed >= phase.dur) {
+        state.elapsed -= phase.dur;
+        state.i = (state.i + 1) % PHASES.length;
+        phase = PHASES[state.i];
+      }
+      paint();
+    }
+    state.raf = requestAnimationFrame(tick);
+  }
+
+  function start() {
+    if (state.raf) return;
+    state.last = performance.now();
+    state.raf = requestAnimationFrame(tick);
+  }
+  function stop() {
+    if (state.raf) cancelAnimationFrame(state.raf);
+    state.raf = 0;
+  }
+
+  function syncPlayButton() {
+    setClass(playBtn, 'is-playing', state.playing);
+    playBtn.setAttribute('aria-label', state.playing ? '暂停' : '播放');
+  }
+
+  playBtn.addEventListener('click', () => {
+    state.playing = !state.playing;
+    syncPlayButton();
+    syncDogs();
+  });
+
+  chapters.forEach((chapter, k) =>
+    chapter.addEventListener('click', () => {
+      state.i = k;
+      state.elapsed = 0;
+      state.playing = true;
+      syncPlayButton();
+      paint();
+      syncDogs();
+      start();
+    }),
+  );
+
+  /* 快滚到时再加载另外几段素材；首屏只下待机那一段。 */
+  let videosLoaded = false;
+  const loadVideos = () => {
+    if (videosLoaded) return;
+    videosLoaded = true;
+    for (const video of $$('#player video')) {
+      if (video.preload === 'auto') continue;
+      video.preload = 'auto';
+      // 已经在播的（可见性回调先一步叫它播了）别再 load，load 会把它拉回暂停。
+      if (video.paused && video.readyState === 0) video.load();
+    }
+  };
+  new IntersectionObserver(([entry]) => {
+    if (entry.isIntersecting) loadVideos();
+  }, { rootMargin: '120% 0px' }).observe(player);
+
+  new IntersectionObserver(([entry]) => {
+    state.visible = entry.isIntersecting;
+    if (state.visible) {
+      start();
+      paint();
+    } else {
+      stop();
+    }
+    syncDogs();
+  }).observe(player);
+
+  document.addEventListener('visibilitychange', () => {
+    syncHero();
+    syncDogs();
+  });
+  reduceMotion.addEventListener('change', () => {
+    if (reduceMotion.matches) {
+      state.playing = false;
+      syncPlayButton();
+    }
+    syncHero();
+    syncDogs();
+  });
+
+  /* 减少动效：停在「做完」那一帧，画面齐全，不会自己动。 */
+  if (reduceMotion.matches) {
+    state.i = 4;
+    state.elapsed = PHASES[4].dur * 0.68;
+    state.playing = false;
+  }
+
+  new ResizeObserver(fit).observe(frame);
+  narrow.addEventListener('change', fit);
+  fit();
+  syncPlayButton();
+  paint();
+  syncDogs();
+})();
+</script>
+
+</body>
+</html>

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 和网页那套薄荷色一致（desktop/renderer/src/styles/base.css）。 -->
+<resources>
+    <color name="bg">#FCFDFC</color>
+    <color name="surface">#FFFFFF</color>
+    <color name="ink">#1B2420</color>
+    <color name="ink2">#596661</color>
+    <color name="ink3">#8A948E</color>
+    <color name="line">#DDE6DF</color>
+    <color name="accent">#2A6F4D</color>
+    <color name="danger">#B04A4A</color>
+    <color name="icon_background">#D5E8D9</color>
+</resources>

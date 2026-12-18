@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>小黑 logo · 第二批候选</title>
+<style>
+  :root {
+    --ui: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif;
+    --mono: "SF Mono", SFMono-Regular, Menlo, monospace;
+    --bg: #fcfdfc; --side: #eef3ef; --line: #dde6df; --ink: #1b2420; --ink-2: #596661; --ink-3: #8a948e;
+    --accent: #2a6f4d; --mint: #e2efe6; --bubble: #edf4ef;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 40px 48px 64px; background: #e4e8e5; color: var(--ink); font-family: var(--ui); font-size: 13px; -webkit-font-smoothing: antialiased; }
+  h1 { margin: 0 0 6px; font-size: 20px; font-weight: 600; letter-spacing: -0.01em; }
+  .lead { margin: 0 0 28px; max-width: 720px; color: var(--ink-2); font-size: 13.5px; line-height: 1.6; }
+  .lead code { font-family: var(--mono); font-size: 12px; }
+
+  .grid { display: grid; gap: 18px; }
+  .card { display: grid; grid-template-columns: 200px 1fr 1fr 200px; gap: 28px; align-items: center; padding: 22px 26px; border-radius: 16px; background: var(--bg); box-shadow: 0 1px 2px rgb(30 60 45 / 5%), 0 10px 30px rgb(30 60 45 / 7%); }
+  .card h2 { margin: 0 0 4px; font-size: 15px; font-weight: 600; }
+  .card h2 small { margin-left: 6px; color: var(--ink-3); font-family: var(--mono); font-size: 11px; font-weight: 400; }
+  .card p { margin: 0; color: var(--ink-2); font-size: 12.5px; line-height: 1.55; }
+  .hero { display: flex; gap: 14px; align-items: flex-end; }
+  .hero img { display: block; }
+  .r { border-radius: 22.4%; }
+  .lg { width: 160px; height: 160px; box-shadow: 0 2px 4px rgb(0 0 0 / 10%), 0 14px 28px rgb(20 40 30 / 18%); }
+  .md { width: 64px; height: 64px; box-shadow: 0 1px 2px rgb(0 0 0 / 10%), 0 6px 12px rgb(20 40 30 / 16%); }
+  .sm { width: 32px; height: 32px; }
+
+  /* 侧栏底部 + 聊天头像的真实尺寸 */
+  .ctx { display: grid; gap: 10px; }
+  .ctx-label { color: var(--ink-3); font-family: var(--mono); font-size: 10.5px; letter-spacing: .02em; }
+  .footer { display: flex; align-items: center; gap: 8px; width: 240px; height: 44px; padding: 0 10px 0 18px; border-top: 1px solid var(--line); background: var(--side); }
+  .footer img { width: 24px; height: 24px; border-radius: 7px; }
+  .footer strong { flex: 1; font-size: 14px; font-weight: 600; }
+  .footer i { width: 14px; height: 14px; border-radius: 3px; border: 1.6px solid var(--ink-2); opacity: .7; }
+  .chat { display: flex; gap: 12px; width: 300px; padding: 10px 12px; border-radius: 10px; background: var(--bg); border: 1px solid var(--line); }
+  .chat img { width: 26px; height: 26px; border-radius: 8px; flex: none; margin-top: 1px; }
+  .chat span { color: var(--ink); font-size: 14px; line-height: 1.6; }
+  .chat .meta { display: block; margin-top: 4px; color: var(--ink-3); font-family: var(--mono); font-size: 11px; }
+
+  .mono-col { display: grid; gap: 8px; justify-items: center; }
+  .mono-col img { width: 72px; height: 72px; border-radius: 16px; border: 1px solid var(--line); background: #fff; }
+  .mono-col .tiny { display: flex; gap: 10px; align-items: center; }
+  .mono-col .tiny img { width: 16px; height: 16px; border-radius: 4px; border: 0; }
+  .mono-col .tiny img + img { width: 24px; height: 24px; border-radius: 6px; }
+  .mono-col .tiny img + img + img { width: 32px; height: 32px; border-radius: 8px; }
+
+  .dock { display: flex; gap: 18px; align-items: flex-end; margin: 36px auto 0; padding: 14px 22px; width: max-content; border-radius: 22px; background: rgb(255 255 255 / 45%); border: 1px solid rgb(255 255 255 / 60%); backdrop-filter: blur(10px); }
+  .dock img { width: 64px; height: 64px; border-radius: 22.4%; box-shadow: 0 1px 2px rgb(0 0 0 / 12%), 0 8px 16px rgb(20 40 30 / 18%); }
+  .dock .cur { position: relative; }
+  .dock .cur::after { content: "现在"; position: absolute; left: 50%; bottom: -22px; transform: translateX(-50%); color: var(--ink-3); font-size: 11px; }
+  .note { margin: 44px auto 0; max-width: 720px; color: var(--ink-2); font-size: 12.5px; line-height: 1.6; text-align: center; }
+</style>
+</head>
+<body>
+  <h1>小黑 logo · 第二批候选</h1>
+  <p class="lead">五个方向都按「24px 侧栏里要认得出」来画：形状不超过四块，眼睛是唯一的细节，色只用界面里已有的墨色、薄荷、苔绿。每个方向给了薄荷底和单色两版，svg 在同目录，<code>make.mjs</code> 可以改参数重出。右侧是单色版和 16 / 24 / 32 的缩小效果。</p>
+
+  <div class="grid">
+    <section class="card">
+      <div>
+        <h2>01 · 探头<small>peek</small></h2>
+        <p>头顶从底边冒出来，两只耷耳朵挂在外面，只看得见眼睛。像它趴在你仓库边上看着。最有「角色感」的一个，但不画嘴，不会幼稚。</p>
+      </div>
+      <div class="hero"><img class="r lg" src="01-peek.svg" alt="" /><img class="r md" src="01-peek.svg" alt="" /><img class="r sm" src="01-peek.svg" alt="" /></div>
+      <div class="ctx">
+        <div class="footer"><img src="01-peek.svg" alt="" /><strong>小黑</strong><i></i><i></i></div>
+        <div class="chat"><img src="01-peek.svg" alt="" /><span>冷却加上了，单测也补了。<span class="meta">2 步 · 输入 1,261 · 输出 183</span></span></div>
+      </div>
+      <div class="mono-col"><img src="01-peek-mono.svg" alt="" /><div class="tiny"><img src="01-peek-mono.svg" alt="" /><img src="01-peek-mono.svg" alt="" /><img src="01-peek-mono.svg" alt="" /></div></div>
+    </section>
+
+    <section class="card">
+      <div>
+        <h2>02 · 黑点<small>dot</small></h2>
+        <p>「小黑」就是一个黑点，两只耷耳朵挂两边。正面、对称、不歪头，最省的一个：一个圆、两条圆角矩形、三个点。缩到 16px 还是它。比 03 安静，少一点性格。</p>
+      </div>
+      <div class="hero"><img class="r lg" src="02-dot.svg" alt="" /><img class="r md" src="02-dot.svg" alt="" /><img class="r sm" src="02-dot.svg" alt="" /></div>
+      <div class="ctx">
+        <div class="footer"><img src="02-dot.svg" alt="" /><strong>小黑</strong><i></i><i></i></div>
+        <div class="chat"><img src="02-dot.svg" alt="" /><span>冷却加上了，单测也补了。<span class="meta">2 步 · 输入 1,261 · 输出 183</span></span></div>
+      </div>
+      <div class="mono-col"><img src="02-dot-mono.svg" alt="" /><div class="tiny"><img src="02-dot-mono.svg" alt="" /><img src="02-dot-mono.svg" alt="" /><img src="02-dot-mono.svg" alt="" /></div></div>
+    </section>
+
+    <section class="card">
+      <div>
+        <h2>03 · 歪头<small>tilt</small></h2>
+        <p>圆角方脸歪 12°，一只耳朵竖着、一只垂着，鼻子一点。歪头是狗在听的样子，对应小黑「动手前先问你」。五个里最像一个具体的狗。</p>
+      </div>
+      <div class="hero"><img class="r lg" src="03-tilt.svg" alt="" /><img class="r md" src="03-tilt.svg" alt="" /><img class="r sm" src="03-tilt.svg" alt="" /></div>
+      <div class="ctx">
+        <div class="footer"><img src="03-tilt.svg" alt="" /><strong>小黑</strong><i></i><i></i></div>
+        <div class="chat"><img src="03-tilt.svg" alt="" /><span>冷却加上了，单测也补了。<span class="meta">2 步 · 输入 1,261 · 输出 183</span></span></div>
+      </div>
+      <div class="mono-col"><img src="03-tilt-mono.svg" alt="" /><div class="tiny"><img src="03-tilt-mono.svg" alt="" /><img src="03-tilt-mono.svg" alt="" /><img src="03-tilt-mono.svg" alt="" /></div></div>
+    </section>
+
+    <section class="card">
+      <div>
+        <h2>04 · 侧影<small>profile</small></h2>
+        <p>朝右看的侧脸，脖子上一圈苔绿项圈。项圈说的是「有主人的狗」，也是五个里唯一把品牌绿用在主体上的。朝右 = 往前走。</p>
+      </div>
+      <div class="hero"><img class="r lg" src="04-profile.svg" alt="" /><img class="r md" src="04-profile.svg" alt="" /><img class="r sm" src="04-profile.svg" alt="" /></div>
+      <div class="ctx">
+        <div class="footer"><img src="04-profile.svg" alt="" /><strong>小黑</strong><i></i><i></i></div>
+        <div class="chat"><img src="04-profile.svg" alt="" /><span>冷却加上了，单测也补了。<span class="meta">2 步 · 输入 1,261 · 输出 183</span></span></div>
+      </div>
+      <div class="mono-col"><img src="04-profile-mono.svg" alt="" /><div class="tiny"><img src="04-profile-mono.svg" alt="" /><img src="04-profile-mono.svg" alt="" /><img src="04-profile-mono.svg" alt="" /></div></div>
+    </section>
+
+    <section class="card">
+      <div>
+        <h2>05 · 名牌<small>tag</small></h2>
+        <p>挂在环上的狗牌，牌上一个「黑」。不画狗，画它的名字。唯一的文字方向，当对照组；24px 以下字读不出来，只剩一块带环的牌。</p>
+      </div>
+      <div class="hero"><img class="r lg" src="05-tag.svg" alt="" /><img class="r md" src="05-tag.svg" alt="" /><img class="r sm" src="05-tag.svg" alt="" /></div>
+      <div class="ctx">
+        <div class="footer"><img src="05-tag.svg" alt="" /><strong>小黑</strong><i></i><i></i></div>
+        <div class="chat"><img src="05-tag.svg" alt="" /><span>冷却加上了，单测也补了。<span class="meta">2 步 · 输入 1,261 · 输出 183</span></span></div>
+      </div>
+      <div class="mono-col"><img src="05-tag-mono.svg" alt="" /><div class="tiny"><img src="05-tag-mono.svg" alt="" /><img src="05-tag-mono.svg" alt="" /><img src="05-tag-mono.svg" alt="" /></div></div>
+    </section>
+  </div>
+
+  <div class="dock">
+    <img class="cur" src="../../logo-app.png" alt="现在的" />
+    <img src="01-peek.svg" alt="" /><img src="02-dot.svg" alt="" /><img src="03-tilt.svg" alt="" /><img src="04-profile.svg" alt="" /><img src="05-tag.svg" alt="" />
+  </div>
+  <p class="note">Dock 里 64px 的对比，最左是现在用的。选定一个之后我再出 1024 的圆角透明 PNG（给 <code>logo-app.png</code>）和 128 的划词卡片版。</p>
+</body>
+</html>

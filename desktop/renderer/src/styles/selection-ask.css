@@ -1,0 +1,467 @@
+/*
+ * 应用内划词后的对话浮窗：贴在选区旁边的一张小卡片，带仓库之外的问答走这里。
+ * 按住头部可以拖动；高度跟着内容长，最多到 viewport height 的 70%，正文区自己滚。
+ */
+.selection-ask {
+  position: fixed;
+  z-index: 46;
+  display: flex;
+  width: 380px;
+  max-height: min(520px, 70vh);
+  flex-direction: column;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+  box-shadow: 0 2px 6px rgb(30 60 45 / 6%), 0 18px 40px rgb(30 60 45 / 12%);
+  animation: selection-ask-in 140ms ease-out;
+}
+
+@keyframes selection-ask-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* 头部是拖动抓手：只在这里给 grab 光标，正文里的文字还要能选。 */
+.selection-ask-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 10px 10px 6px 12px;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.selection-ask.is-dragging {
+  user-select: none;
+}
+
+.selection-ask.is-dragging .selection-ask-head {
+  cursor: grabbing;
+}
+
+.selection-ask-head img {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+}
+
+.selection-ask-title {
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.selection-ask-scope {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--code-bg);
+  color: var(--ink-3);
+  font-size: 10.5px;
+  letter-spacing: 0.02em;
+}
+
+.selection-ask-icon {
+  display: flex;
+  width: 24px;
+  height: 24px;
+  align-items: center;
+  justify-content: center;
+  margin-left: auto;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ink-3);
+  cursor: pointer;
+}
+
+.selection-ask-icon:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+.selection-ask-quote {
+  display: -webkit-box;
+  margin: 0 12px 8px;
+  padding-left: 8px;
+  border-left: 2px solid var(--rail);
+  overflow: hidden;
+  color: var(--ink-2);
+  font-size: 13px;
+  line-height: 1.5;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.selection-ask-context {
+  margin: 0 12px 8px;
+}
+
+.selection-ask-context-toggle {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 6px 3px 3px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-3);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.selection-ask-context-toggle:hover {
+  background: var(--hover);
+  color: var(--ink-2);
+}
+
+.selection-ask-context-toggle .icon {
+  transition: transform 140ms ease;
+}
+
+.selection-ask-context.is-open .selection-ask-context-toggle .icon {
+  transform: rotate(90deg);
+}
+
+.selection-ask-context-body {
+  max-height: 132px;
+  margin: 4px 0 0;
+  padding: 8px 10px;
+  overflow-y: auto;
+  border-radius: 8px;
+  background: var(--code-bg);
+  color: var(--code-ink);
+  font-family: var(--mono);
+  font-size: 11.5px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.selection-ask-body {
+  display: flex;
+  min-height: 44px;
+  flex: 1;
+  flex-direction: column;
+  gap: 12px;
+  padding: 2px 12px 10px;
+  overflow-y: auto;
+}
+
+.selection-ask-hint {
+  margin: 0;
+  color: var(--ink-3);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.selection-ask-turn {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.selection-ask-question {
+  margin: 0;
+  color: var(--ink);
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+
+.selection-ask-answer {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: calc(14px * var(--prose-scale, 1));
+  line-height: 1.66;
+  word-break: break-word;
+}
+
+/* 回答里的 Markdown：块间距比主对话收紧，标题和正文同字号。 */
+.selection-ask-answer > :first-child {
+  margin-top: 0;
+}
+
+.selection-ask-answer > :last-child {
+  margin-bottom: 0;
+}
+
+.selection-ask-answer p,
+.selection-ask-answer ul,
+.selection-ask-answer ol,
+.selection-ask-answer pre,
+.selection-ask-answer blockquote,
+.selection-ask-answer table {
+  margin: 0 0 8px;
+}
+
+/* 译文和单词释义靠换行分行，Markdown 里单个换行默认会被吞成空格。 */
+.selection-ask-answer p {
+  white-space: pre-line;
+}
+
+.selection-ask-answer strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.selection-ask-answer h1,
+.selection-ask-answer h2,
+.selection-ask-answer h3,
+.selection-ask-answer h4,
+.selection-ask-answer h5,
+.selection-ask-answer h6 {
+  margin: 12px 0 4px;
+  color: var(--ink);
+  font-size: calc(14px * var(--prose-scale, 1));
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+.selection-ask-answer ul,
+.selection-ask-answer ol {
+  padding-left: 20px;
+}
+
+.selection-ask-answer li + li {
+  margin-top: 2px;
+}
+
+.selection-ask-answer li > p {
+  margin: 0;
+}
+
+.selection-ask-answer a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.selection-ask-answer code {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--code-bg);
+  color: var(--code-ink);
+  font-family: var(--mono);
+  font-size: 0.88em;
+}
+
+.selection-ask-answer pre {
+  padding: 8px 10px;
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--code-bg);
+  line-height: 1.55;
+}
+
+.selection-ask-answer pre code {
+  padding: 0;
+  background: none;
+  font-size: calc(12.5px * var(--code-scale, 1));
+  white-space: pre;
+}
+
+.selection-ask-answer blockquote {
+  padding: 0 0 0 10px;
+  border-left: 3px solid var(--line);
+  color: var(--ink-3);
+}
+
+.selection-ask-answer table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  border-collapse: collapse;
+  font-size: calc(13px * var(--prose-scale, 1));
+}
+
+.selection-ask-answer th,
+.selection-ask-answer td {
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+
+.selection-ask-answer th {
+  background: var(--code-bg);
+  font-weight: 600;
+}
+
+.selection-ask-answer hr {
+  margin: 10px 0;
+  border: none;
+  border-top: 1px solid var(--line);
+}
+
+/* 生成中的光标挂在最后一个文字块上，才会跟在字后面而不是另起一行。 */
+.selection-ask-answer.is-streaming > :is(p, h1, h2, h3, h4, h5, h6, blockquote):last-child::after,
+.selection-ask-answer.is-streaming > :is(ul, ol):last-child > li:last-child::after {
+  display: inline-block;
+  width: 5px;
+  height: 14px;
+  margin-left: 2px;
+  background: var(--accent);
+  content: '';
+  vertical-align: -2px;
+  animation: selection-ask-caret 1s steps(2) infinite;
+}
+
+@keyframes selection-ask-caret {
+  0%,
+  50% {
+    opacity: 1;
+  }
+  50.01%,
+  100% {
+    opacity: 0;
+  }
+}
+
+.selection-ask-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 2px 0;
+}
+
+.selection-ask-skeleton i {
+  height: 8px;
+  border-radius: 4px;
+  background: var(--code-bg);
+  animation: selection-ask-pulse 1.2s ease-in-out infinite;
+}
+
+.selection-ask-skeleton i:last-child {
+  width: 62%;
+}
+
+@keyframes selection-ask-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.45;
+  }
+}
+
+.selection-ask-error {
+  margin: 0;
+  color: var(--danger);
+  font-size: 13.5px;
+  line-height: 1.6;
+}
+
+.selection-ask-error .selection-ask-link {
+  margin-left: 8px;
+}
+
+.selection-ask-compose {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+  margin: 0 10px 8px;
+  padding: 6px 6px 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg);
+}
+
+.selection-ask-compose:focus-within {
+  border-color: var(--rail);
+  background: var(--surface);
+}
+
+.selection-ask-compose textarea {
+  min-height: 20px;
+  max-height: 96px;
+  flex: 1;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--ink);
+  font-size: 12.5px;
+  line-height: 1.55;
+  resize: none;
+}
+
+.selection-ask-compose textarea::placeholder {
+  color: var(--ink-3);
+}
+
+.selection-ask-send {
+  display: flex;
+  width: 24px;
+  height: 24px;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--accent-ink);
+  cursor: pointer;
+}
+
+.selection-ask-send:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+
+.selection-ask-send:disabled {
+  background: var(--line);
+  color: var(--ink-3);
+  cursor: default;
+}
+
+.selection-ask-send .icon {
+  width: 14px;
+  height: 14px;
+}
+
+.selection-ask-foot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 12px 10px;
+}
+
+.selection-ask-meta {
+  flex: 1;
+  overflow: hidden;
+  color: var(--ink-3);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.selection-ask-link {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink-3);
+  font-size: 11.5px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.selection-ask-link:hover:not(:disabled) {
+  color: var(--accent);
+}
+
+.selection-ask-link:disabled {
+  opacity: 0.55;
+  cursor: default;
+}

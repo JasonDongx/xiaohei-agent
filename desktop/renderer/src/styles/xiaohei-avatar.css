@@ -1,0 +1,211 @@
+/*
+ * 小黑：不装卡片，没有边框和底色，直接浮在页面上，轻轻上下飘。屏幕上始终只有一只：
+ *   - hero：还没开始对话时在首页中间，代替 logo；
+ *   - panel：开始对话以后在右侧栏最上面，底边藏在下面那张卡片（仓库信息）后面；
+ *   - 首页发出第一句话时，一个替身（.xh-flyer）沿弧线从中间飞到右侧栏，落地后和右侧栏那只交叉淡入淡出。
+ *
+ * 素材是白底（#fffeff）的视频。整只（连同身后的光）作为一层用 multiply 叠在页面上：白色混成页面底色看不出来，
+ * 小狗本身不受影响。multiply 只能混到同一层里画在它前面的东西：外面套着做动画的元素（会自成一层）时，
+ * 那一层里得有页面底色可混，不然白底会露出来（见 .empty-face.has-hero）。
+ * 待机是半身特写、干活有一张桌子，都被画框切在底边：在右侧栏里切口藏进卡片上沿，
+ * 看着是小黑从卡片后面探出头；在首页没有卡片可藏，底边化进页面里。
+ * 等你确认、出错没有专属画面：画面沿用待机，身后亮起一团很淡的琥珀、浅红光。
+ * 暗色界面里 multiply 会把小狗压成一团黑：那里换一种混法（垫一块浅色底再化开边），见 theme-dark.css。
+ * 真正干净的做法是换成带透明通道的素材。
+ */
+
+/* 注册成颜色，身后那团光才能在状态之间慢慢过渡。 */
+@property --xh-aura {
+  syntax: '<color>';
+  inherits: false;
+  initial-value: rgb(252 253 252 / 0%);
+}
+
+.xh-avatar {
+  /* 首页和右侧栏一样大：飞过去不用缩放，看着是同一只。 */
+  --xh-size: 212px;
+  /* 右侧栏里底边藏进卡片后面多少：要比上下飘的幅度大，飘起来时切口也露不出来。 */
+  --xh-tuck: 10px;
+  position: relative;
+  mix-blend-mode: multiply;
+  pointer-events: none;
+  user-select: none;
+}
+.xh-avatar.is-panel {
+  width: min(100%, var(--xh-size));
+  /* 素材顶上有一截空白，往上提一点，借用右侧栏的上内边距。 */
+  margin: -10px auto calc(-8px - var(--xh-tuck));
+}
+/* 下面那张卡片要盖在小黑前面。 */
+.xh-avatar.is-panel + .ctx-card {
+  position: relative;
+  z-index: 1;
+}
+.xh-avatar.is-hero {
+  width: var(--xh-size);
+}
+
+/* 首页那只正飞过来：右侧栏这只先藏着，落地时淡入。直接切过来的会话也是淡入。 */
+.xh-avatar.is-concealed {
+  opacity: 0;
+}
+.xh-avatar.is-panel:not(.is-concealed) {
+  animation: xh-appear 300ms ease both;
+}
+
+/* 身后的光：没有边，从中间往外化开。没事的时候是透明的。 */
+.xh-avatar::before {
+  --xh-aura: rgb(252 253 252 / 0%);
+  position: absolute;
+  inset: 6% 4% 0;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, var(--xh-aura), rgb(252 253 252 / 0%));
+  content: '';
+  transition: --xh-aura 700ms ease;
+}
+.xh-avatar[data-mood='celebrate']::before {
+  --xh-aura: rgb(214 237 222 / 90%);
+}
+.xh-avatar[data-mood='waiting']::before {
+  --xh-aura: rgb(250 230 190 / 95%);
+}
+.xh-avatar[data-mood='error']::before {
+  --xh-aura: rgb(247 214 210 / 95%);
+}
+
+.xh-stage {
+  position: relative;
+  animation: xh-hover 5.6s ease-in-out infinite;
+}
+/* 正方形，和素材一样，不裁。 */
+.xh-stage::before {
+  display: block;
+  padding-top: 100%;
+  content: '';
+}
+.xh-avatar.is-paused .xh-stage {
+  animation-play-state: paused;
+}
+
+.xh-clip,
+.xh-still {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  /*
+   * 左右两边化开一点，免得被画框切断的东西（泡泡、星星、电脑）留下一道竖边。
+   * 底边在右侧栏里藏在卡片后面，不用化；只有首页的待机半身像要化（见下面）。
+   */
+  --xh-fade-side: 6%;
+  --xh-fade-from: 100%;
+  --xh-fade-to: 100%;
+  mask-image:
+    linear-gradient(to bottom, #000 var(--xh-fade-from), rgb(0 0 0 / 0%) var(--xh-fade-to)),
+    linear-gradient(
+      to right,
+      rgb(0 0 0 / 0%) 0%,
+      #000 var(--xh-fade-side),
+      #000 calc(100% - var(--xh-fade-side)),
+      rgb(0 0 0 / 0%) 100%
+    );
+  mask-composite: intersect;
+}
+.xh-clip {
+  opacity: 0;
+  transition: opacity 320ms ease;
+}
+.xh-clip.is-active {
+  opacity: 1;
+}
+/*
+ * 干活：桌子铺满底边、电脑被右边切断。底边和别的一样藏进卡片后面，桌子接在卡片上沿；
+ * 左右只柔一小条，切口不显得锋利就行，化得太宽桌子和电脑会糊成一片。
+ */
+.xh-clip[data-clip='working'] {
+  --xh-fade-side: 4%;
+}
+/* 首页没有卡片可藏：待机的半身像底边化进页面，成一个浮着的胸像。 */
+.xh-avatar.is-hero .xh-clip[data-clip='idle'] {
+  --xh-fade-from: 72%;
+  --xh-fade-to: 98%;
+}
+.xh-still {
+  padding: 8% 4% var(--xh-tuck);
+}
+
+/*
+ * 首页：小黑代替 logo，去掉 logo 底下那圈光晕，和欢迎语靠近一点。
+ * 欢迎语整块带着入场动画、自成一层，层里没有页面底色，小黑的白底会混不掉：垫一块和页面一样的底色，
+ * 再用阴影往外多垫 12px，小黑往上飘出原位时也有底可混，不会在头顶露出一道白边。
+ */
+.empty-face.has-hero {
+  margin-bottom: 10px;
+  background: var(--bg);
+  box-shadow: 0 0 0 12px var(--bg);
+}
+.empty-face.has-hero::before {
+  display: none;
+}
+
+/*
+ * 飞行的替身：挂在 body 上、浮在最上层（在弹出的抽屉、确认收件箱下面）。
+ * 它自成一层，multiply 要加在它自己身上，才混得到底下的页面；里面那层就不用再混了。
+ * 位置、倾斜、缩放每一帧由 xiaohei-flight.tsx 写进 transform。
+ */
+.xh-flyer {
+  position: fixed;
+  z-index: 25;
+  top: 0;
+  left: 0;
+  mix-blend-mode: multiply;
+  pointer-events: none;
+  transform-origin: 50% 50%;
+  transition: opacity 300ms ease;
+  will-change: transform;
+}
+.xh-flyer.is-landed {
+  opacity: 0;
+}
+.xh-flyer .xh-avatar {
+  width: 100%;
+  mix-blend-mode: normal;
+}
+.xh-flyer .xh-stage {
+  animation: none;
+}
+
+@keyframes xh-hover {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-4px);
+  }
+}
+@keyframes xh-appear {
+  from {
+    opacity: 0;
+  }
+}
+
+/*
+ * 窗口窄于 1280 时右侧栏是压在对话上的浮层（和 context-panel.css 同一个断点）。
+ * 浮层自成一层，multiply 混不到底下的对话，白底会变成一块白方块压在字上。
+ * 所以在画面后面垫一块页面底色，四边多出 16px 并化开：字从小黑身后慢慢淡掉，看不出方框。
+ */
+@media (max-width: 1279px) {
+  .xh-avatar.is-panel::before {
+    inset: -16px -16px var(--xh-tuck);
+    border-radius: 0;
+    background:
+      radial-gradient(closest-side, var(--xh-aura), rgb(252 253 252 / 0%)),
+      var(--bg);
+    mask-image:
+      linear-gradient(to right, rgb(0 0 0 / 0%), #000 16px, #000 calc(100% - 16px), rgb(0 0 0 / 0%)),
+      linear-gradient(to bottom, rgb(0 0 0 / 0%), #000 16px);
+    mask-composite: intersect;
+  }
+}
