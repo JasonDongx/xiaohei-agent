@@ -898,7 +898,7 @@ export type AppUpdateCheck = {
   checkedAt: string;
 };
 
-export type AppUpdatePhase = 'pull' | 'deps' | 'build' | 'pack' | 'install';
+export type AppUpdatePhase = 'stash' | 'pull' | 'restore' | 'deps' | 'build' | 'pack' | 'install';
 
 export type AppUpdatePhaseState = 'running' | 'done' | 'skipped' | 'failed';
 

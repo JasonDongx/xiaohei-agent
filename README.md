@@ -8,11 +8,11 @@
 
 ## 模型接入与环境事实
 
-小黑通过通用的 **OpenAI 兼容接口**（`/v1/chat/completions`）调用模型，默认地址是本机 Magpie 网关
-`http://127.0.0.1:3425/v1`，默认模型 `auto/deepseek-v4.1-flash`（会话、划词、起标题、审命令、抽记忆、夜里整理都用它）。
-换别的服务（DeepSeek 官方、OpenRouter、中转站、本地 vllm 都行）只改设置里的地址和 Key。模型 id 可以带 `/`
-（Magpie 的 id 是 `provider/model`，如 `auto/deepseek-v4.1-flash`、`trae-cn/minimax-m4`），带来源写成 `api/auto/deepseek-v4.1-flash`。
-协议走 pi-ai 的 `openai-completions`，设置里只有一个「通用 API」来源。
+小黑支持多家模型供应商：内置 9 个厂商预设（Claude / OpenAI / DeepSeek / 智谱 GLM / Kimi / 通义千问 / Gemini / MiniMax / 腾讯混元），
+也可以加自定义来源（OpenAI 兼容、OpenAI Responses、Anthropic Messages 三种协议任选）。协议走 pi-ai 对应的三个 API 实现。
+默认模型还是 `magpie/auto/deepseek-v4.1-flash`：本机 Magpie 网关（默认地址 `http://127.0.0.1:3425/v1`）是一条预置的自定义来源
+（id `magpie`，名称、协议、地址 / 端口、Key 都能改，也能删）；旧写法 `api/auto/deepseek-v4.1-flash` 会自动归一成 `magpie/...`。
+模型 id 可以带 `/`（Magpie 的 id 是 `provider/model`，如 `auto/deepseek-v4.1-flash`、`trae-cn/minimax-m4`），带来源写成 `来源/模型 id`。
 Windows 上跑的方式见「运行 → Windows」。
 
 ### 回复结构与 `max_tokens`
@@ -43,20 +43,21 @@ Windows 上跑的方式见「运行 → Windows」。
 
 ### 凭证：在应用里「设置 → 模型」填
 
-打开小黑，在「设置 → 模型 → 模型来源」里填通用 API 的地址和 API Key，保存后会从 `{地址}/models` 拉可用模型，勾选要用的那些。
-接口是 **OpenAI 兼容协议**（DeepSeek 官方、OpenRouter、中转站、本地 vllm 都行），地址是 OpenAI SDK 的 baseURL，一般以 `/v1` 结尾（只填域名时会自动补 `/v1`）。
-存在 `<userData>/model-settings.json`（macOS 是 `~/Library/Application Support/小黑/`，Windows 是 `%APPDATA%\小黑\`，权限 600），
-**key 只在运行时读，不写进代码、不提交**。默认地址在 `src/model-config.ts`（`http://127.0.0.1:3425/v1`，本机 Magpie 网关，任意 key 都收，如 `magpie-xiaohei`）。
+打开小黑，在「设置 → 模型 → 模型供应商」里选供应商卡片填地址和 API Key。内置预设只有地址和 Key 能改；自定义来源还能改名称和三种接口协议之一。
+保存后会按协议拉模型列表（OpenAI 系走 `/models`，Claude 走 `/v1/models`，Gemini 走 Google 原生模型接口），勾选要用的那些。
+存在 `<userData>/model-settings.json`（macOS 是 `~/Library/Application Support/小黑/`，Windows 是 `%APPDATA%\小黑\`，权限 600，v3 格式，旧 v2 自动迁移），
+**key 只在运行时读，不写进代码、不提交**。预设表和默认值在 `src/model-providers.ts`；预置的 Magpie 自定义来源默认地址 `http://127.0.0.1:3425/v1`，任意 key 都收（如 `magpie-xiaohei`）。
 
 命令行入口（`npm run agent` / `npm run ping` / `npm run desktop:web`）读的是同一份设置（`scripts/settings-env.ts`），不需要另外配 `.env`。
 想临时换 key、模型或档位，在 shell 里设环境变量——设置里没填的项才用它们：
 
 | 环境变量 | 说明 |
 | --- | --- |
-| `XIAOHEI_BASE_URL` | 接口地址（OpenAI SDK 的 baseURL），默认 `http://127.0.0.1:3425/v1` |
-| `XIAOHEI_API_KEY` | 接口的 API Key |
-| `XIAOHEI_MODEL` | 默认模型，写成「来源/模型 id」，如 `api/auto/deepseek-v4.1-flash`、`api/trae-cn/minimax-m4`。不带来源当作 `api/` |
-| `XIAOHEI_QUICK_MODEL` / `XIAOHEI_TITLE_MODEL` / `XIAOHEI_REVIEW_MODEL` / `XIAOHEI_MEMORY_MODEL` / `XIAOHEI_DREAM_MODEL` | 划词、起标题、审命令、抽记忆、夜里整理各用哪个模型，默认都是 `api/auto/deepseek-v4.1-flash` |
+| `XIAOHEI_PROVIDERS` | 全部来源的连接表（JSON：`{ "<来源 id>": { api, name, baseUrl, apiKey } }`），桌面端和命令行设置自动生成；没这张表时退回下面两个旧环境变量拼出 `magpie` |
+| `XIAOHEI_BASE_URL` | 旧版兼容：Magpie 来源的地址（OpenAI SDK 的 baseURL），默认 `http://127.0.0.1:3425/v1` |
+| `XIAOHEI_API_KEY` | 旧版兼容：Magpie 来源的 API Key |
+| `XIAOHEI_MODEL` | 默认模型，写成「来源/模型 id」，如 `magpie/auto/deepseek-v4.1-flash`、`anthropic/claude-opus-5-5`、`custom-1/gpt-6.2-sol`。不带来源当作 `magpie/`，旧 `api/` 别名归一成 `magpie/` |
+| `XIAOHEI_QUICK_MODEL` / `XIAOHEI_TITLE_MODEL` / `XIAOHEI_REVIEW_MODEL` / `XIAOHEI_MEMORY_MODEL` / `XIAOHEI_DREAM_MODEL` | 划词、起标题、审命令、抽记忆、夜里整理各用哪个模型，默认都是 `magpie/auto/deepseek-v4.1-flash` |
 | `XIAOHEI_MAX_TOKENS` | 单次回复上限，默认 `32000`，见「回复结构与 `max_tokens`」 |
 | `XIAOHEI_CONTEXT_LIMIT` | 可选：全局上下文上限（token 数），留空或 `0` = 不限。表里没这个模型时用它兜底，命令行入口也用它。见「上下文窗口与压缩」 |
 | `XIAOHEI_CONTEXT_LIMITS` | 每个模型记住的上下文上限，JSON：{"来源/模型 id": token 数}。桌面端输入框旁的「上下文」下拉写的就是这张表；`0` = 不限 |
@@ -337,7 +338,7 @@ npm run typecheck                 # 主进程 / Host 和渲染进程两套 tscon
 
 ### 桌面端
 
-- 模型配置在应用内「设置」里填：通用 API 的地址和 API Key（默认 DeepSeek 官方），勾选可用模型，会话模型、划词模型、单次回复上限。输入框右下角的下拉只列勾选的模型，换了下一次提问生效。存在 `~/Library/Application Support/小黑/model-settings.json`（Windows 是 `%APPDATA%\小黑\model-settings.json`），API Key 也在这个文件里（权限 600，小黑自己的工具读写这个目录都要确认），不发给渲染进程，按需注入 Agent Host 的 `XIAOHEI_*` 环境变量；改完推给 Host，下一次请求生效，不用重启。打包版不读环境变量；开发模式下设置里没填的项沿用 shell 的环境变量。
+- 模型配置在应用内「设置」里填：多供应商卡片（9 个厂商预设 + 自定义来源，预置的 Magpie 自定义来源可改可删），勾选可用模型，会话模型、划词模型、单次回复上限。模型下拉按供应商分组。存在 `~/Library/Application Support/小黑/model-settings.json`（Windows 是 `%APPDATA%\小黑\model-settings.json`），API Key 也在这个文件里（权限 600，小黑自己的工具读写这个目录都要确认），不发给渲染进程，按需经 `XIAOHEI_PROVIDERS` 注入 Agent Host；改完推给 Host，下一次请求生效，不用重启。打包版不读环境变量；开发模式下设置里没填的项沿用 shell 的环境变量。
 - 运行中：输入框可以继续打字、贴图。Enter 发出的是插话，小黑在当前这步工具结束后看到；⌥ Enter 是「做完再发」，排在输入框上方，这一轮正常做完后依次当新的一问发出去。停止或失败时排队的不自动发，等你点「发送」；没来得及送到的插话（被停掉、或者赶在这一轮收尾之后）会挪进排队。排队只存在内存里。可以切去看别的会话、新建会话。不同会话可以同时跑，最多 6 个（每个运行占一条流式连接；主进程对本机 Host 解除了 Chromium「同一主机最多 6 条连接」的上限，确认、插话、停止不会被流式连接挡住）；侧栏行尾绿点是在跑，琥珀色点是在等你确认。同一个会话同一时间只跑一个任务。浏览器卡片按会话各一张，并行的任务各看各的网页；但同一个仓库里仍会改到同一份文件，彼此看不到对方在做什么。需要确认、跑完、失败时，窗口不在前台会发系统通知。
 - 运行和连接分开（2026-12-10）：一问还是一条 `POST /api/sessions/:id/chat` 的 SSE，但运行挂在 Host 上，连接断了（刷新页面、关窗口、锁屏、换网络）运行照跑，不再自动标成中断。每个运行的事件带序号存在 Host 内存里（[`src/desktop/run-stream.ts`](src/desktop/run-stream.ts)），界面用 `GET /api/runs/:runId/events?after=<序号>`（也认标准的 `Last-Event-ID` 头）按序号接回：先补发积压（帧上带 `event: backlog`），再收新事件，运行收尾时流结束；服务端每 15 秒发一条心跳注释帧保活。日志里已经收尾的消息的逐字增量会被丢掉（`message.completed` 带着完整正文和思考，界面以它为准），补发出来的时间线和一路看下来的一致，日志因此不随输出变长而涨。运行收尾后日志再留 2 分钟，之后接回返回 404。`GET /api/sessions` 给正在跑的会话附上 `activeRun`（不落盘）：渲染进程启动时据此接管，先读落盘的对话，再从头补发这一轮的事件（按 id 覆盖，不会重复），补发的积压不弹通知也不让 Dock 跳。渲染进程里的 [`run-events.ts`](desktop/renderer/src/run-events.ts) 管断线重连：等 0.5 秒起倍增、最多 3 秒再试，连续 90 秒连不上就报错；45 秒没收到任何字节（含心跳）当连接已死，主动断开重连；重连时 404 说明 Host 里已经没有这个运行，界面按落盘的会话重新读一遍并提示。没有人看着的运行遇到确认会一直等，直到有人批、停止，或应用退出，现在没有超时。
 - 调用 skill：输入框里打 `/`（开头或句中，要在空白后面）弹出这个空间能用的 skill（`~/.agents/skills` 里的，含标了 `disable-model-invocation` 的；每次弹出现读，刚装的不用重启），接着打字按名字筛、名字对不上时按说明筛，↑↓ 选、Tab / Enter 补全、Esc 收起。选中的 `/名字` 就留在原来的位置，前后写的字一个不挪，输入框里给它垫一层淡绿底色标出来；skill 只在消息开头才展开，所以发送前才把它挪到开头、原来那句话当参数。发出 `/名字 要说的话` 后，Host 换成 pi 的 `/skill:名字`，由 pi 把 SKILL.md 正文展开进这条消息；插话里也能用。气泡、会话标题和记忆整理只看到 `/名字` 和后面那句话，正文不当成用户说的话。自由对话里也能调，跑命令的 skill（lark-cli 之类）也行，只是命令在空的 scratch 目录里跑，要碰哪个仓库的文件得写绝对路径。
@@ -356,7 +357,7 @@ npm run typecheck                 # 主进程 / Host 和渲染进程两套 tscon
 - 开机启动：设置 →「通用」→「开机启动」开关，**默认打开**（`agent-data/ui-prefs.json` 里的 `launchAtLogin`，没存过按 `true` 算）。主进程每次启动按这个偏好调 `app.setLoginItemSettings` 重写系统登录项：Windows 写到当前用户的 `Run` 键，打包后指向 `Xiaohei.exe`；开发模式下 `process.execPath` 是 Electron，所以带上项目目录当参数（等于 `electron <项目目录>`）。关掉后马上从登录项移除，下次启动也不会再自动打开。Linux 上不支持，开关灰掉。
 - 桌面端在 `127.0.0.1:8787/api/board` 提供 Agent Board 的只读状态（契约 version 1：最近 20 个会话的标题、状态、当前动作，以及提问数和 token；不含对话正文）。等用户确认工具调用时 `phase` 报 `waiting`（看板显示「等待你」），确认回来后回到 `running`。只绑本机、校验 Host 头；端口被占时只打一行警告，不影响小黑。端口可用 `XIAOHEI_BOARD_PORT` 改。计数存在 `agent-data/board-usage.json`，删会话不回退；同一份账本里最近 90 天有记录的日子以 `days: [{ day, prompts, tokens, models? }]` 一并给出，看板的历史统计用它；`models` 是当天按模型的拆分 `[{ model, tokens, responses }]`（取回复里的 `responseModel`，没有再用 `model`，和 `tokens` 同一口径，0 token 的失败调用不计）。账本是加这项之前写的，第一次启动会按现存的会话文件补一次旧日子的模型，已删除的会话补不回来，那几天只有合计、没有 `models`。
 - 开发版和打包版共用同一个数据目录（会话、设置都通用），单实例锁也共用，同一时间只能开一个。
-- 应用内更新（设置 → 关于）：点「检查更新」会 `git fetch` 本地仓库（打包版默认 `~/Code/testCode/xiaohei-agent2`，路径可以在关于页改；开发模式默认启动目录），显示落后远端几个提交、列出新提交，以及工作区有没有没提交的改动。点「更新并重启」先确认工作区干净，再 `git pull --ff-only` → 依赖有变化（或没有 `node_modules`）时 `npm install` → `npm run desktop:build` → `npm run desktop:pack:app -- --no-install`，拉取 / 依赖 / 构建 / 打包几步的进度实时显示；准备完成后主进程以 detached 方式启动 `scripts/install-update.mjs` 并自己退出。Windows 上打包产物自动写到 `release/update-app/小黑-win32-<arch>/`（不碰可能正在运行的安装目录），脚本等小黑退出后把它复制到当前运行目录（`Xiaohei.exe` 所在处，先确认里面确实是 `Xiaohei.exe`）并重新打开新版本；macOS 上替换 `/Applications/小黑.app`（先核对 CFBundleIdentifier）再 `open` 重启。已经是最新代码时按钮是「重新打包并重启」，自己改完 push 完不用回终端也能装。更新会打断正在跑的任务。上次更新结果写进 userData 的 `app-update.json`（失败原因也记），命令输出在 `app-update.log`。打包版启动时 PATH 里未必有 nvm/Homebrew 的 node，会按 PATH、nvm（Windows 上：PATH、`Program Files\nodejs`、Volta）、Homebrew、登录 shell 的顺序自己找 node/npm；开发模式只能检查不能安装；仓库里没有 `desktop:build` / `desktop:pack:app` 脚本时拒绝构建，免得 `npm run` 往上找到别处的 package.json。
+- 应用内更新（设置 → 关于）：点「检查更新」会 `git fetch` 本地仓库（打包版默认 `~/Code/testCode/xiaohei-agent2`，路径可以在关于页改；开发模式默认启动目录），显示落后远端几个提交、列出新提交，以及有没有未提交的改动。点「更新并重启」时，本地没提交的改动会先 `git stash`（含未跟踪文件）暂存，`git pull --ff-only` 拉完再 `git stash pop` 恢复——本地改了东西也能直接更新，打包时自己的改动也在；恢复时和上游冲突会停下来（不继续构建、stash 留着），列冲突文件让去终端解决；拉取失败也会把 stash 放回去。之后依赖有变化（含本地未提交的 `package.json` / lock 改动，或没有 `node_modules`）时 `npm install` → `npm run desktop:build` → `npm run desktop:pack:app -- --no-install`，暂存 / 拉取 / 恢复 / 依赖 / 构建 / 打包几步的进度实时显示；准备完成后主进程以 detached 方式启动 `scripts/install-update.mjs` 并自己退出。Windows 上打包产物自动写到 `release/update-app/小黑-win32-<arch>/`（不碰可能正在运行的安装目录），脚本等小黑退出后把它复制到当前运行目录（`Xiaohei.exe` 所在处，先确认里面确实是 `Xiaohei.exe`）并重新打开新版本；macOS 上替换 `/Applications/小黑.app`（先核对 CFBundleIdentifier）再 `open` 重启。已经是最新代码时按钮是「重新打包并重启」，自己改完 push 完不用回终端也能装；本地有未推送提交且远端有新提交（分叉）时按钮变成「变基并更新」：`--ff-only` 拉不动就 `git pull --rebase` 把本地提交重放到远端最新提交后面（会重写这些提交的哈希）；变基冲突时 rebase 停在中途，未提交的改动留在 stash 里，提示去终端 `git rebase --continue` / `git rebase --abort` 收尾。更新会打断正在跑的任务。上次更新结果写进 userData 的 `app-update.json`（失败原因也记），命令输出在 `app-update.log`。打包版启动时 PATH 里未必有 nvm/Homebrew 的 node，会按 PATH、nvm（Windows 上：PATH、`Program Files\nodejs`、Volta）、Homebrew、登录 shell 的顺序自己找 node/npm；开发模式只能检查不能安装；仓库里没有 `desktop:build` / `desktop:pack:app` 脚本时拒绝构建，免得 `npm run` 往上找到别处的 package.json。
 - 签名：先跑一次 `npm run desktop:cert`，在登录钥匙串里建自签名证书「Xiaohei Local Signing」，之后打包都用它签。designated requirement 是「identifier + 证书哈希」，重新打包不变，辅助功能授权能保留。钥匙串保留不了：没有 Apple 团队 ID 的程序，钥匙串的分区名单按 cdhash 记，每次打包都要输一次登录密码，所以 API Key 不放钥匙串，旧版加密的 Key 启动时自动迁成明文（最后弹一次）。没有证书时退回 ad-hoc，requirement 是 cdhash，每次打包都变：系统设置里「小黑」的开关看着是开的，实际属于旧版本，划词会一直停在「等待授权」，要选中它点 − 删掉再重新授权（或 `tccutil reset Accessibility local.xiaohei.desktop`）。
 - 浏览器在对话里：`browser_open` 在半路插一张卡片，宽度跟着消息列走、高 420px（窄窗口 320px），AI 反复导航就更新同一张，这一轮跑完收成一行摘要（地址、标题、做过的操作），点「重新打开」再显示。侧边栏「浏览器」按钮和 `browser_open` 一样，会话里还没有卡片时先插一张空卡片再加载 DeepSeek。页面是渲染进程的 `<webview>`，但统一挂在 App 顶层的 `BrowserDock` 里、用固定定位盖在卡片上报的位置上——会话切到后台、卡片滚出视口时只是把页面挪到屏幕外，AI 还能继续点，并行会话的浏览器工具不会互相串台（`webpreferences` 里关掉 `backgroundThrottling`，否则后台页面会被 Chromium 降频到点不动）。会话 id 写在 webview 初始 src 的 `#xiaohei-browser=` 里，主进程靠它把 webContents 对到会话上；`browser:register` 只接受主窗口里 `getType() === 'webview'` 的页面，`will-attach-webview` 里清掉 preload、关掉 nodeIntegration。登录态存在 `persist:browser` 分区，UA 换成干净的 Chrome UA——DeepSeek 会按 UA 里的 `Electron/45.x` 标识弹「使用环境异常」并拦住登录（已实测：换 UA 后弹窗消失）。agent 侧 6 个工具 `browser_open` / `browser_navigate` / `browser_snapshot` / `browser_click` / `browser_type` / `browser_wait_for`，Host 通过 UtilityProcess 消息通道转给主进程执行，消息里带 `sessionId`。
 

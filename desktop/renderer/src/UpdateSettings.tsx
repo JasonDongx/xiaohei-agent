@@ -21,13 +21,15 @@ type Step = {
   error?: string;
 };
 
-/** 更新过程的阶段顺序，步骤列表按这个排。 */
-const PHASES: readonly AppUpdatePhase[] = ['pull', 'deps', 'build', 'pack', 'install'];
+/** 更新过程的阶段顺序，步骤列表按这个排。stash / restore 只在有未提交改动时出现。 */
+const PHASES: readonly AppUpdatePhase[] = ['stash', 'pull', 'restore', 'deps', 'build', 'pack', 'install'];
 const PHASE_LABEL: Record<AppUpdatePhase, string> = {
+  stash: '暂存本地改动',
   pull: '拉取最新代码',
+  restore: '恢复本地改动',
   deps: '安装依赖',
   build: '构建',
-  pack: '打包',
+  pack: '打包并签名',
   install: '替换安装包并重启',
 };
 const STEP_ICON: Record<AppUpdateProgress['state'], IconName> = {
@@ -93,14 +95,9 @@ export function UpdateSettings({ buildInfo }: UpdateSettingsProps) {
   const busy = checking || preparing || installing;
   const repoChanged = Boolean(view && repoDraft.trim() !== view.repoPath);
   const hasUpdate = Boolean(check && check.behind > 0);
-  // 已是最新也可以重新打包（主人自己改完 push 完就靠这个把新代码装上去）；脏工作区和分叉的不行。
-  const canBuild = Boolean(
-    view?.packaged &&
-      check &&
-      !check.dirty &&
-      !(check.ahead > 0 && check.behind > 0) &&
-      !busy,
-  );
+  const diverged = Boolean(check && check.ahead > 0 && check.behind > 0);
+  // 已是最新也可以重新打包；本地未提交的改动会自动 stash、分叉的提交会自动变基，都不拦。
+  const canBuild = Boolean(view?.packaged && check && !busy);
 
   async function saveRepo() {
     if (!bridge) return;
@@ -164,7 +161,7 @@ export function UpdateSettings({ buildInfo }: UpdateSettingsProps) {
     <>
       <SettingsBlock
         title="应用更新"
-        hint="从本地仓库拉最新代码，重新构建并打包；替换安装包后自动重启。更新会打断正在跑的任务。"
+        hint="从本地仓库拉最新代码，重新构建并打包；替换安装包后自动重启。本地未提交的改动会先暂存、拉完再恢复，已提交没推送的提交会自动变基到远端后面，都不会丢。更新会打断正在跑的任务。"
         aside={
           <button
             type="button"
@@ -234,7 +231,15 @@ export function UpdateSettings({ buildInfo }: UpdateSettingsProps) {
                   disabled={!canBuild}
                   onClick={() => void updateAndRestart()}
                 >
-                  {preparing ? '更新中…' : installing ? '正在重启…' : hasUpdate ? '更新并重启' : '重新打包并重启'}
+                  {preparing
+                    ? '更新中…'
+                    : installing
+                      ? '正在重启…'
+                      : diverged
+                        ? '变基并更新'
+                        : hasUpdate
+                          ? '更新并重启'
+                          : '重新打包并重启'}
                 </button>
               ) : null}
             </div>
@@ -345,10 +350,14 @@ function stuckReason(view: AppUpdateView | null, check: AppUpdateCheck | null): 
   const parts: string[] = [];
   if (!view?.packaged) parts.push('开发模式不走安装包更新：直接用 npm run desktop 或 npm run desktop:pack。');
   if (check.dirty) {
-    parts.push(`仓库还有 ${check.dirtyFiles} 个文件没提交，更新前先提交或暂存，不然会把没写完的代码一起打进去。`);
+    parts.push(
+      `本地有 ${check.dirtyFiles} 个文件未提交：更新时会先自动 git stash，拉完再恢复，并和上游改动一起打包；冲突会停下来提示。`,
+    );
   }
   if (check.ahead > 0 && check.behind > 0) {
-    parts.push(`先在终端把本地的 ${check.ahead} 个提交 rebase 或 merge 到 ${check.upstream} 上，再回来更新。`);
+    parts.push(
+      `本地有 ${check.ahead} 个未推送的提交：更新时会先变基到 ${check.upstream} 后面再打包（会重写这些本地提交的哈希）；冲突会停下来提示。`,
+    );
   }
   return parts.join(' ');
 }

@@ -420,46 +420,124 @@ export class AppUpdateService {
     };
     try {
       const { repo } = await this.repoOrThrow();
-      const dirtyFiles = (await this.git(repo, ['status', '--porcelain'])).split('\n').filter((line) => line.trim())
-        .length;
-      if (dirtyFiles > 0) {
-        throw new Error(`仓库里还有 ${dirtyFiles} 个文件没提交，先提交或暂存再更新，免得把没写完的代码打进去`);
-      }
       // npm run 会往上找最近一份 package.json，仓库不对的话连 pull 都不该动它。
       const scriptsBefore = await packageScripts(path.join(repo, 'package.json'));
       if (!scriptsBefore.includes('desktop:build')) {
         throw new Error(`这个仓库不像小黑：${path.join(repo, 'package.json')} 里没有 desktop:build 脚本`);
       }
+
+      const statusBefore = await this.git(repo, ['status', '--porcelain']);
+      const dirtyFiles = statusBefore.split('\n').filter((line) => line.trim()).length;
+      // 本地没提交的 package.json / lock 改动也要装依赖（stash 恢复后工作区才有）。
+      const localDepsChanged =
+        dirtyFiles > 0 &&
+        (await this.git(repo, ['status', '--porcelain', '--', 'package.json', 'package-lock.json'])).trim() !== '';
+      const branch = (await this.git(repo, ['rev-parse', '--abbrev-ref', 'HEAD'])).trim();
+      if (!branch || branch === 'HEAD') throw new Error('仓库现在是游离 HEAD 状态，先切到一个分支再更新');
+      const upstream = await this.upstreamOf(repo, branch);
       const previousHead = (await this.git(repo, ['rev-parse', 'HEAD'])).trim();
 
+      // 本地有未提交的改动不拦着更新：先暂存（stash）起来，拉完再放回去，
+      // 开源用户本地改了点东西也能直接点更新，打包时自己的改动也在。
+      let stashed = false;
+      if (dirtyFiles > 0) {
+        report({ phase: 'stash', state: 'running', detail: `${dirtyFiles} 个未提交的改动` });
+        const stashBefore = await this.gitOptional(repo, ['rev-parse', '-q', '--verify', 'refs/stash']);
+        try {
+          await this.git(
+            repo,
+            ['stash', 'push', '--include-untracked', '-m', `xiaohei-update ${this.now().toISOString()}`],
+            60_000,
+          );
+        } catch (error) {
+          report({ phase: 'stash', state: 'failed', error: errorText(error) });
+          throw new Error(`暂存本地改动失败：${errorText(error)}`);
+        }
+        const stashAfter = await this.gitOptional(repo, ['rev-parse', '-q', '--verify', 'refs/stash']);
+        // 真是我们刚存的那条才弹：没有东西可暂存时 stash 不会新建，别把用户之前的 stash 弹了。
+        stashed = stashAfter !== undefined && stashAfter !== stashBefore;
+        report(
+          stashed
+            ? { phase: 'stash', state: 'done' }
+            : { phase: 'stash', state: 'skipped', detail: '没有可以暂存的改动' },
+        );
+      }
+
+      // 先按最保守的 --ff-only 拉；拉不动且确实是本地提交和远端分叉，就把本地提交变基到远端后面再拉。
+      let rebasedAhead = 0;
       report({ phase: 'pull', state: 'running' });
       try {
         await this.git(repo, ['pull', '--ff-only'], 60_000);
-      } catch (error) {
-        report({ phase: 'pull', state: 'failed', error: errorText(error) });
-        throw new Error(`拉取最新代码失败：${errorText(error)}`);
+      } catch (ffError) {
+        let ahead = 0;
+        let behind = 0;
+        try {
+          const counts = await this.git(repo, ['rev-list', '--left-right', '--count', 'HEAD...@{u}']);
+          ({ ahead, behind } = parseAheadBehind(counts));
+        } catch {
+          // 算不出领先落后就按普通拉取失败处理
+        }
+        if (!(ahead > 0 && behind > 0)) {
+          report({ phase: 'pull', state: 'failed', error: errorText(ffError) });
+          // 拉取失败也要把本地改动放回去，别让工作区空着。
+          if (stashed) {
+            await this.restoreStash(repo, report, '拉取失败，本地改动已恢复').catch(() => undefined);
+          }
+          throw new Error(`拉取最新代码失败：${errorText(ffError)}`);
+        }
+        report({
+          phase: 'pull',
+          state: 'running',
+          detail: `把本地 ${ahead} 个提交变基到 ${upstream} 后面`,
+        });
+        try {
+          await this.git(repo, ['pull', '--rebase'], 120_000);
+        } catch (rebaseError) {
+          report({ phase: 'pull', state: 'failed', error: errorText(rebaseError) });
+          if (await this.inRebase(repo)) {
+            // rebase 停在中途时不能动 stash，留给用户解决完再手动 pop。
+            const conflicts = await this.conflictFiles(repo);
+            throw new Error(rebaseConflictMessage(conflicts, stashed));
+          }
+          if (stashed) {
+            await this.restoreStash(repo, report, '拉取失败，本地改动已恢复').catch(() => undefined);
+          }
+          throw new Error(`拉取最新代码失败：${errorText(rebaseError)}`);
+        }
+        rebasedAhead = ahead;
       }
       const fullCommit = (await this.git(repo, ['rev-parse', 'HEAD'])).trim();
-      const pulled =
+      const moved =
         Number.parseInt((await this.git(repo, ['rev-list', '--count', `${previousHead}..${fullCommit}`])).trim(), 10) ||
         0;
+      // rebase 后 previousHead..fullCommit 会把重放的本地提交也算进去，减掉才是真正拉来的远端提交数。
+      const pulled = Math.max(0, moved - rebasedAhead);
       report({
         phase: 'pull',
         state: 'done',
-        detail: pulled > 0 ? `拉取了 ${pulled} 个提交` : '已经是最新代码',
+        detail:
+          rebasedAhead > 0
+            ? `拉取了 ${pulled} 个提交，本地 ${rebasedAhead} 个提交已变基`
+            : pulled > 0
+              ? `拉取了 ${pulled} 个提交`
+              : '已经是最新代码',
       });
       const scripts = await packageScripts(path.join(repo, 'package.json'));
       if (!scripts.includes('desktop:build') || !scripts.includes('desktop:pack:app')) {
+        if (stashed) await this.restoreStash(repo, report).catch(() => undefined);
         throw new Error(
           `拉下来的代码里没有 desktop:build 和 desktop:pack:app 脚本（${path.join(repo, 'package.json')}），先确认仓库对不对`,
         );
       }
 
+      if (stashed) await this.restoreStash(repo, report);
+
       const changedFiles =
         pulled > 0
           ? (await this.git(repo, ['diff', '--name-only', `${previousHead}..${fullCommit}`])).split('\n').filter(Boolean)
           : [];
-      const depsChanged = changedFiles.some((file) => file === 'package.json' || file === 'package-lock.json');
+      const depsChanged =
+        localDepsChanged || changedFiles.some((file) => file === 'package.json' || file === 'package-lock.json');
       const hasModules = await stat(path.join(repo, 'node_modules')).then(
         (info) => info.isDirectory(),
         () => false,
@@ -468,7 +546,15 @@ export class AppUpdateService {
       const env = nodeToolsEnv(tools);
 
       if (depsChanged || !hasModules) {
-        report({ phase: 'deps', state: 'running', detail: depsChanged ? '依赖有变化' : '还没有 node_modules' });
+        report({
+          phase: 'deps',
+          state: 'running',
+          detail: depsChanged
+            ? localDepsChanged
+              ? '本地 package.json 有改动'
+              : '依赖有变化'
+            : '还没有 node_modules',
+        });
         try {
           await this.runLogged(tools.npm, ['install', '--no-audit', '--no-fund'], {
             cwd: repo,
@@ -565,6 +651,51 @@ export class AppUpdateService {
     const inspected = await inspectRepo(input);
     if ('error' in inspected) throw new Error(inspected.error);
     return { repo: inspected.repoPath, stored };
+  }
+
+  /** 把刚才暂存的本地改动放回去。冲突时保留 stash、告诉用户去终端解决，并停下这次更新。 */
+  private async restoreStash(
+    repo: string,
+    report: (progress: AppUpdateProgress) => void,
+    doneDetail = '本地改动已恢复',
+  ): Promise<void> {
+    report({ phase: 'restore', state: 'running' });
+    try {
+      await this.git(repo, ['stash', 'pop'], 60_000);
+      report({ phase: 'restore', state: 'done', detail: doneDetail });
+    } catch (error) {
+      const conflicts = await this.conflictFiles(repo);
+      const where = conflicts.length > 0 ? `冲突文件：${conflicts.join('、')}` : errorText(error);
+      report({ phase: 'restore', state: 'failed', error: where });
+      throw new Error(
+        `本地改动和上游更新冲突了（${where}）。上游代码已经拉下来，本地改动在 git stash 里还留着一份；` +
+          '去终端把冲突解决掉（git status 会列出来），再回来点更新。',
+      );
+    }
+  }
+
+  private async conflictFiles(repo: string): Promise<string[]> {
+    try {
+      const output = await this.git(repo, ['diff', '--name-only', '--diff-filter=U']);
+      return output
+        .split('\n')
+        .map((line) => line.trim())
+        .filter(Boolean);
+    } catch {
+      return [];
+    }
+  }
+
+  /** git 是不是正停在 rebase 半路（变基冲突了，要用户去终端收尾）。 */
+  private async inRebase(repo: string): Promise<boolean> {
+    try {
+      const gitDir = (await this.git(repo, ['rev-parse', '--absolute-git-dir'])).trim();
+      const rebaseMerge = await stat(path.join(gitDir, 'rebase-merge')).catch(() => undefined);
+      const rebaseApply = await stat(path.join(gitDir, 'rebase-apply')).catch(() => undefined);
+      return Boolean(rebaseMerge || rebaseApply);
+    } catch {
+      return false;
+    }
   }
 
   private async upstreamOf(repo: string, branch: string): Promise<string> {
@@ -722,4 +853,15 @@ function tail(text: string, limit = OUTPUT_LIMIT): string {
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+/** 本地提交变基时冲突了：rebase 停在中途，要用户去终端收尾；未提交的改动还在 stash 里。 */
+function rebaseConflictMessage(conflicts: string[], stashed: boolean): string {
+  const where = conflicts.length > 0 ? `冲突文件：${conflicts.join('、')}` : 'git status 会列出冲突文件';
+  return (
+    `本地提交和上游更新冲突了，git rebase 停在中途（${where}）。` +
+    '去终端解决冲突后运行 git rebase --continue，或者运行 git rebase --abort 回到更新前；' +
+    (stashed ? '你未提交的改动还在 git stash 里，处理完 rebase 后记得 git stash pop。' : '') +
+    '处理完再回来点更新。'
+  );
 }

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
@@ -44,6 +44,7 @@ async function makeRepos(): Promise<{ root: string; remote: string; seed: string
   await git(seed, 'config', 'user.email', 'test@example.com');
   await git(seed, 'remote', 'add', 'origin', remote);
   await writeFile(path.join(seed, 'README.md'), 'first\n');
+  await writeFile(path.join(seed, '.gitignore'), 'node_modules/\ndist/\nrelease/\n');
   await writeFile(
     path.join(seed, 'package.json'),
     `${JSON.stringify({ name: 'xiaohei-test', version: '0.0.0', scripts: { 'desktop:build': 'echo build', 'desktop:pack:app': 'echo pack' } })}\n`,
@@ -58,12 +59,26 @@ async function makeRepos(): Promise<{ root: string; remote: string; seed: string
   });
   await git(local, 'config', 'user.name', 'test');
   await git(local, 'config', 'user.email', 'test@example.com');
-  // 已经装过依赖的仓库，不主动改 package.json 时不该跑 npm install
+  // 已经装过依赖的仓库（node_modules 被 .gitignore 忽略，stash -u 不会动它）
   await mkdir(path.join(local, 'node_modules'));
+  await writeFile(path.join(local, 'node_modules', '.keep'), '');
   return { root, remote, seed, local };
 }
 
 const FAKE_TOOLS: NodeTools = { binDir: '/usr/bin', node: '/usr/bin/true', npm: '/usr/bin/npm' };
+
+/** 清理临时目录：git 的后台钩子偶尔还往里写，删不掉就重试几次。 */
+async function cleanup(dir: string): Promise<void> {
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    try {
+      await rm(dir, { recursive: true, force: true });
+      return;
+    } catch (error) {
+      if (attempt === 4) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 120));
+    }
+  }
+}
 
 function fakeRunner(npmCalls: string[][], builtApp: string): RunCommand {
   return async (command, args, options): Promise<RunResult> => {
@@ -103,7 +118,7 @@ describe('app-update 解析', () => {
       }
       await mkdir(path.join(home, '.nvm', 'alias'), { recursive: true });
       await writeFile(path.join(home, '.nvm', 'alias', 'default'), '24\n');
-      const dirs = candidateNodeBinDirs({ PATH: '/usr/bin:/bin' }, home, 'linux');
+      const dirs = candidateNodeBinDirs({ PATH: '/usr/bin:/bin' }, home);
       assert.deepEqual(dirs.slice(0, 5), [
         '/usr/bin',
         '/bin',
@@ -156,7 +171,6 @@ describe('app-update 解析', () => {
         env: { PATH: `${onlyNode}${path.delimiter}${both}`, SHELL: '' },
         home: root,
         shellFallback: false,
-        platform: 'linux',
       });
       assert.deepEqual(found, { binDir: both, node: path.join(both, 'node'), npm: path.join(both, 'npm') });
       const env = nodeToolsEnv(found, { PATH: '/usr/bin' });
@@ -169,7 +183,7 @@ describe('app-update 解析', () => {
 });
 
 describe('AppUpdateService', () => {
-  it('检查落后提交、脏工作区拒绝更新、停手后拉取并构建打包', async () => {
+  it('检查落后提交，脏工作区自动 stash 后拉取构建并恢复', async () => {
     const repos = await makeRepos();
     const userData = await mkdtemp(path.join(tmpdir(), 'xiaohei-userdata-'));
     const builtApp = await mkdtemp(path.join(tmpdir(), 'xiaohei-built-'));
@@ -209,18 +223,12 @@ describe('AppUpdateService', () => {
       assert.equal(checked.commits[0]?.subject, '加一个新功能');
       assert.equal(checked.dirty, false);
 
-      // 工作区有没提交的文件：检查能看出来，更新会被拒绝，并留下失败记录
+      // 工作区有没提交的文件：检查能看出来，更新不拦住，先自动 stash、拉完再恢复
       await writeFile(path.join(repos.local, 'scratch.txt'), 'wip\n');
       const dirty = await service.check();
       assert.equal(dirty.dirty, true);
       assert.equal(dirty.dirtyFiles, 1);
-      await assert.rejects(service.prepare(() => undefined), /还有 1 个文件没提交/);
-      const afterFail = await service.view();
-      assert.equal(afterFail.lastUpdate?.status, 'failed');
-      assert.match(afterFail.lastUpdate?.message ?? '', /没提交/);
-      await rm(path.join(repos.local, 'scratch.txt'));
 
-      // 再准备：拉代码、跳过依赖、构建、打包
       const progress: AppUpdateProgress[] = [];
       const prepared = await service.prepare((event) => progress.push(event));
       assert.equal(prepared.pulled, 1);
@@ -228,22 +236,244 @@ describe('AppUpdateService', () => {
       assert.equal(prepared.commit.length, 7);
       assert.deepEqual(
         progress.map((event) => `${event.phase}:${event.state}`),
-        ['pull:running', 'pull:done', 'deps:skipped', 'build:running', 'build:done', 'pack:running', 'pack:done'],
+        [
+          'stash:running',
+          'stash:done',
+          'pull:running',
+          'pull:done',
+          'restore:running',
+          'restore:done',
+          'deps:skipped',
+          'build:running',
+          'build:done',
+          'pack:running',
+          'pack:done',
+        ],
       );
       assert.deepEqual(npmCalls, [
         ['run', 'desktop:build'],
         ['run', 'desktop:pack:app', '--', '--no-install'],
       ]);
-      // 本地确实拉到了那个提交
+      // 本地确实拉到了那个提交，未提交的新文件也还在
       assert.equal((await git(repos.local, 'rev-parse', '--short', 'HEAD')).trim(), prepared.commit);
+      assert.equal(await readFile(path.join(repos.local, 'scratch.txt'), 'utf8'), 'wip\n');
+      assert.equal((await git(repos.local, 'stash', 'list')).trim(), '');
 
       // 安装前要在仓库里有安装脚本；用 /usr/bin/true 顶替 node，只验证启动成功
       await service.install();
       await assert.rejects(service.install(), /还没有准备好的版本/);
     } finally {
-      await rm(repos.root, { recursive: true, force: true });
-      await rm(userData, { recursive: true, force: true });
-      await rm(builtApp, { recursive: true, force: true });
+      await cleanup(repos.root);
+      await cleanup(userData);
+      await cleanup(builtApp);
+    }
+  });
+
+  it('本地改动和上游冲突：停下并提示，stash 留着，不继续打包', async () => {
+    const repos = await makeRepos();
+    const userData = await mkdtemp(path.join(tmpdir(), 'xiaohei-userdata-'));
+    try {
+      const npmCalls: string[][] = [];
+      const service = new AppUpdateService({
+        userDataDir: userData,
+        packaged: true,
+        defaultRepoPath: repos.local,
+        run: fakeRunner(npmCalls, '/tmp/never'),
+        nodeTools: async () => FAKE_TOOLS,
+      });
+      await writeFile(path.join(repos.local, 'README.md'), 'local edit\n');
+      await writeFile(path.join(repos.seed, 'README.md'), 'upstream edit\n');
+      await git(repos.seed, 'add', '.');
+      await git(repos.seed, 'commit', '-m', '上游也改了 README');
+      await git(repos.seed, 'push', 'origin', 'main');
+
+      const progress: AppUpdateProgress[] = [];
+      await assert.rejects(service.prepare((event) => progress.push(event)), /本地改动和上游更新冲突/);
+      assert.deepEqual(
+        progress.map((event) => `${event.phase}:${event.state}`),
+        ['stash:running', 'stash:done', 'pull:running', 'pull:done', 'restore:running', 'restore:failed'],
+      );
+      assert.ok(progress.some((event) => event.phase === 'restore' && event.error?.includes('README.md')));
+      assert.notEqual((await git(repos.local, 'stash', 'list')).trim(), '');
+      assert.ok((await git(repos.local, 'diff', '--name-only', '--diff-filter=U')).includes('README.md'));
+      const view = await service.view();
+      assert.equal(view.lastUpdate?.status, 'failed');
+      assert.match(view.lastUpdate?.message ?? '', /冲突/);
+      assert.deepEqual(npmCalls, []);
+    } finally {
+      await cleanup(repos.root);
+      await cleanup(userData);
+    }
+  });
+
+  it('本地有未推送提交时自动变基后更新，本地提交和未提交文件都保留', async () => {
+    const repos = await makeRepos();
+    const userData = await mkdtemp(path.join(tmpdir(), 'xiaohei-userdata-'));
+    const builtApp = await mkdtemp(path.join(tmpdir(), 'xiaohei-built-'));
+    try {
+      const npmCalls: string[][] = [];
+      const service = new AppUpdateService({
+        userDataDir: userData,
+        packaged: true,
+        defaultRepoPath: repos.local,
+        run: fakeRunner(npmCalls, builtApp),
+        nodeTools: async () => FAKE_TOOLS,
+      });
+      await writeFile(path.join(repos.local, 'local.txt'), 'ahead\n');
+      await git(repos.local, 'add', '.');
+      await git(repos.local, 'commit', '-m', '本地提交');
+      await writeFile(path.join(repos.seed, 'upstream.txt'), 'behind\n');
+      await git(repos.seed, 'add', '.');
+      await git(repos.seed, 'commit', '-m', '远端提交');
+      await git(repos.seed, 'push', 'origin', 'main');
+      await writeFile(path.join(repos.local, 'wip.txt'), 'wip\n');
+
+      const progress: AppUpdateProgress[] = [];
+      const prepared = await service.prepare((event) => progress.push(event));
+      assert.equal(prepared.pulled, 1);
+      assert.deepEqual(
+        progress.map((event) => `${event.phase}:${event.state}`),
+        [
+          'stash:running',
+          'stash:done',
+          'pull:running',
+          'pull:running',
+          'pull:done',
+          'restore:running',
+          'restore:done',
+          'deps:skipped',
+          'build:running',
+          'build:done',
+          'pack:running',
+          'pack:done',
+        ],
+      );
+      assert.ok(progress.some((event) => event.phase === 'pull' && event.detail?.includes('变基')));
+      const log = await git(repos.local, 'log', '--format=%s');
+      assert.match(log, /本地提交/);
+      assert.match(log, /远端提交/);
+      assert.equal((await git(repos.local, 'rev-parse', '--short', 'HEAD')).trim(), prepared.commit);
+      assert.equal(await readFile(path.join(repos.local, 'local.txt'), 'utf8'), 'ahead\n');
+      assert.equal(await readFile(path.join(repos.local, 'upstream.txt'), 'utf8'), 'behind\n');
+      assert.equal(await readFile(path.join(repos.local, 'wip.txt'), 'utf8'), 'wip\n');
+      assert.equal((await git(repos.local, 'stash', 'list')).trim(), '');
+    } finally {
+      await cleanup(repos.root);
+      await cleanup(userData);
+      await cleanup(builtApp);
+    }
+  });
+
+  it('变基冲突时停在中途，stash 留着，不继续打包', async () => {
+    const repos = await makeRepos();
+    const userData = await mkdtemp(path.join(tmpdir(), 'xiaohei-userdata-'));
+    try {
+      const npmCalls: string[][] = [];
+      const service = new AppUpdateService({
+        userDataDir: userData,
+        packaged: true,
+        defaultRepoPath: repos.local,
+        run: fakeRunner(npmCalls, '/tmp/never'),
+        nodeTools: async () => FAKE_TOOLS,
+      });
+      await writeFile(path.join(repos.local, 'README.md'), 'local conflicted edit\n');
+      await git(repos.local, 'add', '.');
+      await git(repos.local, 'commit', '-m', '本地改 README');
+      await writeFile(path.join(repos.seed, 'README.md'), 'upstream conflicted edit\n');
+      await git(repos.seed, 'add', '.');
+      await git(repos.seed, 'commit', '-m', '远端改 README');
+      await git(repos.seed, 'push', 'origin', 'main');
+      await writeFile(path.join(repos.local, 'wip.txt'), 'wip\n');
+
+      const progress: AppUpdateProgress[] = [];
+      await assert.rejects(service.prepare((event) => progress.push(event)), /git rebase 停在中途/);
+      assert.ok(progress.some((event) => event.phase === 'pull' && event.state === 'failed'));
+      const gitDir = (await git(repos.local, 'rev-parse', '--absolute-git-dir')).trim();
+      const rebasing =
+        (await stat(path.join(gitDir, 'rebase-merge')).then(
+          () => true,
+          () => false,
+        )) ||
+        (await stat(path.join(gitDir, 'rebase-apply')).then(
+          () => true,
+          () => false,
+        ));
+      assert.equal(rebasing, true);
+      assert.notEqual((await git(repos.local, 'stash', 'list')).trim(), '');
+      await assert.rejects(stat(path.join(repos.local, 'wip.txt')));
+      const view = await service.view();
+      assert.equal(view.lastUpdate?.status, 'failed');
+      assert.match(view.lastUpdate?.message ?? '', /git rebase 停在中途/);
+      assert.deepEqual(npmCalls, []);
+    } finally {
+      await cleanup(repos.root);
+      await cleanup(userData);
+    }
+  });
+
+  it('远端拉取失败时把暂存的本地改动放回去', async () => {
+    const repos = await makeRepos();
+    const userData = await mkdtemp(path.join(tmpdir(), 'xiaohei-userdata-'));
+    try {
+      const npmCalls: string[][] = [];
+      const service = new AppUpdateService({
+        userDataDir: userData,
+        packaged: true,
+        defaultRepoPath: repos.local,
+        run: fakeRunner(npmCalls, '/tmp/never'),
+        nodeTools: async () => FAKE_TOOLS,
+      });
+      await writeFile(path.join(repos.local, 'wip.txt'), 'wip\n');
+      await git(repos.local, 'remote', 'set-url', 'origin', path.join(repos.root, 'missing.git'));
+
+      const progress: AppUpdateProgress[] = [];
+      await assert.rejects(service.prepare((event) => progress.push(event)), /拉取最新代码失败/);
+      assert.deepEqual(
+        progress.map((event) => `${event.phase}:${event.state}`),
+        ['stash:running', 'stash:done', 'pull:running', 'pull:failed', 'restore:running', 'restore:done'],
+      );
+      assert.equal(await readFile(path.join(repos.local, 'wip.txt'), 'utf8'), 'wip\n');
+    } finally {
+      await cleanup(repos.root);
+      await cleanup(userData);
+    }
+  });
+
+  it('本地没提交的 package.json 改动也会装依赖', async () => {
+    const repos = await makeRepos();
+    const userData = await mkdtemp(path.join(tmpdir(), 'xiaohei-userdata-'));
+    const builtApp = await mkdtemp(path.join(tmpdir(), 'xiaohei-built-'));
+    try {
+      const npmCalls: string[][] = [];
+      const service = new AppUpdateService({
+        userDataDir: userData,
+        packaged: true,
+        defaultRepoPath: repos.local,
+        run: fakeRunner(npmCalls, builtApp),
+        nodeTools: async () => FAKE_TOOLS,
+      });
+      // 本地改了 package.json（没提交），上游只动了 README
+      await writeFile(
+        path.join(repos.local, 'package.json'),
+        `${JSON.stringify({ name: 'xiaohei-test', version: '0.0.2', scripts: { 'desktop:build': 'echo build', 'desktop:pack:app': 'echo pack' } })}\n`,
+      );
+      await writeFile(path.join(repos.seed, 'README.md'), 'readme\n');
+      await git(repos.seed, 'add', '.');
+      await git(repos.seed, 'commit', '-m', '改 README');
+      await git(repos.seed, 'push', 'origin', 'main');
+
+      const progress: AppUpdateProgress[] = [];
+      await service.prepare((event) => progress.push(event));
+      assert.deepEqual(npmCalls[0], ['install', '--no-audit', '--no-fund']);
+      assert.ok(
+        progress.some((event) => event.phase === 'deps' && event.state === 'running' && event.detail === '本地 package.json 有改动'),
+      );
+      // 本地改动恢复回工作区了
+      assert.match(await readFile(path.join(repos.local, 'package.json'), 'utf8'), /0\.0\.2/);
+    } finally {
+      await cleanup(repos.root);
+      await cleanup(userData);
+      await cleanup(builtApp);
     }
   });
 
@@ -272,9 +502,9 @@ describe('AppUpdateService', () => {
       assert.deepEqual(npmCalls[0], ['install', '--no-audit', '--no-fund']);
       assert.ok(progress.some((event) => event.phase === 'deps' && event.state === 'done'));
     } finally {
-      await rm(repos.root, { recursive: true, force: true });
-      await rm(userData, { recursive: true, force: true });
-      await rm(builtApp, { recursive: true, force: true });
+      await cleanup(repos.root);
+      await cleanup(userData);
+      await cleanup(builtApp);
     }
   });
 
@@ -294,7 +524,7 @@ describe('AppUpdateService', () => {
       await assert.rejects(service.prepare(() => undefined), /开发模式不走安装包更新/);
       await assert.rejects(service.setRepo('relative/path'), /绝对路径/);
     } finally {
-      await rm(userData, { recursive: true, force: true });
+      await cleanup(userData);
     }
   });
 
@@ -303,7 +533,7 @@ describe('AppUpdateService', () => {
     const userData = await mkdtemp(path.join(tmpdir(), 'xiaohei-userdata-'));
     try {
       // 把 package.json 从远端删掉，本地拉下来后 prepare 应该拒绝
-      await rm(path.join(repos.seed, 'package.json'));
+      await cleanup(path.join(repos.seed, 'package.json'));
       await git(repos.seed, 'add', '-A');
       await git(repos.seed, 'commit', '-m', '去掉构建脚本');
       await git(repos.seed, 'push', 'origin', 'main');
@@ -318,8 +548,8 @@ describe('AppUpdateService', () => {
       await assert.rejects(service.prepare(() => undefined), /没有 desktop:build/);
       assert.deepEqual(calls, []);
     } finally {
-      await rm(repos.root, { recursive: true, force: true });
-      await rm(userData, { recursive: true, force: true });
+      await cleanup(repos.root);
+      await cleanup(userData);
     }
   });
 });
