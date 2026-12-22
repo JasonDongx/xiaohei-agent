@@ -1,4 +1,5 @@
 import type { EffortLevel, ProviderId } from '../model-config.ts';
+import type { ProviderApi } from '../model-providers.ts';
 import type { StyleSettings } from '../style-config.ts';
 import type { Typography } from './typography.ts';
 
@@ -921,18 +922,29 @@ export type AppUpdatePrepareResult = {
 };
 
 // ---- 模型设置 ----
-// 模型都写成「来源/模型 id」，如 api/deepseek-flash。
+// 模型都写成「来源/模型 id」，如 magpie/auto/deepseek-v4.1-flash、anthropic/claude-opus-5-5、custom-1/gpt-6.2-sol。
 
-/** 模型来源的连接设置（现在只有一个通用 API 来源）。 */
+/** 来源类型：内置厂商预设，或自定义来源（含预置的 Magpie）。 */
+export type ProviderKind = 'preset' | 'custom';
+
+/** 一个模型来源的连接设置和界面展示信息。 */
 export type ProviderSettingsView = {
   id: ProviderId;
+  kind: ProviderKind;
   name: string;
+  api: ProviderApi;
   baseUrl: string;
+  /** 内置预设的默认地址；自定义来源为空。 */
   defaultBaseUrl: string;
   /** 当前生效的 API key 来自设置、来自环境变量，还是没有。 */
   apiKeySource: 'settings' | 'env' | 'none';
   /** key 末 4 位，便于确认填的是哪一个；没有 key 时为空。 */
   apiKeyHint: string;
+  /** 地址和 Key 都填了才算配置好。 */
+  configured: boolean;
+  keyPlaceholder: string;
+  consoleUrl?: string;
+  note?: string;
 };
 
 export type ModelSettingsView = {
@@ -952,14 +964,32 @@ export type ModelSettingsView = {
   packaged: boolean;
 };
 
-/** 字段缺省表示不改；apiKey 传空字符串表示清除设置里保存的 key，baseUrl 传空字符串表示恢复默认地址。 */
+/**
+ * 字段缺省表示不改。apiKey 传空字符串表示清除设置里保存的 key；baseUrl 传空字符串表示恢复默认地址（预设）
+ * 或清空地址（自定义来源）；name / api 只能改自定义来源。
+ */
 export type ProviderSettingsPatch = {
+  baseUrl?: string;
+  apiKey?: string;
+  name?: string;
+  api?: ProviderApi;
+};
+
+/** 新增自定义来源时的初始字段，缺省的用默认值。 */
+export type CustomProviderDraft = {
+  name?: string;
+  api?: ProviderApi;
   baseUrl?: string;
   apiKey?: string;
 };
 
 export type ModelSettingsPatch = {
-  providers?: Partial<Record<ProviderId, ProviderSettingsPatch>>;
+  providers?: Record<string, ProviderSettingsPatch>;
+  /** 增删自定义来源（id 由主进程生成，名字、协议、地址、Key 走 providers 或 add）。 */
+  customProviders?: {
+    add?: CustomProviderDraft;
+    remove?: string;
+  };
   model?: string;
   quickModel?: string;
   maxTokens?: number;
@@ -972,13 +1002,16 @@ export type ModelSettingsPatch = {
   style?: StyleSettings;
 };
 
-/** Agent Host 从各来源 /v1/models 拉到的模型。 */
+/** Agent Host 从各来源拉到的模型。 */
 export type ProviderCatalogView = {
   provider: ProviderId;
   name: string;
+  api: ProviderApi;
+  /** 地址和 Key 都填了才去拉列表；没配置的来源只回一条空列表。 */
+  configured: boolean;
   /** ratio 是模型倍率（如 0.08X），来源没给时没有。 */
   models: { ref: string; id: string; name: string; ratio?: string }[];
-  /** 没填 key、连不上或接口报错时的原因；有它时 models 为空。 */
+  /** 连不上或接口报错时的原因；有它时 models 为空。 */
   error?: string;
 };
 

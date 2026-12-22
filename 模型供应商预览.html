@@ -1,0 +1,1668 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>模型供应商方案 · 静态预览</title>
+<style>
+:root {
+  --bg: #fcfdfc;
+  --side: #eef3ef;
+  --surface: #ffffff;
+  --hover: rgb(30 70 50 / 5.5%);
+  --active: #e0ebe4;
+  --ink: #1b2420;
+  --ink-2: #596661;
+  --ink-3: #8a948e;
+  --line: #dde6df;
+  --rail: #cfdcd3;
+  --accent: #2a6f4d;
+  --accent-hover: #245f42;
+  --accent-soft: #e2efe6;
+  --accent-ink: #fff;
+  --code-bg: #f3f7f4;
+  --code-ink: #44514a;
+  --danger: #b04a4a;
+  --danger-soft: #fbefee;
+  --danger-line: #efc9c6;
+  --ok: #2f7d4d;
+  --ok-soft: #e3f3e8;
+  --ok-ink: #1f6b3f;
+  --gate: #a8690f;
+  --gate-soft: #fdf6e7;
+  --gate-line: #ecd6a6;
+  --shadow: 0 1px 2px rgb(30 60 45 / 4%), 0 6px 20px rgb(30 60 45 / 6%);
+  --shadow-pop: 0 12px 32px rgb(30 60 45 / 13%), 0 2px 6px rgb(30 60 45 / 7%);
+  --shadow-panel: 0 1px 2px rgb(30 60 45 / 4%), 0 4px 12px -4px rgb(30 60 45 / 9%);
+  --scrim: rgb(27 36 32 / 22%);
+  --focus: rgb(42 111 77 / 45%);
+  --desk: #edf1ed;
+  --ui: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif;
+  --mono: "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+  color-scheme: light;
+}
+[data-theme='dark'] {
+  color-scheme: dark;
+  --bg: #171717;
+  --side: #262626;
+  --surface: #222222;
+  --hover: rgb(255 255 255 / 6%);
+  --active: #333333;
+  --ink: #ececec;
+  --ink-2: #a3a3a3;
+  --ink-3: #7a7a7a;
+  --line: #2e2e2e;
+  --rail: #3a3a3a;
+  --accent: #ededed;
+  --accent-hover: #ffffff;
+  --accent-soft: #303030;
+  --accent-ink: #171717;
+  --code-bg: #1f1f1f;
+  --code-ink: #c4c4c4;
+  --gate: #d9a441;
+  --gate-soft: #29231a;
+  --gate-line: #4a3e26;
+  --danger: #e0867e;
+  --danger-soft: #2c1f1e;
+  --danger-line: #5a3431;
+  --ok: #7cc79a;
+  --ok-soft: #1e2a22;
+  --ok-ink: #a5ddbb;
+  --shadow: 0 1px 2px rgb(0 0 0 / 32%), 0 6px 20px rgb(0 0 0 / 30%);
+  --shadow-pop: 0 12px 32px rgb(0 0 0 / 55%), 0 2px 6px rgb(0 0 0 / 40%);
+  --shadow-panel: 0 1px 2px rgb(0 0 0 / 35%), 0 4px 12px -4px rgb(0 0 0 / 45%);
+  --scrim: rgb(0 0 0 / 55%);
+  --focus: rgb(255 255 255 / 28%);
+  --desk: #0c0e0d;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body {
+  min-height: 100vh;
+  background:
+    radial-gradient(1100px 520px at 50% -10%, color-mix(in srgb, var(--accent) 6%, transparent), transparent 70%),
+    var(--desk);
+  color: var(--ink);
+  font-family: var(--ui);
+  font-size: 13px;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+button, input, select { font: inherit; }
+button { color: inherit; }
+button:focus-visible, a:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.icon { width: 14px; height: 14px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+
+/* ---------- 预览外壳 ---------- */
+.preview-shell { width: min(1160px, 100%); margin: 0 auto; padding: 16px 20px 24px; display: flex; flex-direction: column; gap: 10px; }
+.preview-bar {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  padding: 9px 12px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 4%);
+}
+.preview-brand { display: flex; align-items: center; gap: 9px; min-width: 0; }
+.preview-logo {
+  width: 27px; height: 27px; flex: none; display: grid; place-items: center; border-radius: 8px;
+  background: var(--accent); color: var(--accent-ink); font-size: 13px; font-weight: 700;
+}
+.preview-title { font-size: 13px; font-weight: 600; white-space: nowrap; }
+.preview-sub { color: var(--ink-3); font-family: var(--mono); font-size: 11px; white-space: nowrap; }
+.preview-controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.seg { display: inline-flex; gap: 2px; padding: 2px; border: 1px solid var(--line); border-radius: 9px; background: var(--code-bg); }
+.seg button {
+  height: 25px; padding: 0 10px; border: 0; border-radius: 7px; background: transparent;
+  color: var(--ink-2); font-size: 12px; cursor: pointer; white-space: nowrap;
+}
+.seg button:hover { color: var(--ink); }
+.seg button.is-active { background: var(--surface); color: var(--ink); box-shadow: 0 1px 2px rgb(0 0 0 / 10%), 0 0 0 1px var(--line); font-weight: 500; }
+.icon-button {
+  width: 30px; height: 30px; display: inline-grid; place-items: center; flex: none;
+  border: 1px solid var(--line); border-radius: 9px; background: var(--surface); color: var(--ink-2); cursor: pointer;
+}
+.icon-button:hover { background: var(--hover); color: var(--ink); }
+#theme-toggle .icon-moon { display: none; }
+[data-theme='dark'] #theme-toggle .icon-sun { display: none; }
+[data-theme='dark'] #theme-toggle .icon-moon { display: block; }
+.preview-caption { margin: 0 3px; min-height: 19px; color: var(--ink-2); font-size: 12px; line-height: 1.6; }
+.preview-foot { margin: 0 3px; color: var(--ink-3); font-size: 11.5px; line-height: 1.6; }
+
+/* ---------- 应用窗口 ---------- */
+.app-window {
+  width: 100%; height: clamp(560px, calc(100vh - 188px), 850px);
+  display: flex; flex-direction: column; overflow: hidden;
+  border: 1px solid var(--line); border-radius: 14px; background: var(--bg); color: var(--ink);
+  box-shadow: 0 1px 0 rgb(255 255 255 / 55%) inset, 0 2px 8px rgb(20 40 30 / 8%), 0 26px 60px -24px rgb(20 40 30 / 32%);
+}
+[data-theme='dark'] .app-window { box-shadow: 0 2px 10px rgb(0 0 0 / 35%), 0 26px 60px -24px rgb(0 0 0 / 65%); }
+.window-bar {
+  height: 36px; flex: none; display: flex; align-items: center; gap: 10px; padding: 0 14px;
+  border-bottom: 1px solid var(--line); background: var(--side); user-select: none;
+}
+.traffic { display: flex; gap: 6px; width: 52px; flex: none; }
+.traffic i { width: 10px; height: 10px; border-radius: 50%; background: #ee6a5f; }
+.traffic i:nth-child(2) { background: #f4bf4f; }
+.traffic i:nth-child(3) { background: #61c554; }
+[data-theme='dark'] .traffic i { opacity: .72; }
+.window-bar-title { flex: 1; text-align: center; color: var(--ink-2); font-size: 12px; }
+.window-bar-space { width: 52px; flex: none; }
+
+#stage { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.content-header {
+  height: 52px; flex: none; display: flex; align-items: center; gap: 10px;
+  padding: 0 22px; border-bottom: 1px solid var(--line); background: var(--bg);
+}
+.content-header h1 { margin: 0; font-size: 14px; font-weight: 600; white-space: nowrap; }
+.content-header-spacer { flex: 1; }
+.settings-saved { color: var(--accent); font-size: 12px; white-space: nowrap; }
+.header-hint { color: var(--ink-3); font-size: 11.5px; white-space: nowrap; }
+.permission-badge {
+  display: inline-flex; align-items: center; gap: 5px; height: 24px; flex: none; padding: 0 9px;
+  border-radius: 999px; background: var(--danger-soft); color: var(--danger); font-size: 12px; white-space: nowrap;
+}
+.permission-badge.is-ok { background: var(--accent-soft); color: var(--accent); }
+.permission-badge .icon { width: 12px; height: 12px; }
+
+/* ---------- 设置页骨架 ---------- */
+.settings-page { flex: 1; min-height: 0; overflow-y: auto; container-type: inline-size; scrollbar-gutter: stable; }
+.settings-page::-webkit-scrollbar, .picker-menu::-webkit-scrollbar { width: 10px; }
+.settings-page::-webkit-scrollbar-thumb, .picker-menu::-webkit-scrollbar-thumb {
+  border: 3px solid transparent; border-radius: 999px;
+  background: color-mix(in srgb, var(--ink-3) 38%, transparent); background-clip: padding-box;
+}
+.settings-frame {
+  display: grid; grid-template-columns: 152px minmax(0, 720px); justify-content: center; align-items: start;
+  gap: 22px 24px; max-width: 944px; margin: 0 auto; padding: 24px 24px 44px;
+}
+.settings-groups { position: sticky; top: 24px; display: grid; align-content: start; gap: 2px; }
+.settings-group-link {
+  display: flex; align-items: center; gap: 8px; width: 100%; height: 34px; padding: 0 10px 0 12px;
+  border: 0; border-radius: 9px; background: transparent; color: var(--ink-2); font-size: 13px; text-align: left; cursor: pointer;
+}
+.settings-group-link:hover { background: var(--hover); color: var(--ink); }
+.settings-group-link.is-active { background: var(--accent-soft); color: var(--accent); font-weight: 600; cursor: default; }
+.settings-panels { min-width: 0; }
+.settings-panel { display: grid; align-content: start; gap: 24px; }
+.settings-group-head { display: grid; gap: 5px; padding: 0 2px; }
+.settings-group-head h2 { margin: 0; font-size: 20px; font-weight: 600; letter-spacing: -0.01em; }
+.settings-group-head p { max-width: 640px; margin: 0; color: var(--ink-2); font-size: 13px; line-height: 1.7; }
+.settings-block { display: grid; gap: 10px; }
+.settings-block-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; padding: 0 2px; }
+.settings-block-title { display: grid; min-width: 0; gap: 3px; }
+.settings-block-title h2 { margin: 0; font-size: 14px; font-weight: 600; }
+.settings-block-title p { margin: 0; color: var(--ink-2); font-size: 12.5px; line-height: 1.65; }
+.settings-block-aside { flex: none; padding-bottom: 2px; }
+.settings-card { border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.settings-row { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 13px 16px; }
+.settings-row + .settings-row { border-top: 1px solid var(--line); }
+.settings-row.is-stacked { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.settings-text { display: grid; min-width: 0; gap: 3px; }
+.settings-text strong { font-size: 13px; font-weight: 600; }
+.settings-text span { color: var(--ink-2); font-size: 12px; line-height: 1.6; }
+.field-label-row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+
+.settings-input, .settings-select {
+  height: 32px; min-width: 0; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px;
+  background: var(--surface); color: var(--ink); font-size: 12px;
+}
+.settings-input { width: 100%; font-family: var(--mono); }
+.settings-input.is-text { font-family: var(--ui); font-size: 12.5px; }
+.settings-input.is-number { width: 120px; flex: none; text-align: left; }
+.settings-input::placeholder { color: var(--ink-3); opacity: .8; }
+.settings-input:focus, .settings-select:focus-visible {
+  outline: 0; border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent);
+}
+.settings-select { flex: none; width: 260px; font-family: var(--mono); font-size: 12px; cursor: pointer; }
+.settings-select.is-model { width: 300px; max-width: 100%; }
+.settings-select.is-short { width: 168px; }
+.settings-field-row { display: flex; align-items: center; gap: 8px; }
+
+.btn-quiet {
+  display: inline-flex; align-items: center; gap: 6px; height: 28px; flex: none; padding: 0 11px;
+  border: 1px solid var(--line); border-radius: 7px; background: var(--surface); color: var(--ink);
+  font-size: 12px; cursor: pointer; white-space: nowrap;
+}
+.btn-quiet:hover { background: var(--hover); }
+.btn-quiet:disabled { color: var(--ink-3); cursor: default; background: var(--surface); }
+.btn-danger-quiet {
+  display: inline-flex; align-items: center; gap: 5px; height: 28px; flex: none; padding: 0 9px;
+  border: 0; border-radius: 7px; background: transparent; color: var(--danger); font-size: 12px; cursor: pointer; white-space: nowrap;
+}
+.btn-danger-quiet:hover { background: var(--danger-soft); }
+.btn-danger {
+  display: inline-flex; align-items: center; height: 30px; padding: 0 13px; border: 0; border-radius: 8px;
+  background: var(--danger); color: #fff; font-size: 12.5px; cursor: pointer;
+}
+.btn-danger:hover { filter: brightness(.94); }
+[data-theme='dark'] .btn-danger { color: #241614; }
+.subtle-link {
+  display: inline-flex; align-items: center; gap: 4px; flex: none; padding: 2px 4px; border: 0; border-radius: 5px;
+  background: none; color: var(--ink-2); font-size: 11.5px; text-decoration: none; white-space: nowrap; cursor: pointer;
+}
+.subtle-link:hover { color: var(--accent); background: var(--accent-soft); }
+.subtle-link .icon { width: 11px; height: 11px; }
+.text-button {
+  display: inline-flex; align-items: center; flex: none; padding: 2px 6px; border: 0; border-radius: 6px;
+  background: transparent; color: var(--accent); font-size: 12px; cursor: pointer; white-space: nowrap;
+}
+.text-button:hover { background: var(--accent-soft); }
+
+/* ---------- 供应商卡片 ---------- */
+.provider-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.provider-tile {
+  display: flex; align-items: center; gap: 9px; min-height: 54px; padding: 8px 10px;
+  border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--ink);
+  text-align: left; cursor: pointer; transition: border-color .15s ease, background .15s ease, box-shadow .15s ease;
+}
+.provider-tile:hover { border-color: var(--rail); box-shadow: 0 2px 8px -4px rgb(20 50 35 / 18%); }
+.provider-tile.is-selected {
+  border-color: var(--accent); background: color-mix(in srgb, var(--accent-soft) 58%, var(--surface));
+  box-shadow: 0 0 0 1px var(--accent) inset;
+}
+.tile-body { display: grid; flex: 1; min-width: 0; gap: 2px; }
+.tile-name-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 0; }
+.tile-status { display: inline-flex; align-items: center; gap: 4px; flex: none; color: var(--ink-3); font-size: 10px; white-space: nowrap; }
+.tile-status i { width: 5px; height: 5px; flex: none; border-radius: 50%; background: currentColor; }
+.tile-status.is-ok { color: var(--ok); }
+.tile-status.is-err { color: var(--danger); }
+.tile-status.is-testing { color: var(--gate); }
+.tile-status.is-testing i { animation: pulse 1.2s ease-in-out infinite; }
+.tile-name { overflow: hidden; font-size: 12.5px; font-weight: 600; line-height: 1.25; text-overflow: ellipsis; white-space: nowrap; }
+.tile-api { overflow: hidden; color: var(--ink-3); font-family: var(--mono); font-size: 9.5px; letter-spacing: -0.02em; text-overflow: ellipsis; white-space: nowrap; }
+.provider-logo {
+  display: inline-grid; place-items: center; width: 26px; height: 26px; flex: none;
+  color: var(--tint, var(--ink-2));
+}
+.provider-logo .logo-mark { width: 19px; height: 19px; display: block; }
+.provider-logo .logo-img { width: 25px; height: 25px; display: block; object-fit: contain; }
+.provider-logo.sm { width: 16px; height: 16px; }
+.provider-logo.sm .logo-mark { width: 12px; height: 12px; }
+.provider-logo.sm .logo-img { width: 15px; height: 15px; }
+.provider-logo.lg { width: 34px; height: 34px; }
+.provider-logo.lg .logo-mark { width: 25px; height: 25px; }
+.provider-logo.lg .logo-img { width: 32px; height: 32px; }
+.provider-more-row { display: flex; justify-content: center; margin-top: -1px; }
+.provider-more {
+  display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; border: 0; border-radius: 6px;
+  background: transparent; color: var(--accent); font-size: 12px; cursor: pointer;
+}
+.provider-more:hover { background: var(--accent-soft); }
+.provider-more .icon { width: 12px; height: 12px; transition: transform .15s ease; }
+.provider-more[aria-expanded="true"] .icon { transform: rotate(180deg); }
+.tint-claude { --tint: #c15f3c; }
+.tint-openai { --tint: #1d2420; }
+.tint-deepseek { --tint: #4d6bfe; }
+.tint-glm { --tint: #2c323d; }
+.tint-kimi { --tint: #161a22; }
+.tint-qwen { --tint: #6950ef; }
+.tint-gemini { --tint: #5684d1; }
+.tint-minimax { --tint: #e73562; }
+.tint-hunyuan { --tint: #0053e0; }
+.tint-magpie { --tint: #6c4fa3; }
+.tint-custom { --tint: #58685e; }
+[data-theme='dark'] .tint-claude { --tint: #e8a98c; }
+[data-theme='dark'] .tint-openai { --tint: #eef2ef; }
+[data-theme='dark'] .tint-deepseek { --tint: #9db3ff; }
+[data-theme='dark'] .tint-glm { --tint: #d5dfec; }
+[data-theme='dark'] .tint-kimi { --tint: #eef2fa; }
+[data-theme='dark'] .tint-qwen { --tint: #b3a4ff; }
+[data-theme='dark'] .tint-minimax { --tint: #ff7597; }
+[data-theme='dark'] .tint-magpie { --tint: #c3adeb; }
+[data-theme='dark'] .tint-custom { --tint: #b2c2b7; }
+
+.provider-card { overflow: hidden; }
+.provider-detail-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 14px 16px 13px; border-bottom: 1px solid var(--line); }
+.detail-ident { display: flex; align-items: flex-start; gap: 10px; min-width: 0; }
+.detail-name-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.detail-name-row strong { font-size: 13.5px; font-weight: 600; }
+.detail-note { margin-top: 3px; color: var(--ink-2); font-size: 12px; line-height: 1.55; }
+.api-pill {
+  display: inline-flex; align-items: center; height: 19px; flex: none; padding: 0 6px; border-radius: 5px;
+  background: var(--code-bg); color: var(--ink-2); font-family: var(--mono); font-size: 10px; letter-spacing: -0.02em; white-space: nowrap;
+}
+.provider-detail-foot {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 16px 8px 17px;
+  border-top: 1px solid var(--line); background: color-mix(in srgb, var(--code-bg) 52%, var(--surface));
+  color: var(--ink-2); font-size: 11.5px; line-height: 1.5;
+}
+.foot-status { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.status-dot { width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--ink-3); }
+.provider-detail-foot.is-ok .status-dot { background: var(--ok); }
+.provider-detail-foot.is-err { color: var(--danger); }
+.provider-detail-foot.is-err .status-dot { background: var(--danger); }
+.provider-detail-foot.is-testing { color: var(--gate); }
+.provider-detail-foot.is-testing .status-dot { background: var(--gate); animation: pulse 1.2s ease-in-out infinite; }
+.provider-detail-foot .btn-quiet { height: 25px; padding: 0 9px; font-size: 11.5px; }
+
+/* ---------- 可用模型 ---------- */
+.catalog-card { overflow: hidden; }
+.catalog-group { padding: 13px 16px 14px; }
+.catalog-group + .catalog-group, .catalog-unconfigured-list { border-top: 1px solid var(--line); }
+.catalog-group-head { display: flex; align-items: center; gap: 8px; min-width: 0; margin-bottom: 8px; }
+.catalog-group-head strong { font-size: 12.5px; font-weight: 600; white-space: nowrap; }
+.catalog-count { margin-left: auto; color: var(--ink-3); font-family: var(--mono); font-size: 11px; white-space: nowrap; }
+.group-note { margin: -2px 0 8px; color: var(--ink-3); font-size: 11.5px; line-height: 1.55; }
+.model-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(235px, 1fr)); gap: 1px 10px; margin: 0; padding: 0; list-style: none; }
+.model-option { display: flex; align-items: flex-start; gap: 8px; padding: 6px 8px; border-radius: 7px; cursor: pointer; }
+.model-option:hover { background: var(--hover); }
+.model-option input { width: 13px; height: 13px; flex: none; margin: 2px 0 0; accent-color: var(--accent); }
+.model-option-text { display: grid; min-width: 0; gap: 1px; }
+.model-option-name { overflow: hidden; color: var(--ink); font-size: 12.5px; line-height: 1.4; text-overflow: ellipsis; white-space: nowrap; }
+.model-option.is-checked .model-option-name { font-weight: 500; }
+.model-option code { overflow: hidden; color: var(--ink-3); font-family: var(--mono); font-size: 10.5px; text-overflow: ellipsis; white-space: nowrap; }
+.catalog-group-error {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; padding: 9px 11px;
+  border-radius: 9px; background: var(--danger-soft); color: var(--danger); font-size: 12px; line-height: 1.55;
+}
+.err-text { display: flex; align-items: flex-start; gap: 7px; min-width: 0; }
+.err-text .icon { width: 13px; height: 13px; margin-top: 2px; }
+.catalog-loading { display: flex; align-items: center; gap: 8px; padding: 9px 2px; color: var(--ink-2); font-size: 12px; }
+.spinner {
+  width: 12px; height: 12px; flex: none; border: 2px solid var(--line); border-top-color: var(--accent);
+  border-radius: 50%; animation: spin .8s linear infinite;
+}
+.is-spinning { animation: spin .8s linear infinite; }
+.catalog-unconfigured-list {
+  display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 10px 16px;
+  background: color-mix(in srgb, var(--code-bg) 45%, var(--surface));
+}
+.unconfigured-label { color: var(--ink-3); font-size: 11.5px; }
+.unconfigured-chip {
+  display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 8px 0 5px;
+  border: 1px solid var(--line); border-radius: 999px; background: var(--surface); color: var(--ink-2);
+  font-size: 11.5px; white-space: nowrap; cursor: pointer;
+}
+.unconfigured-chip:hover { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+
+/* ---------- 输入框模型菜单 ---------- */
+.composer-stage {
+  position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center;
+  padding: 0 24px 30px; overflow: hidden; background: var(--bg);
+}
+.stage-center { flex: 1; min-height: 0; display: grid; place-items: center; width: 100%; padding: 12px 0 8px; }
+.stage-empty { margin: 0; color: var(--ink-2); font-size: 20px; font-weight: 500; letter-spacing: -0.01em; }
+.composer-box {
+  width: min(680px, 100%); display: grid; gap: 9px; padding: 12px 14px 10px;
+  border: 1px solid var(--line); border-radius: 16px; background: var(--surface); box-shadow: var(--shadow);
+}
+.composer-input { min-height: 52px; padding: 3px 4px 0; color: var(--ink-3); font-size: 13.5px; line-height: 1.65; }
+.composer-foot { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.chip {
+  display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 8px; border: 0; border-radius: 8px;
+  background: transparent; color: var(--ink-2); font-size: 12px; white-space: nowrap;
+}
+.chip.is-picker { cursor: pointer; }
+.chip.is-picker:hover, .chip.is-picker.is-open { background: var(--hover); color: var(--ink); }
+.chip .icon { width: 13px; height: 13px; color: var(--ink-3); }
+.composer-spacer { flex: 1; }
+.send-btn {
+  width: 30px; height: 30px; display: grid; place-items: center; flex: none; border: 0; border-radius: 50%;
+  background: var(--accent); color: var(--accent-ink); cursor: pointer; box-shadow: 0 1px 2px rgb(0 0 0 / 12%);
+}
+.send-btn:hover { background: var(--accent-hover); }
+.picker-anchor { position: relative; display: inline-flex; }
+.picker-menu {
+  position: absolute; left: 0; bottom: calc(100% + 8px); z-index: 5; width: 300px;
+  max-width: min(340px, calc(100vw - 72px)); max-height: 400px; overflow-y: auto; padding: 6px;
+  border: 1px solid var(--line); border-radius: 12px; background: var(--surface); box-shadow: var(--shadow-pop);
+}
+.picker-group-title {
+  position: sticky; top: -6px; z-index: 1; display: flex; align-items: center; gap: 6px;
+  padding: 8px 8px 4px; background: var(--surface); color: var(--ink-3); font-size: 10.5px; font-weight: 600; letter-spacing: 0.02em;
+}
+.picker-group-title .provider-logo { width: 16px; height: 16px; }
+.picker-group-title .provider-logo .logo-mark { width: 11px; height: 11px; }
+.picker-group-title .provider-logo .logo-img { width: 15px; height: 15px; }
+.picker-group-title .count { margin-left: auto; font-family: var(--mono); font-weight: 400; }
+.picker-item {
+  display: flex; align-items: center; gap: 7px; width: 100%; height: 32px; padding: 0 8px; border: 0; border-radius: 7px;
+  background: transparent; color: var(--ink); font-size: 12.5px; text-align: left; cursor: pointer;
+}
+.picker-item:hover { background: var(--hover); }
+.picker-item .check { display: grid; place-items: center; width: 14px; height: 14px; flex: none; color: var(--accent); opacity: 0; }
+.picker-item .check .icon { width: 13px; height: 13px; }
+.picker-item .label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.picker-item.is-selected { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.picker-item.is-selected .check { opacity: 1; }
+.stage-note { max-width: 620px; margin: 16px 0 0; color: var(--ink-3); font-size: 11.5px; line-height: 1.65; text-align: center; }
+
+/* ---------- 弹窗与提示 ---------- */
+.modal-scrim {
+  position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; padding: 20px;
+  background: var(--scrim); backdrop-filter: blur(2px);
+}
+.modal-card {
+  width: min(420px, 100%); padding: 18px 20px 16px; border: 1px solid var(--line); border-radius: 14px;
+  background: var(--surface); box-shadow: var(--shadow-pop);
+}
+.modal-card h2 { margin: 0 0 7px; font-size: 14px; font-weight: 600; }
+.modal-card p { margin: 0 0 16px; color: var(--ink-2); font-size: 12.5px; line-height: 1.65; }
+.modal-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.toast {
+  position: fixed; left: 50%; bottom: 26px; z-index: 60; max-width: min(480px, calc(100vw - 40px));
+  padding: 8px 14px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); color: var(--ink);
+  font-size: 12.5px; line-height: 1.4; box-shadow: var(--shadow-pop); opacity: 0; pointer-events: none;
+  transform: translate(-50%, 8px); transition: opacity .18s ease, transform .18s ease;
+}
+.toast.is-shown { opacity: 1; transform: translate(-50%, 0); }
+
+@keyframes spin { to { transform: rotate(360deg); } }
+@keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+
+@container (max-width: 900px) {
+  .settings-frame { grid-template-columns: minmax(0, 720px); gap: 10px; padding-top: 14px; }
+  .settings-groups {
+    position: sticky; top: 0; z-index: 2; display: flex; gap: 4px; margin: 0 -10px; padding: 8px 10px;
+    overflow-x: auto; background: var(--bg); box-shadow: 0 1px 0 var(--line);
+  }
+  .settings-group-link { width: auto; flex: none; height: 30px; padding: 0 12px; border-radius: 999px; font-size: 12.5px; }
+}
+@container (max-width: 640px) {
+  .provider-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .settings-row { flex-direction: column; align-items: stretch; gap: 10px; }
+  .settings-select { width: 100%; }
+}
+@container (max-width: 460px) {
+  .provider-grid { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 720px) {
+  .preview-shell { padding: 10px 10px 18px; }
+  .preview-bar { padding: 8px 10px; }
+  .preview-sub { display: none; }
+  .content-header { padding: 0 14px; }
+  .settings-saved { display: none; }
+  .app-window { height: clamp(540px, calc(100vh - 172px), 800px); }
+}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4"/><path d="M12 17h.01"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="M12 5v14"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></symbol>
+    <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="i-external" viewBox="0 0 24 24"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></symbol>
+    <symbol id="i-arrow-up" viewBox="0 0 24 24"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></symbol>
+  </defs>
+</svg>
+
+<div class="preview-shell">
+  <header class="preview-bar">
+    <div class="preview-brand">
+      <span class="preview-logo">黑</span>
+      <span class="preview-title">模型供应商方案</span>
+      <span class="preview-sub">静态预览 · 设置 → 模型</span>
+    </div>
+    <div class="preview-controls">
+      <div class="seg" role="group" aria-label="预览视图">
+        <button type="button" data-preview-view="settings" class="is-active" aria-pressed="true">设置页</button>
+        <button type="button" data-preview-view="picker" aria-pressed="false">模型菜单</button>
+      </div>
+      <div class="seg" role="group" aria-label="演示场景">
+        <button type="button" data-preview-scenario="multi" class="is-active" aria-pressed="true">多供应商</button>
+        <button type="button" data-preview-scenario="first" aria-pressed="false">初次配置</button>
+        <button type="button" data-preview-scenario="error" aria-pressed="false">连接失败</button>
+      </div>
+      <button type="button" class="icon-button" id="theme-toggle" aria-label="切到暗色" title="切换亮色 / 暗色">
+        <svg class="icon icon-sun" aria-hidden="true"><use href="#i-sun"></use></svg>
+        <svg class="icon icon-moon" aria-hidden="true"><use href="#i-moon"></use></svg>
+      </button>
+    </div>
+  </header>
+
+  <p class="preview-caption" id="scenario-caption"></p>
+
+  <main class="app-window" aria-label="小黑 应用窗口预览">
+    <div class="window-bar">
+      <span class="traffic" aria-hidden="true"><i></i><i></i><i></i></span>
+      <span class="window-bar-title">小黑</span>
+      <span class="window-bar-space" aria-hidden="true"></span>
+    </div>
+    <div id="stage"></div>
+  </main>
+
+  <p class="preview-foot">示意数据，仅用于评审设计 · 可以点：切换供应商、输入 Key 后点「测试连接」、勾选模型、添加 / 删除自定义来源、切换模型菜单、切换场景与亮暗色</p>
+</div>
+
+<div id="modal-root"></div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<script>
+'use strict';
+
+/* ---------- 基础工具 ---------- */
+const icon = (name, cls = '') => `<svg class="icon ${cls}" aria-hidden="true"><use href="#i-${name}"></use></svg>`;
+const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const cssEscape = (value) => (window.CSS && CSS.escape ? CSS.escape(value) : String(value).replace(/"/g, '\\"'));
+const cloneModels = (models) => models.map((m) => ({ ...m }));
+
+/* ---------- 供应商与模型（示意数据） ---------- */
+const AUTH_ERROR = '拉取模型列表失败：HTTP 401：API Key 无效或没有权限';
+const NET_ERROR = '拉取模型列表失败：连不上 http://127.0.0.1:3425/v1：ECONNREFUSED';
+const MAX_CUSTOMS = 8;
+const BUILTIN_ORDER = ['anthropic', 'openai', 'deepseek', 'glm', 'kimi', 'qwen', 'gemini', 'minimax', 'hunyuan'];
+const MAX_VISIBLE_PROVIDERS = 6;
+const API_LABELS = {
+  'anthropic-messages': 'Anthropic Messages',
+  'openai-responses': 'OpenAI Responses',
+  'openai-completions': 'OpenAI 兼容',
+};
+const CUSTOM_API_OPTIONS = [
+  { id: 'openai-completions', label: 'OpenAI 兼容（/chat/completions）' },
+  { id: 'openai-responses', label: 'OpenAI Responses（/responses）' },
+  { id: 'anthropic-messages', label: 'Anthropic Messages（/v1/messages）' },
+];
+const CUSTOM_API_HINTS = {
+  'openai-completions': '调 /chat/completions。绝大多数中转、vLLM、Ollama 都用这个；地址一般以 /v1 结尾，只填域名会自动补上 /v1。',
+  'openai-responses': '调 /responses。OpenAI 官方的新接口，个别中转不支持；地址一般以 /v1 结尾，只填域名会自动补上 /v1。',
+  'anthropic-messages': '调 /v1/messages。Claude 官方或 Anthropic 兼容中转；地址只填域名、不带 /v1，SDK 自己拼 /v1/messages。',
+};
+const LOGOS = {
+  anthropic: '<svg class="logo-mark" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M17.3041 3.541h-3.6718l6.696 16.918H24Zm-10.6082 0L0 20.459h3.7442l1.3693-3.5527h7.0052l1.3693 3.5528h3.7442L10.5363 3.5409Zm-.3712 10.2232 2.2914-5.9456 2.2914 5.9456Z"/></svg>',
+  openai: '<svg class="logo-mark" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M22.2819 9.8211a5.9847 5.9847 0 0 0-.5157-4.9108 6.0462 6.0462 0 0 0-6.5098-2.9A6.0651 6.0651 0 0 0 4.9807 4.1818a5.9847 5.9847 0 0 0-3.9977 2.9 6.0462 6.0462 0 0 0 .7427 7.0966 5.98 5.98 0 0 0 .511 4.9107 6.051 6.051 0 0 0 6.5146 2.9001A5.9847 5.9847 0 0 0 13.2599 24a6.0557 6.0557 0 0 0 5.7718-4.2058 5.9894 5.9894 0 0 0 3.9977-2.9001 6.0557 6.0557 0 0 0-.7475-7.0729zm-9.022 12.6081a4.4755 4.4755 0 0 1-2.8764-1.0408l.1419-.0804 4.7783-2.7582a.7948.7948 0 0 0 .3927-.6813v-6.7369l2.02 1.1686a.071.071 0 0 1 .038.052v5.5826a4.504 4.504 0 0 1-4.4945 4.4944zm-9.6607-4.1254a4.4708 4.4708 0 0 1-.5346-3.0137l.142.0852 4.783 2.7582a.7712.7712 0 0 0 .7806 0l5.8428-3.3685v2.3324a.0804.0804 0 0 1-.0332.0615L9.74 19.9502a4.4992 4.4992 0 0 1-6.1408-1.6464zM2.3408 7.8956a4.485 4.485 0 0 1 2.3655-1.9728V11.6a.7664.7664 0 0 0 .3879.6765l5.8144 3.3543-2.0201 1.1685a.0757.0757 0 0 1-.071 0l-4.8303-2.7865A4.504 4.504 0 0 1 2.3408 7.872zm16.5963 3.8558L13.1038 8.364 15.1192 7.2a.0757.0757 0 0 1 .071 0l4.8303 2.7913a4.4944 4.4944 0 0 1-.6765 8.1042v-5.6772a.79.79 0 0 0-.407-.667zm2.0107-3.0231l-.142-.0852-4.7735-2.7818a.7759.7759 0 0 0-.7854 0L9.409 9.2297V6.8974a.0662.0662 0 0 1 .0284-.0615l4.8303-2.7866a4.4992 4.4992 0 0 1 6.6802 4.66zM8.3065 12.863l-2.02-1.1638a.0804.0804 0 0 1-.038-.0567V6.0742a4.4992 4.4992 0 0 1 7.3757-3.4537l-.142.0805L8.704 5.459a.7948.7948 0 0 0-.3927.6813zm1.0976-2.3654l2.602-1.4998 2.6069 1.4998v2.9994l-2.5974 1.4997-2.6067-1.4997Z"/></svg>',
+  deepseek: '<svg class="logo-mark" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M23.748 4.651c-.254-.124-.364.113-.512.233-.051.04-.094.09-.137.137-.372.397-.806.657-1.373.626-.829-.046-1.537.214-2.163.848-.133-.782-.575-1.248-1.247-1.548-.352-.155-.708-.311-.955-.65-.172-.24-.219-.509-.305-.774-.055-.16-.11-.323-.293-.35-.2-.031-.278.136-.356.276-.313.572-.434 1.202-.422 1.84.027 1.436.633 2.58 1.838 3.393.137.094.172.187.129.323-.082.28-.18.553-.266.833-.055.179-.137.218-.328.14a5.5 5.5 0 0 1-1.737-1.179c-.857-.828-1.631-1.743-2.597-2.46a12 12 0 0 0-.689-.47c-.985-.957.13-1.743.387-1.836.27-.098.094-.433-.778-.428-.872.003-1.67.295-2.687.685a3 3 0 0 1-.465.136 9.6 9.6 0 0 0-2.883-.101c-1.885.21-3.39 1.1-4.497 2.622C.082 8.776-.231 10.854.152 13.02c.403 2.284 1.568 4.175 3.36 5.653 1.857 1.533 3.997 2.284 6.438 2.14 1.482-.085 3.132-.284 4.994-1.86.47.234.962.328 1.78.398.629.058 1.235-.031 1.705-.129.735-.155.684-.836.418-.961-2.155-1.004-1.682-.595-2.112-.926 1.095-1.295 2.768-3.598 3.284-6.733.05-.346.115-.834.108-1.114-.004-.171.035-.238.23-.257a4.2 4.2 0 0 0 1.545-.475c1.397-.763 1.96-2.016 2.093-3.517.02-.23-.004-.467-.247-.588M11.58 18.168c-2.088-1.642-3.101-2.183-3.52-2.16-.39.024-.32.472-.234.763.09.288.207.487.371.74.114.167.192.416-.113.603-.673.416-1.842-.14-1.897-.168-1.361-.801-2.5-1.86-3.301-3.306-.775-1.393-1.225-2.888-1.299-4.482-.02-.385.094-.522.477-.592a4.7 4.7 0 0 1 1.53-.038c2.131.311 3.946 1.264 5.467 2.774.868.86 1.525 1.887 2.202 2.89.72 1.066 1.494 2.082 2.48 2.915.348.291.626.513.892.677-.802.09-2.14.109-3.055-.615zm1.001-6.44a.306.306 0 0 1 .415-.287.3.3 0 0 1 .113.074.3.3 0 0 1 .086.214c0 .17-.136.307-.308.307a.303.303 0 0 1-.306-.307m3.11 1.596c-.2.081-.4.151-.591.16a1.25 1.25 0 0 1-.798-.254c-.274-.23-.47-.358-.551-.758a1.7 1.7 0 0 1 .015-.588c.07-.327-.007-.537-.238-.727-.188-.156-.426-.199-.689-.199a.6.6 0 0 1-.254-.078.253.253 0 0 1-.114-.358 1 1 0 0 1 .192-.21c.356-.202.767-.136 1.146.016.352.144.618.408 1.001.782.392.451.462.576.685.915.176.264.336.536.446.848.066.194-.02.353-.25.45"/></svg>',
+  glm: '<img class="logo-img" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAFoAAABaCAYAAAA4qEECAAAACXBIWXMAACE4AAAhOAFFljFgAAAAAXNSR0IArs4c6QAAAARnQU1BAACxjwv8YQUAAAAOdEVYdFNvZnR3YXJlAEZpZ21hnrGWYwAABRxJREFUeAHtnaFTG0EUxh9MLQy1YK4KJMyAT1EoKAYDM23BgKIGFDOFwaFSBQamzIDBdFDgGoMCgQTVGNAM/AF0v8tee9lsQjbZt7m929/MJtcjaciXl7dvv+PuEQUCgYAxfdQBr6+vkbgriTEkRxF4EqOK0dfXd0uGtC20EBeCrovxRYyIik1VjJ9iHAvRq+08oS2hhcgQeJtk9N7f39P19TU9Pj7Sy8sLFYHh4WEaGBigqakpGh0dTXYjystC7J23nt9SaBnFv6iWJuj8/JxOT0/p7u6OigxEX1tbo7m5uWRXRYyvraK7qdBS5N9ijCNy19fX40gO/AeCHx0dxfdUSycTQuwn3WNbCQ2RSxB3eXm5MCnCFKSTw8NDGhsbwz8rQuiPusf163YKkb+LuxIiOYjcGmizsrKSpNOS0O6b7nENES1LN0RzNDMzE094gbdB+ri8vMQmUscHNYXoIvqTGBEmviBy+0Cr/f19bGJua4hqXUT/oRDNHYF8fXV1hc0nEdHv0z+ri2iZNiJMgEFkc5Cvb25usDkktfyHmjrGcYPFSKAzUmuMUnq/KnSEm1BldE4qE0Tp/arQQ8qDA4Y0C9J+CjghCO2IILQjgtCOeEeWgGWYsg3Z2dvbq7Nrl5aWaHp6mmyDUleu+LrCmtBY609OTpIL8MbTIsOM39zcJNug+oIVYQPvUkfKU4gZGRmh3d1d4gCvY6vU9U5o2LZpVldXE+PdKohkW9EMvBJajTDkZY55Qf3W2MAboWHWqCkDx+04wGE726tjL4SGyFtbW3X7cPgItqRt8GFyHBu1VnUgn0mL0CrPz88NbxyRzJGXOVJGgjWh8Uu6MKO4UgbMIHWitYlXk+Hg4GCcMjiwWcrp8EpozlLu5OSEOPFGaJRxKOdsw5mX03ghNGcpx50yErwQGktsjpSBdGFz9deKzAuNSOYwqxDFcABdkWmhOVMGZymnI9NC+1rK6cis0FyrP9UzcUUmhYaRz5EyEMWqZ+KKzAnti5FvSuaE9sXINyVTQvtk5JuSGaF9M/JNyYzQvhn5pmRCaB+NfFN6LrSvRr4pPRXaZyPflJ4K7bORb0rPhPbdyDelJ0Lnwcg3pSdC58HIN8W50Hkx8k1xKnSejHxTnApdlFJOhzOh82bkm+JE6Dwa+aawC51XI98UdqHzauSbwip0no18U9iEzruRb4q1v49WcWnk48JRHK+FD/Ph4YFswCK0KyM/mWi5zm/Ea9lKUdZTh0sjf2Njw9lJpN1iVWiXRj4+TI5TkrmwKrQrI59zouXCmtAujXyubw0nVoR2aeRzTbTcWKk6ZmdnWU5/wyUc0qs/fKDwTTjOZ9Rh8/1YEdpmGdQK1LRZ952bEa5A44ggtCOC0I4IQjtCFTq+5jGHQVMUmmmnFdrHOjUrpLSr69WiCl3BDWrVQGektKum99cJLdtbVNFnRDYHCBiABZXs0dLQfUg3GR7jZnFxkQJmwFSTHKs/0116Hpc2xuXnhxYWFgrf3KZdEM0XFxfYxDw3oTa/aYho2W0hbklULpdjjznQGsWH/6HrMNRWwxv0GcFFpAKNJCLL3GzW8EYyL8Yt/oOzs7P4qxGoBwUDtEkmQKpppsW4KdnBwYG1I8O+AmGVv1mpiDHfrE8WaLfN3ra4+0yyQUDSZg8HTIvSDwArPixGNG32doTA5beeb9I4MqJa1yH0Noyo2FSpVsKVW0Vxmm5aoaJnC+6L1AoVo9JuV85AIBDokr8WvnnavEglMwAAAABJRU5ErkJggg==" alt="">',
+  kimi: '<img class="logo-img" src="data:image/png;base64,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" alt="">',
+  qwen: '<svg class="logo-mark" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M23.919 14.545 20.817 9.17l1.47-2.544a.56.56 0 0 0 0-.566l-1.633-2.83a.57.57 0 0 0-.49-.283h-6.207L12.487.402a.57.57 0 0 0-.49-.284H8.732a.56.56 0 0 0-.49.284L5.139 5.775h-2.94a.56.56 0 0 0-.49.284L.077 8.887a.56.56 0 0 0 0 .567L3.18 14.83l-1.47 2.545a.56.56 0 0 0 0 .566l1.634 2.83a.57.57 0 0 0 .49.283h6.205l1.47 2.545a.57.57 0 0 0 .49.284h3.266a.57.57 0 0 0 .49-.284l3.104-5.375h2.94a.57.57 0 0 0 .49-.283l1.634-2.828a.55.55 0 0 0-.004-.568M8.733.686l1.634 2.828-1.634 2.828H21.8L20.164 9.17H7.425L5.63 6.06Zm1.306 19.801-6.205-.002 1.634-2.83h3.265L2.201 6.344h3.267q3.182 5.517 6.367 11.032zm10.124-5.66L18.53 12l-6.532 11.315-1.634-2.83c2.129-3.673 4.25-7.351 6.373-11.028h3.592l3.102 5.374z"/></svg>',
+  gemini: '<svg class="logo-mark" viewBox="0 0 28 28" fill="none" aria-hidden="true"><path d="M14 28C14 26.0633 13.6267 24.2433 12.88 22.54C12.1567 20.8367 11.165 19.355 9.905 18.095C8.645 16.835 7.16333 15.8433 5.46 15.12C3.75667 14.3733 1.93667 14 0 14C1.93667 14 3.75667 13.6383 5.46 12.915C7.16333 12.1683 8.645 11.165 9.905 9.905C11.165 8.645 12.1567 7.16333 12.88 5.46C13.6267 3.75667 14 1.93667 14 0C14 1.93667 14.3617 3.75667 15.085 5.46C15.8317 7.16333 16.835 8.645 18.095 9.905C19.355 11.165 20.8367 12.1683 22.54 12.915C24.2433 13.6383 26.0633 14 28 14C26.0633 14 24.2433 14.3733 22.54 15.12C20.8367 15.8433 19.355 16.835 18.095 18.095C16.835 19.355 15.8317 20.8367 15.085 22.54C14.3617 24.2433 14 26.0633 14 28Z" fill="url(#paint0_radial_16771_53212)"/><defs><radialGradient id="paint0_radial_16771_53212" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(2.77876 11.3795) rotate(18.6832) scale(29.8025 238.737)"><stop offset="0.0671246" stop-color="#9168C0"/><stop offset="0.342551" stop-color="#5684D1"/><stop offset="0.672076" stop-color="#1BA1E3"/></radialGradient></defs></svg>',
+  minimax: '<svg class="logo-mark" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M11.43 3.92a.86.86 0 1 0-1.718 0v14.236a1.999 1.999 0 0 1-3.997 0V9.022a.86.86 0 1 0-1.718 0v3.87a1.999 1.999 0 0 1-3.997 0V11.49a.57.57 0 0 1 1.139 0v1.404a.86.86 0 0 0 1.719 0V9.022a1.999 1.999 0 0 1 3.997 0v9.134a.86.86 0 0 0 1.719 0V3.92a1.998 1.998 0 1 1 3.996 0v11.788a.57.57 0 1 1-1.139 0zm10.572 3.105a2 2 0 0 0-1.999 1.997v7.63a.86.86 0 0 1-1.718 0V3.923a1.999 1.999 0 0 0-3.997 0v16.16a.86.86 0 0 1-1.719 0V18.08a.57.57 0 1 0-1.138 0v2a1.998 1.998 0 0 0 3.996 0V3.92a.86.86 0 0 1 1.719 0v12.73a1.999 1.999 0 0 0 3.996 0V9.023a.86.86 0 1 1 1.72 0v6.686a.57.57 0 0 0 1.138 0V9.022a2 2 0 0 0-1.998-1.997"/></svg>',
+  hunyuan: '<svg class="logo-mark" viewBox="0 0 31 30" fill="none" aria-hidden="true"><path d="M15.2287 30C23.4603 30 30.1333 23.2843 30.1333 15C30.1333 6.71573 23.4603 0 15.2287 0C6.9972 0 0.324219 6.71573 0.324219 15C0.324219 23.2843 6.9972 30 15.2287 30Z" fill="#B3DDF2"/><path d="M15.2318 29.9966C19.3467 29.9966 22.6824 26.6395 22.6824 22.4983C22.6824 18.3571 19.3467 15 15.2318 15C11.117 15 7.78125 18.3571 7.78125 22.4983C7.78125 26.6395 11.117 29.9966 15.2318 29.9966Z" fill="#0053E0"/><mask id="mask0_621_3115" style="mask-type:luminance" maskUnits="userSpaceOnUse" x="0" y="0" width="31" height="30"><path d="M15.2326 30C23.4642 30 30.1372 23.2843 30.1372 15C30.1372 6.71573 23.4642 0 15.2326 0C7.00111 0 0.328125 6.71573 0.328125 15C0.328125 23.2843 7.00111 30 15.2326 30Z" fill="white"/></mask><g mask="url(#mask0_621_3115)"><path d="M15.2324 30L30.137 30L30.137 1.14441e-05L15.2324 1.14441e-05L15.2324 30Z" fill="#0053E0"/></g><path d="M15.2318 14.9966C19.3467 14.9966 22.6824 11.6395 22.6824 7.49831C22.6824 3.35711 19.3467 0 15.2318 0C11.117 0 7.78125 3.35711 7.78125 7.49831C7.78125 11.6395 11.117 14.9966 15.2318 14.9966Z" fill="#B3DDF2"/><path d="M15.3712 0.00674309C18.5069 0.0842886 21.0228 2.66015 21.0228 5.83277C21.0228 8.50977 19.2271 10.8328 16.6007 11.5037C16.6007 11.5037 16.6241 11.5003 16.6576 11.4936C14.4097 11.9757 12.7246 13.9852 12.7246 16.3924C12.7246 19.1605 14.9524 21.4026 17.7028 21.4026C18.4164 21.4026 19.3879 21.234 20.001 20.9609C23.9675 19.3493 26.47 15.4552 26.47 10.8867C26.47 4.87188 21.6258 0 15.6559 0C15.5588 0 15.465 0.00337154 15.3712 0.00674309ZM16.9491 11.443C16.9491 11.443 16.9591 11.443 16.9625 11.443C16.9591 11.443 16.9524 11.443 16.9491 11.443Z" fill="#2AB9FF"/><path d="M4.20222 18.9028C4.20222 15.8718 5.4116 13.124 7.36805 11.1213V11.1145C7.87726 10.5549 8.19217 9.81313 8.19217 8.99384C8.19217 7.2575 6.79518 5.85156 5.06989 5.85156C3.87056 5.85156 2.82868 6.53599 2.30607 7.53733C1.04979 9.73558 0.326172 12.2811 0.326172 15.0019C0.326172 23.0936 6.69468 29.685 14.6645 29.9884C8.83873 29.6917 4.20222 24.8435 4.20222 18.9028ZM2.16537 7.84752C2.15532 7.87112 2.14862 7.89135 2.14192 7.91495C2.14862 7.89135 2.15867 7.87112 2.16537 7.84752Z" fill="#0053E0"/><path d="M14.668 29.9844C14.8556 29.9945 15.0465 29.9979 15.2341 29.9979C15.0432 29.9979 14.8556 29.9911 14.668 29.9844Z" fill="#0053E0"/><path d="M15.3756 0.0078125C18.5113 0.085358 21.0272 2.66122 21.0272 5.83384C21.0272 8.51084 19.2014 10.8372 16.6051 11.5048C14.6285 11.9667 13.1679 13.5344 12.8262 15.4023C12.8262 15.4023 13.8948 15.0044 15.2148 15.0044C15.2148 15.0044 15.2081 15.0044 15.2047 15.0044C15.2148 15.0044 15.2215 15.0044 15.2315 15.0044C19.3488 15.0044 22.6821 11.6464 22.6821 7.50612C22.6821 3.36587 19.4225 0.085358 15.3756 0.0078125Z" fill="#ECECEE"/></svg>',
+  magpie: '<svg class="logo-mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 7h.01"/><path d="M3.4 18H12a8 8 0 0 0 8-8V7a4 4 0 0 0-7.28-2.3L2 20"/><path d="m20 7 2 .5-2 .5"/><path d="M10 18v3"/><path d="M14 17.75V21"/><path d="M7 18a6 6 0 0 0 3.84-10.61"/></svg>',
+  custom: '<svg class="logo-mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22v-5"/><path d="M15 8V2"/><path d="M17 8a1 1 0 0 1 1 1v4a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V9a1 1 0 0 1 1-1z"/><path d="M9 8V2"/></svg>',
+};
+const PRESETS = [
+  {
+    id: 'anthropic', name: 'Claude', api: 'anthropic-messages',
+    defaultBaseUrl: 'https://api.anthropic.com', keyPlaceholder: 'sk-ant-…',
+    consoleUrl: 'https://console.anthropic.com/settings/keys',
+    note: 'Anthropic 官方 Messages 接口；系统提示、工具调用和思考档位都按原生协议发。',
+  },
+  {
+    id: 'openai', name: 'OpenAI', api: 'openai-responses',
+    defaultBaseUrl: 'https://api.openai.com/v1', keyPlaceholder: 'sk-…',
+    consoleUrl: 'https://platform.openai.com/api-keys',
+    note: 'OpenAI 官方 Responses 接口；新模型的推理和工具调用按官方推荐格式发。',
+  },
+  {
+    id: 'deepseek', name: 'DeepSeek', api: 'openai-completions',
+    defaultBaseUrl: 'https://api.deepseek.com/v1', keyPlaceholder: 'sk-…',
+    consoleUrl: 'https://platform.deepseek.com/api_keys',
+    note: 'DeepSeek 官方 OpenAI 兼容接口；思考参数按 DeepSeek 的格式发（thinking + reasoning_effort）。',
+  },
+  {
+    id: 'glm', name: '智谱 GLM', api: 'openai-completions',
+    defaultBaseUrl: 'https://open.bigmodel.cn/api/paas/v4', keyPlaceholder: 'id.secret',
+    consoleUrl: 'https://open.bigmodel.cn/usercenter/apikeys',
+    note: '智谱开放平台 OpenAI 兼容接口；GLM 系列始终思考，档位只有 low / high / max。',
+  },
+  {
+    id: 'kimi', name: 'Kimi', api: 'openai-completions',
+    defaultBaseUrl: 'https://api.moonshot.cn/v1', keyPlaceholder: 'sk-…',
+    consoleUrl: 'https://platform.moonshot.cn/console/api-keys',
+    note: '月之暗面 OpenAI 兼容接口；Kimi K3 / K3.1 Pro 始终思考，档位只有 low / high / max。',
+  },
+  {
+    id: 'qwen', name: '通义千问', api: 'openai-completions',
+    defaultBaseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1', keyPlaceholder: 'sk-…',
+    consoleUrl: 'https://bailian.console.aliyun.com/',
+    note: '阿里云百炼 OpenAI 兼容接口；Qwen3.7 / 3.8 / Qwen4 的思考档位按官方规则列。',
+  },
+  {
+    id: 'gemini', name: 'Gemini', api: 'openai-completions',
+    defaultBaseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai', keyPlaceholder: 'AIza…',
+    consoleUrl: 'https://aistudio.google.com/apikey',
+    note: 'Google 的 OpenAI 兼容端点；模型名单和窗口按接口返回的来。',
+  },
+  {
+    id: 'minimax', name: 'MiniMax', api: 'openai-completions',
+    defaultBaseUrl: 'https://api.minimaxi.com/v1', keyPlaceholder: 'eyJ…',
+    consoleUrl: 'https://platform.minimaxi.com/',
+    note: 'MiniMax 开放平台 OpenAI 兼容接口；M3.1 Flash / M4 自适应思考强制开，档位 low～max，不能关。',
+  },
+  {
+    id: 'hunyuan', name: '腾讯混元', api: 'openai-completions',
+    defaultBaseUrl: 'https://api.hunyuan.cloud.tencent.com/v1', keyPlaceholder: 'sk-…',
+    consoleUrl: 'https://console.cloud.tencent.com/hunyuan',
+    note: '腾讯混元 OpenAI 兼容接口；Hy4 / Hy4-Flash 只有 high 和「不思考」两档。',
+  },
+];
+const PRESET_BY_ID = Object.fromEntries(PRESETS.map((p) => [p.id, p]));
+const MODELS = {
+  anthropic: [
+    { id: 'claude-opus-5-5', name: 'Claude Opus 5.5' },
+    { id: 'claude-sonnet-5', name: 'Claude Sonnet 5' },
+    { id: 'claude-haiku-5-5', name: 'Claude Haiku 5.5' },
+  ],
+  openai: [
+    { id: 'gpt-6.2-sol', name: 'GPT-6.2 Sol' },
+    { id: 'gpt-5.6-sol', name: 'GPT-5.6 Sol' },
+    { id: 'gpt-5.6-luna', name: 'GPT-5.6 Luna' },
+    { id: 'gpt-5.6-terra', name: 'GPT-5.6 Terra' },
+  ],
+  deepseek: [
+    { id: 'deepseek-v4.1-flash', name: 'DeepSeek V4.1 Flash' },
+    { id: 'deepseek-v4.1', name: 'DeepSeek V4.1' },
+  ],
+  glm: [
+    { id: 'glm-5.4', name: 'GLM-5.4' },
+    { id: 'glm-5.3', name: 'GLM-5.3' },
+    { id: 'glm-5.3-flash', name: 'GLM-5.3-Flash' },
+  ],
+  kimi: [
+    { id: 'kimi-k3.1-pro', name: 'Kimi K3.1 Pro' },
+    { id: 'kimi-k3', name: 'Kimi K3' },
+  ],
+  qwen: [
+    { id: 'qwen4-max', name: 'Qwen4 Max' },
+    { id: 'qwen3.8-max', name: 'Qwen3.8 Max' },
+  ],
+  gemini: [
+    { id: 'gemini-3.2-pro', name: 'Gemini 3.2 Pro' },
+    { id: 'gemini-3.2-flash', name: 'Gemini 3.2 Flash' },
+  ],
+  minimax: [
+    { id: 'minimax-m4', name: 'MiniMax M4' },
+    { id: 'minimax-m3.1-flash', name: 'MiniMax M3.1 Flash' },
+  ],
+  hunyuan: [
+    { id: 'hy4', name: '混元 Hy4' },
+    { id: 'hy4-flash', name: '混元 Hy4-Flash' },
+  ],
+  magpie: [
+    { id: 'auto/deepseek-v4.1-flash', name: 'auto/deepseek-v4.1-flash' },
+    { id: 'trae-cn/minimax-m4', name: 'trae-cn/minimax-m4' },
+  ],
+  custom: [
+    { id: 'gpt-6.2-sol', name: 'GPT-6.2 Sol' },
+    { id: 'claude-opus-5-5', name: 'Claude Opus 5.5' },
+    { id: 'gemini-3.2-pro', name: 'Gemini 3.2 Pro' },
+  ],
+};
+const NAV = [
+  ['general', '通用'], ['model', '模型'], ['selection', '划词'], ['capture', '截图'],
+  ['appearance', '外观'], ['extend', '扩展'], ['session', '会话'], ['keys', '快捷键'], ['about', '关于'],
+];
+const SCENARIO_CAPTIONS = {
+  multi: '多供应商：Claude、DeepSeek、智谱 GLM 已配置；「本机 Magpie 网关」和「公司中转站」都是自定义来源（排在最前，可改名、改端口或删除）。卡片默认最多两行，其余点「查看更多」展开。右上角切到「模型菜单」看输入框里的分组下拉。',
+  first: '初次配置：只预置了自定义来源「本机 Magpie 网关」并填了 Key；内置厂商卡片都是「未配置」，可用模型里只有它的两个模型。',
+  error: '连接失败：OpenAI 的 Key 失效（401），本机 Magpie 网关没启动（连接被拒）；它们已勾选的模型归到「已勾选但这次没拉到」，点「去修改」能回到对应供应商。',
+};
+const PICKER_CAPTION = '输入框模型菜单：只列已勾选的模型，按供应商分组；同名模型（如 gpt-6.2-sol）靠分组区分，当前模型带勾。点模型按钮开合菜单，点选项切换当前模型。';
+
+/* ---------- 状态 ---------- */
+const state = {
+  view: 'settings',
+  theme: 'light',
+  scenario: 'multi',
+  providers: {},
+  customOrder: [],
+  nextCustom: 1,
+  selectedProvider: 'anthropic',
+  enabled: [],
+  model: 'magpie/auto/deepseek-v4.1-flash',
+  efforts: {},
+  maxTokensText: '32000',
+  pickerOpen: true,
+  providersExpanded: false,
+  modal: null,
+  _gen: 0,
+  _resetScroll: false,
+};
+let testSeq = 0;
+let toastTimer = 0;
+
+/* ---------- 模型引用 / 状态小工具 ---------- */
+const providerOfRef = (ref) => {
+  const i = ref.indexOf('/');
+  return i === -1 ? 'magpie' : ref.slice(0, i);
+};
+const idOfRef = (ref) => {
+  const i = ref.indexOf('/');
+  return i === -1 ? ref : ref.slice(i + 1);
+};
+const shortName = (id) => id.replace(/^claude-(kr-claude-)?/, '') || id;
+const providerOrder = () => [...BUILTIN_ORDER, ...state.customOrder];
+const apiLabel = (api) => API_LABELS[api] || api;
+const isConfigured = (p) => Boolean(p && p.saved && p.baseUrl.trim());
+const logoSvg = (p) => (p.id === 'magpie' ? LOGOS.magpie : p.kind === 'custom' ? LOGOS.custom : LOGOS[p.id]) || LOGOS.custom;
+const tintClass = (p) => (p.id === 'magpie' ? 'tint-magpie' : `tint-${p.kind === 'custom' ? 'custom' : p.id}`);
+
+function providerStatus(p) {
+  if (!isConfigured(p)) return { cls: 'is-idle', label: '未配置' };
+  if (p.status === 'testing') return { cls: 'is-testing', label: '连接中…' };
+  if (p.status === 'error') return { cls: 'is-err', label: '连接失败' };
+  return { cls: 'is-ok', label: '已连接' };
+}
+function footInfo(p) {
+  if (!isConfigured(p)) return { cls: 'is-idle', text: '还没有配置，填好 Key 和地址后会自动拉取模型列表。' };
+  if (p.status === 'testing') return { cls: 'is-testing', text: '正在拉取模型列表…' };
+  if (p.status === 'error') return { cls: 'is-err', text: p.error };
+  return { cls: 'is-ok', text: `已连接，拉到 ${p.models.length} 个模型` };
+}
+function customApiHint(api) {
+  return CUSTOM_API_HINTS[api] || '';
+}
+function customBasePlaceholder(api) {
+  return api === 'anthropic-messages' ? 'https://api.example.com' : 'https://api.example.com/v1';
+}
+function basePlaceholder(p) {
+  return p.kind === 'custom' ? customBasePlaceholder(p.api) : p.defaultBaseUrl;
+}
+function baseHint(p) {
+  if (p.kind === 'custom') return customApiHint(p.api);
+  if (p.api === 'anthropic-messages') {
+    return `Anthropic SDK 的 baseURL：只填域名、不带 /v1，SDK 自己拼 /v1/messages。清空后恢复默认地址 ${p.defaultBaseUrl}。`;
+  }
+  return `OpenAI SDK 的 baseURL，一般以 /v1 结尾；只填域名会自动补上 /v1。清空后恢复默认地址 ${p.defaultBaseUrl}。`;
+}
+function keyHint(p) {
+  if (p.saved) return `已保存，末四位 ${p.keyTail}。填写新的 key 会替换它。`;
+  if (p.id === 'magpie') return '还没有填写。本机网关任意 Key 都收，例如 magpie-xiaohei。';
+  return '还没有填写。';
+}
+function presetNote(p) {
+  return p.kind === 'custom' ? `模型引用前缀固定是 ${p.id}/；名称随时可改，引用不变。` : p.note;
+}
+
+/* ---------- 模型档位（和仓库里的规则对齐的示意版） ---------- */
+function effortSpec(ref) {
+  const id = idOfRef(ref).toLowerCase();
+  if (id.includes('deepseek')) return { levels: ['off', 'low', 'high', 'max'], def: 'high' };
+  if (id.includes('opus')) return { levels: ['low', 'medium', 'high', 'xhigh', 'max'], def: 'high' };
+  if (/sonnet-5(?![0-9])/.test(id)) return { levels: ['off', 'low', 'medium', 'high', 'xhigh', 'max'], def: 'high' };
+  if (/haiku-5(?![0-9])/.test(id)) return { levels: ['off', 'low', 'medium', 'high', 'xhigh', 'max'], def: 'high' };
+  if (id.includes('hy4')) return { levels: ['off', 'high'], def: 'high' };
+  if (id.includes('glm')) return { levels: ['low', 'high', 'max'], def: 'high' };
+  if (id.includes('kimi')) return { levels: ['low', 'high', 'max'], def: 'high' };
+  if (/qwen-?4(?![0-9])/.test(id)) return { levels: ['off', 'low', 'high', 'xhigh'], def: 'high' };
+  if (id.includes('qwen')) return { levels: ['off', 'low', 'medium', 'xhigh'], def: 'xhigh' };
+  if (id.includes('minimax')) return { levels: ['low', 'medium', 'high', 'xhigh', 'max'], def: 'high' };
+  if (id.includes('gpt-5.6')) return { levels: ['off', 'low', 'medium', 'high', 'xhigh', 'max'], def: 'high' };
+  if (id.includes('gpt-6')) return { levels: ['low', 'medium', 'high', 'xhigh', 'max'], def: 'high' };
+  return { levels: ['off', 'low', 'medium', 'high'], def: 'off' };
+}
+function effortFor(ref) {
+  const spec = effortSpec(ref);
+  const saved = state.efforts[ref];
+  return spec.levels.includes(saved) ? saved : spec.def;
+}
+const effortLabel = (level) => (level === 'off' ? '不思考' : `思考 ${level}`);
+
+/* ---------- 建对象 / 场景 ---------- */
+function makePreset(preset) {
+  return {
+    id: preset.id, kind: 'preset', name: preset.name, api: preset.api,
+    baseUrl: preset.defaultBaseUrl, defaultBaseUrl: preset.defaultBaseUrl,
+    keyPlaceholder: preset.keyPlaceholder, consoleUrl: preset.consoleUrl, note: preset.note,
+    saved: false, keyTail: '', lastKey: '', draftKey: '', status: 'unconfigured', error: '', _failError: '',
+    models: [], _models: cloneModels(MODELS[preset.id] || []), _seq: 0, _initialBase: preset.defaultBaseUrl,
+  };
+}
+function makeCustom(id, over = {}) {
+  return {
+    id, kind: 'custom', name: '自定义来源', api: 'openai-completions', baseUrl: '', defaultBaseUrl: '',
+    keyPlaceholder: 'sk-…', consoleUrl: '', note: '',
+    saved: false, keyTail: '', lastKey: '', draftKey: '', status: 'unconfigured', error: '', _failError: '',
+    models: [], _models: cloneModels(MODELS.custom), _seq: 0, _initialBase: '',
+    ...over,
+  };
+}
+function makeMagpieCustom(over = {}) {
+  return makeCustom('magpie', {
+    name: '本机 Magpie 网关', api: 'openai-completions',
+    baseUrl: 'http://127.0.0.1:3425/v1', keyPlaceholder: 'magpie-xiaohei',
+    _models: cloneModels(MODELS.magpie),
+    ...over,
+  });
+}
+
+function markProvider(p, over) {
+  Object.assign(p, over);
+  p._failError = over._failError || '';
+  if (over.status !== 'error') p.error = '';
+  if (over.status === 'ok') p.models = cloneModels(p._models);
+  else p.models = [];
+}
+
+function loadScenario(name, preferredProvider) {
+  state._gen += 1;
+  state.scenario = name;
+  const providers = {};
+  for (const preset of PRESETS) providers[preset.id] = makePreset(preset);
+  let customOrder = [];
+  let nextCustom = 1;
+  let enabled = [];
+  let model = 'magpie/auto/deepseek-v4.1-flash';
+  let selected = 'magpie';
+
+  if (name === 'multi') {
+    markProvider(providers.anthropic, { saved: true, lastKey: 'sk-ant-api03-demo-k3f9', keyTail: 'k3f9', status: 'ok' });
+    markProvider(providers.deepseek, { saved: true, lastKey: 'sk-deepseek-demo-7a2c', keyTail: '7a2c', status: 'ok' });
+    markProvider(providers.glm, { saved: true, lastKey: '4f8a-demo-8a2f', keyTail: '8a2f', status: 'ok' });
+    providers.magpie = makeMagpieCustom({ saved: true, lastKey: 'magpie-xiaohei', keyTail: 'ohei', status: 'ok' });
+    providers['custom-1'] = makeCustom('custom-1', {
+      name: '公司中转站', baseUrl: 'https://relay.example.com/v1', saved: true,
+      lastKey: 'sk-relay-demo-f2a1', keyTail: 'f2a1', status: 'ok',
+    });
+    customOrder = ['magpie', 'custom-1'];
+    nextCustom = 2;
+    enabled = [
+      'anthropic/claude-opus-5-5', 'anthropic/claude-sonnet-5',
+      'deepseek/deepseek-v4.1-flash', 'deepseek/deepseek-v4.1',
+      'glm/glm-5.4',
+      'magpie/auto/deepseek-v4.1-flash', 'magpie/trae-cn/minimax-m4',
+      'custom-1/gpt-6.2-sol',
+    ];
+    model = 'deepseek/deepseek-v4.1-flash';
+    selected = 'anthropic';
+  } else if (name === 'first') {
+    providers.magpie = makeMagpieCustom({ saved: true, lastKey: 'magpie-xiaohei', keyTail: 'ohei', status: 'ok' });
+    customOrder = ['magpie'];
+    nextCustom = 1;
+    enabled = ['magpie/auto/deepseek-v4.1-flash', 'magpie/trae-cn/minimax-m4'];
+    model = 'magpie/auto/deepseek-v4.1-flash';
+    selected = 'magpie';
+  } else {
+    markProvider(providers.anthropic, { saved: true, lastKey: 'sk-ant-api03-demo-k3f9', keyTail: 'k3f9', status: 'ok' });
+    markProvider(providers.deepseek, { saved: true, lastKey: 'sk-deepseek-demo-7a2c', keyTail: '7a2c', status: 'ok' });
+    markProvider(providers.openai, {
+      saved: true, lastKey: 'sk-dead-demo-9b1c', keyTail: '9b1c', status: 'error',
+      error: AUTH_ERROR, _failError: AUTH_ERROR,
+    });
+    providers.magpie = makeMagpieCustom({
+      saved: true, lastKey: 'magpie-xiaohei', keyTail: 'ohei', status: 'error',
+      error: NET_ERROR, _failError: NET_ERROR,
+    });
+    providers['custom-1'] = makeCustom('custom-1', {
+      name: '公司中转站', baseUrl: 'https://relay.example.com/v1', saved: true,
+      lastKey: 'sk-relay-demo-f2a1', keyTail: 'f2a1', status: 'ok',
+    });
+    customOrder = ['magpie', 'custom-1'];
+    nextCustom = 2;
+    enabled = [
+      'anthropic/claude-opus-5-5', 'deepseek/deepseek-v4.1-flash',
+      'openai/gpt-6.2-sol', 'magpie/auto/deepseek-v4.1-flash', 'custom-1/gpt-6.2-sol',
+    ];
+    model = 'deepseek/deepseek-v4.1-flash';
+    selected = 'openai';
+  }
+  Object.values(providers).forEach((p) => { p.models = p.status === 'ok' ? cloneModels(p._models) : []; });
+  Object.values(providers).forEach((p) => { p._initialBase = p.baseUrl; });
+
+  state.providers = providers;
+  state.customOrder = customOrder;
+  state.nextCustom = nextCustom;
+  state.enabled = enabled;
+  state.model = model;
+  state.selectedProvider = preferredProvider && providers[preferredProvider] ? preferredProvider : selected;
+  state.efforts = {};
+  state.maxTokensText = '32000';
+  state.modal = null;
+  state.pickerOpen = true;
+  state.providersExpanded = false;
+  state._resetScroll = true;
+}
+
+/* ---------- 启停连接测试（模拟 620ms 后返回） ---------- */
+function startTest(p) {
+  if (p.kind === 'preset' && !p.baseUrl.trim()) p.baseUrl = p.defaultBaseUrl;
+  const token = ++testSeq;
+  p._seq = token;
+  if (!isConfigured(p)) {
+    p.status = 'unconfigured'; p.error = ''; p.models = [];
+    return;
+  }
+  p.status = 'testing'; p.error = ''; p.models = [];
+  const raw = p.baseUrl.trim();
+  if (!/^https?:\/\//i.test(raw)) {
+    p.status = 'error'; p.error = '地址不是合法的网址，只支持 http / https';
+    return;
+  }
+  if (p._failError && p._failError.includes('连不上') && raw !== p._initialBase) p._failError = '';
+  const fail = p._failError;
+  const gen = state._gen;
+  setTimeout(() => {
+    if (gen !== state._gen || p._seq !== token) return;
+    if (fail) {
+      p.status = 'error'; p.error = fail; p.models = [];
+    } else {
+      p.status = 'ok'; p.error = ''; p.models = cloneModels(p._models);
+    }
+    render();
+  }, 620);
+}
+
+/** 把输入框里没保存的 key 落成已保存，并启动连接测试。 */
+function flushDrafts() {
+  let changed = false;
+  for (const p of Object.values(state.providers)) {
+    const draft = p.draftKey.trim();
+    if (!draft) continue;
+    p.saved = true;
+    p.keyTail = draft.slice(-4);
+    p.lastKey = draft;
+    p.draftKey = '';
+    p._failError = draft.includes('bad') ? AUTH_ERROR : '';
+    startTest(p);
+    changed = true;
+  }
+  return changed;
+}
+/* ---------- 渲染：设置页 ---------- */
+function settingsNav() {
+  return NAV.map(([id, label]) => (id === 'model'
+    ? `<button type="button" class="settings-group-link is-active" aria-current="page">${label}</button>`
+    : `<button type="button" class="settings-group-link" data-action="nav-other" data-label="${label}">${label}</button>`)).join('');
+}
+
+function providerTile(p) {
+  const st = providerStatus(p);
+  const selected = p.id === state.selectedProvider;
+  const apiText = `${p.kind === 'custom' ? '自定义 · ' : ''}${apiLabel(p.api)}`;
+  return `<button type="button" class="provider-tile${selected ? ' is-selected' : ''}" data-action="select-provider" data-id="${esc(p.id)}" aria-pressed="${selected}">
+    <span class="provider-logo ${tintClass(p)}">${logoSvg(p)}</span>
+    <span class="tile-body">
+      <span class="tile-name-row">
+        <span class="tile-name" data-tile-name="${esc(p.id)}">${esc(p.name)}</span>
+        <span class="tile-status ${st.cls}"><i></i>${st.label}</span>
+      </span>
+      <span class="tile-api">${esc(apiText)}</span>
+    </span>
+  </button>`;
+}
+
+function providerBlock() {
+  const customs = state.customOrder.map((id) => state.providers[id]).filter(Boolean);
+  const builtins = BUILTIN_ORDER.map((id) => state.providers[id]).filter(Boolean);
+  const all = [...customs, ...builtins];
+  const expanded = state.providersExpanded;
+  const chosen = new Set();
+  if (state.selectedProvider && state.providers[state.selectedProvider]) chosen.add(state.selectedProvider);
+  if (!expanded) {
+    for (const p of customs) { if (chosen.size >= MAX_VISIBLE_PROVIDERS) break; chosen.add(p.id); }
+    for (const p of builtins) { if (chosen.size >= MAX_VISIBLE_PROVIDERS) break; if (isConfigured(p)) chosen.add(p.id); }
+    for (const p of builtins) { if (chosen.size >= MAX_VISIBLE_PROVIDERS) break; chosen.add(p.id); }
+  }
+  const visible = expanded ? all : all.filter((p) => chosen.has(p.id));
+  const hiddenCount = all.length - visible.length;
+  const moreRow = all.length > MAX_VISIBLE_PROVIDERS
+    ? `<div class="provider-more-row"><button type="button" class="provider-more" data-action="toggle-providers" aria-expanded="${expanded}">${expanded ? '收起' : `查看更多（还有 ${hiddenCount} 个）`} ${icon('chevron')}</button></div>`
+    : '';
+  return `<section class="settings-block" id="block-providers">
+    <div class="settings-block-head">
+      <div class="settings-block-title">
+        <h2>模型供应商</h2>
+        <p>填好 Key 和地址的供应商会出现在下面的「可用模型」里。自定义来源排在最前面，其余按已配置优先展示，最多两行；点「查看更多」展开全部。</p>
+      </div>
+      <div class="settings-block-aside">
+        <button type="button" class="btn-quiet" data-action="add-custom">${icon('plus')}自定义来源</button>
+      </div>
+    </div>
+    <div class="provider-grid">${visible.map(providerTile).join('')}</div>
+    ${moreRow}
+    ${providerDetail(state.providers[state.selectedProvider])}
+  </section>`;
+}
+
+function providerDetail(p) {
+  if (!p) return '';
+  const foot = footInfo(p);
+  const isCustom = p.kind === 'custom';
+  const baseChanged = !isCustom && p.baseUrl.trim() !== p.defaultBaseUrl;
+  const rows = [];
+  if (isCustom) {
+    rows.push(`<div class="settings-row is-stacked is-field">
+      <div class="field-label-row">
+        <span class="settings-text"><strong>名称</strong><span>只是显示名；来源 id 固定是 ${esc(p.id)}，改名不影响已经保存的模型引用。</span></span>
+      </div>
+      <input class="settings-input is-text" type="text" maxlength="40" spellcheck="false" data-focus="name-${esc(p.id)}" data-change="name" data-id="${esc(p.id)}" value="${esc(p.name)}" placeholder="给这个来源起个名字" aria-label="自定义来源名称">
+    </div>`);
+    rows.push(`<div class="settings-row is-stacked is-field">
+      <div class="field-label-row">
+        <span class="settings-text"><strong>接口类型</strong><span>${esc(customApiHint(p.api))}</span></span>
+      </div>
+      <select class="settings-select" data-change="api" data-focus="api-${esc(p.id)}" data-id="${esc(p.id)}" aria-label="接口类型">${CUSTOM_API_OPTIONS.map((o) => `<option value="${o.id}"${o.id === p.api ? ' selected' : ''}>${esc(o.label)}</option>`).join('')}</select>
+    </div>`);
+  }
+  rows.push(`<div class="settings-row is-stacked is-field">
+    <div class="field-label-row">
+      <span class="settings-text"><strong>API Key</strong><span>${esc(keyHint(p))}</span></span>
+      ${p.consoleUrl ? `<a class="subtle-link" href="${esc(p.consoleUrl)}" target="_blank" rel="noreferrer noopener">获取 Key ${icon('external')}</a>` : ''}
+    </div>
+    <div class="settings-field-row">
+      <input class="settings-input" type="password" autocomplete="off" spellcheck="false" data-focus="key-${esc(p.id)}" data-commit="key" data-id="${esc(p.id)}" value="${esc(p.draftKey)}" placeholder="${p.saved ? '留空表示不修改' : esc(p.keyPlaceholder)}" aria-label="${esc(p.name)} API Key">
+      ${p.saved ? `<button type="button" class="btn-quiet" data-action="clear-key" data-id="${esc(p.id)}">清除</button>` : ''}
+    </div>
+  </div>`);
+  rows.push(`<div class="settings-row is-stacked is-field">
+    <div class="field-label-row">
+      <span class="settings-text"><strong>地址</strong><span>${esc(baseHint(p))}</span></span>
+      ${baseChanged ? `<button type="button" class="subtle-link" data-action="reset-base" data-id="${esc(p.id)}">恢复默认</button>` : ''}
+    </div>
+    <input class="settings-input" type="url" spellcheck="false" data-focus="base-${esc(p.id)}" data-commit="base" data-id="${esc(p.id)}" value="${esc(p.baseUrl)}" placeholder="${esc(basePlaceholder(p))}" aria-label="${esc(p.name)} 地址">
+  </div>`);
+
+  return `<div class="settings-card provider-card">
+    <div class="provider-detail-head">
+      <div class="detail-ident">
+        <span class="provider-logo lg ${tintClass(p)}">${logoSvg(p)}</span>
+        <div>
+          <div class="detail-name-row">
+            <strong data-provider-name="${esc(p.id)}">${esc(p.name)}</strong>
+            <span class="api-pill">${esc(apiLabel(p.api))}</span>
+          </div>
+          <div class="detail-note">${esc(presetNote(p))}</div>
+        </div>
+      </div>
+      ${isCustom ? `<button type="button" class="btn-danger-quiet" data-action="delete-custom" data-id="${esc(p.id)}">${icon('trash')}删除来源</button>` : ''}
+    </div>
+    ${rows.join('')}
+    <div class="provider-detail-foot ${foot.cls}">
+      <span class="foot-status"><span class="status-dot"></span><span>${esc(foot.text)}</span></span>
+      <button type="button" class="btn-quiet" data-action="test-provider">${p.status === 'testing' ? `${icon('refresh', 'is-spinning')}测试中…` : '测试连接'}</button>
+    </div>
+  </div>`;
+}
+
+function modelOption(p, m) {
+  const ref = `${p.id}/${m.id}`;
+  const checked = state.enabled.includes(ref);
+  return `<li><label class="model-option${checked ? ' is-checked' : ''}">
+    <input type="checkbox" data-model-ref="${esc(ref)}"${checked ? ' checked' : ''}>
+    <span class="model-option-text">
+      <span class="model-option-name">${esc(m.name)}</span>
+      ${m.name !== m.id ? `<code>${esc(m.id)}</code>` : ''}
+    </span>
+  </label></li>`;
+}
+
+function missingOption(ref) {
+  const checked = state.enabled.includes(ref);
+  return `<li><label class="model-option${checked ? ' is-checked' : ''}">
+    <input type="checkbox" data-model-ref="${esc(ref)}"${checked ? ' checked' : ''}>
+    <span class="model-option-text">
+      <span class="model-option-name">${esc(shortName(idOfRef(ref)))}</span>
+      <code>${esc(ref)}</code>
+    </span>
+  </label></li>`;
+}
+
+function catalogGroup(p) {
+  let body;
+  let count = '';
+  if (p.status === 'testing') {
+    body = '<div class="catalog-loading"><span class="spinner"></span>正在拉取模型列表…</div>';
+  } else if (p.status === 'error') {
+    body = `<div class="catalog-group-error">
+      <span class="err-text">${icon('alert')}<span>${esc(p.error)}</span></span>
+      <button type="button" class="text-button" data-action="goto-provider" data-id="${esc(p.id)}">去修改</button>
+    </div>`;
+  } else {
+    count = `${p.models.length} 个`;
+    body = p.models.length
+      ? `<ul class="model-list">${p.models.map((m) => modelOption(p, m)).join('')}</ul>`
+      : '<p class="group-note">接口没有返回模型。</p>';
+  }
+  return `<section class="catalog-group">
+    <div class="catalog-group-head">
+      <span class="provider-logo sm ${tintClass(p)}">${logoSvg(p)}</span>
+      <strong>${esc(p.name)}</strong>
+      <span class="api-pill">${esc(apiLabel(p.api))}</span>
+      <span class="catalog-count">${count}</span>
+    </div>
+    ${body}
+  </section>`;
+}
+
+function catalogBlock() {
+  const listed = new Set();
+  const groups = [];
+  const unconfigured = [];
+  let anyTesting = false;
+  for (const id of providerOrder()) {
+    const p = state.providers[id];
+    if (!p) continue;
+    if (p.status === 'testing') anyTesting = true;
+    if (!isConfigured(p)) { unconfigured.push(p); continue; }
+    if (p.status === 'ok') p.models.forEach((m) => listed.add(`${p.id}/${m.id}`));
+    groups.push(catalogGroup(p));
+  }
+  const missing = state.enabled.filter((ref) => {
+    const p = state.providers[providerOfRef(ref)];
+    if (p && p.status === 'testing') return false;
+    return !listed.has(ref);
+  });
+  const unconfiguredHtml = unconfigured.length ? `<div class="catalog-unconfigured-list">
+      <span class="unconfigured-label">还没配置：</span>
+      ${unconfigured.map((p) => `<button type="button" class="unconfigured-chip" data-action="goto-provider" data-id="${esc(p.id)}" title="去填写 ${esc(p.name)} 的 Key 和地址"><span class="provider-logo sm ${tintClass(p)}">${logoSvg(p)}</span>${esc(p.name)}</button>`).join('')}
+    </div>` : '';
+  const missingHtml = missing.length ? `<section class="catalog-group">
+    <div class="catalog-group-head"><strong>已勾选但这次没拉到</strong><span class="catalog-count">${missing.length} 个</span></div>
+    <p class="group-note">来源连不上、Key 不对，或者模型已下架。可以先取消勾选；来源恢复后会重新出现在上面的分组里。</p>
+    <ul class="model-list">${missing.map(missingOption).join('')}</ul>
+  </section>` : '';
+  const body = groups.join('') + unconfiguredHtml + missingHtml;
+  return `<section class="settings-block" id="settings-model-catalog">
+    <div class="settings-block-head">
+      <div class="settings-block-title">
+        <h2>可用模型</h2>
+        <p>勾选的模型会出现在输入框的模型下拉里，也是会话模型和划词模型的可选范围。列表用已保存的地址和 Key 从各供应商现拉，按供应商分组；已勾选 ${state.enabled.length} 个。</p>
+      </div>
+      <div class="settings-block-aside">
+        <button type="button" class="btn-quiet" data-action="refresh-catalog"${anyTesting ? ' disabled' : ''}>${icon('refresh', anyTesting ? 'is-spinning' : '')}${anyTesting ? '正在拉取' : '刷新'}</button>
+      </div>
+    </div>
+    <div class="settings-card catalog-card">${body || '<p class="catalog-loading" style="padding:14px 16px">还没有配置好的供应商。</p>'}</div>
+  </section>`;
+}
+
+function enabledGroups() {
+  return providerOrder()
+    .map((id) => {
+      const provider = state.providers[id];
+      return { provider, models: state.enabled.filter((ref) => providerOfRef(ref) === id) };
+    })
+    .filter((g) => g.provider && g.models.length > 0);
+}
+
+function defaultsBlock() {
+  const groups = enabledGroups();
+  const options = groups.map((g) => `<optgroup label="${esc(g.provider.name)}">${g.models.map((ref) => `<option value="${esc(ref)}"${ref === state.model ? ' selected' : ''}>${esc(shortName(idOfRef(ref)))}</option>`).join('')}</optgroup>`).join('');
+  const levels = effortSpec(state.model).levels;
+  const currentEffort = effortFor(state.model);
+  const effortOptions = levels.map((level) => `<option value="${level}"${level === currentEffort ? ' selected' : ''}>${esc(effortLabel(level))}</option>`).join('');
+  return `<section class="settings-block">
+    <div class="settings-block-head">
+      <div class="settings-block-title">
+        <h2>默认模型与生成参数</h2>
+        <p>新会话默认用哪个模型、想多深、一次最多回多少字。每个会话各自记住自己的模型，输入框里换只影响当前会话。</p>
+      </div>
+    </div>
+    <div class="settings-card">
+      <label class="settings-row">
+        <span class="settings-text"><strong>会话模型</strong><span>新会话默认用哪个。只能从勾选的模型里选；下拉里按供应商分组。</span></span>
+        <select class="settings-select is-model" data-change="model" data-focus="model-select" aria-label="会话模型">${options}</select>
+      </label>
+      <label class="settings-row">
+        <span class="settings-text"><strong>思考强度</strong><span>${esc(shortName(idOfRef(state.model)))} 回答前想多久。每个模型分别记住，档位按模型自己的规则列（比如 GLM / Kimi 只有 low / high / max，Claude Opus 没有「不思考」）。越高越慢、越费 token；只影响会话模型，划词模型不用这个档位。</span></span>
+        <select class="settings-select is-short" data-change="effort" data-focus="effort-select" aria-label="思考强度">${effortOptions}</select>
+      </label>
+      <label class="settings-row">
+        <span class="settings-text"><strong>单次回复上限</strong><span>max_tokens，thinking 也计入，别给太小。范围 1024～128000，超过来源上限时按来源上限发。</span></span>
+        <input class="settings-input is-number" type="number" min="1024" max="128000" step="1024" data-change="maxTokens" data-focus="max-tokens" value="${esc(state.maxTokensText)}" aria-label="单次回复上限">
+      </label>
+    </div>
+  </section>`;
+}
+
+function currentBadge() {
+  const p = state.providers[providerOfRef(state.model)];
+  if (!p || !isConfigured(p)) return { cls: '', icon: 'alert', text: '当前模型的来源未配置' };
+  if (p.status === 'error') return { cls: '', icon: 'alert', text: '当前模型的来源连接失败' };
+  return { cls: 'is-ok', icon: 'check', text: '已配置' };
+}
+
+function renderSettings() {
+  const badge = currentBadge();
+  return `<div class="content-header">
+      <h1>设置</h1>
+      <span class="content-header-spacer"></span>
+      <span class="settings-saved" id="saved-text">已自动保存，下一次提问开始生效</span>
+      <span class="permission-badge ${badge.cls}">${icon(badge.icon)}${badge.text}</span>
+    </div>
+    <div class="settings-page">
+      <div class="settings-frame">
+        <nav class="settings-groups" aria-label="设置分组">${settingsNav()}</nav>
+        <div class="settings-panels">
+          <section class="settings-panel">
+            <header class="settings-group-head">
+              <h2>模型</h2>
+              <p>可以同时配置多个模型供应商，会话里随时切换。Claude、OpenAI 用官方原生协议，其余内置和自定义来源走 OpenAI 兼容接口；卡片默认只展示两行，点「查看更多」看全部。Key 只保存在本机、只有你的账户能读，不会显示在页面上。改动会自动保存；Key 和地址在按回车或点到别处时保存。</p>
+            </header>
+            ${providerBlock()}
+            ${catalogBlock()}
+            ${defaultsBlock()}
+          </section>
+        </div>
+      </div>
+    </div>`;
+}
+
+/* ---------- 渲染：输入框模型菜单 ---------- */
+function renderPicker() {
+  const groups = enabledGroups();
+  const menu = state.pickerOpen ? `<div class="picker-menu" role="menu" aria-label="选择模型">
+      ${groups.map((g) => `<div class="picker-group-title">
+          <span class="provider-logo sm ${tintClass(g.provider)}">${logoSvg(g.provider)}</span>${esc(g.provider.name)}<span class="count">${g.models.length}</span>
+        </div>${g.models.map((ref) => {
+          const selected = ref === state.model;
+          return `<button type="button" class="picker-item${selected ? ' is-selected' : ''}" role="menuitemradio" aria-checked="${selected}" data-action="pick-model" data-ref="${esc(ref)}" title="${esc(ref)}">
+            <span class="check">${icon('check')}</span><span class="label">${esc(shortName(idOfRef(ref)))}</span>
+          </button>`;
+        }).join('')}`).join('')}
+    </div>` : '';
+  return `<div class="content-header">
+      <h1>新会话</h1>
+      <span class="content-header-spacer"></span>
+      <span class="header-hint">模型菜单 · 按供应商分组</span>
+    </div>
+    <div class="composer-stage">
+      <div class="stage-center"><div class="stage-empty">有什么可以帮你？</div></div>
+      <div class="composer-box">
+        <div class="composer-input">问小黑点什么…（静态预览里的占位文字）</div>
+        <div class="composer-foot">
+          <span class="picker-anchor">
+            ${menu}
+            <button type="button" class="chip is-picker${state.pickerOpen ? ' is-open' : ''}" data-action="toggle-picker" title="${esc(state.model)}" aria-haspopup="menu" aria-expanded="${state.pickerOpen}">${esc(shortName(idOfRef(state.model)))} ${icon('chevron')}</button>
+          </span>
+          <span class="chip">上下文：不限 ${icon('chevron')}</span>
+          <span class="chip">思考：${esc(effortFor(state.model))} ${icon('chevron')}</span>
+          <span class="chip">自动 ${icon('chevron')}</span>
+          <span class="composer-spacer"></span>
+          <button type="button" class="send-btn" data-action="fake-send" title="发送（示意）" aria-label="发送">${icon('arrow-up')}</button>
+        </div>
+      </div>
+      <p class="stage-note">已勾选的模型按供应商分组；同名模型（如 gpt-6.2-sol）靠分组区分。点模型按钮开合菜单，点选项切换当前模型。</p>
+    </div>`;
+}
+
+/* ---------- 弹窗 / 提示 / 状态同步 ---------- */
+function renderModal() {
+  const root = document.getElementById('modal-root');
+  const m = state.modal;
+  if (!m || m.type !== 'delete-custom') { root.innerHTML = ''; return; }
+  const p = state.providers[m.id];
+  if (!p) { root.innerHTML = ''; return; }
+  const affected = state.enabled.filter((ref) => providerOfRef(ref) === m.id);
+  const currentAffected = providerOfRef(state.model) === m.id;
+  const remaining = state.enabled.filter((ref) => providerOfRef(ref) !== m.id);
+  const blocked = remaining.length === 0;
+  let body;
+  if (blocked) {
+    body = '至少保留一个勾选模型：请先在上面勾选别的模型，再回来删除这个来源。';
+  } else if (affected.length === 0 && !currentAffected) {
+    body = '删除后它的地址和 Key 会一起清掉，已保存的模型引用会失效。';
+  } else {
+    body = `来自它的 ${affected.length} 个已勾选模型会一起取消勾选${currentAffected ? '；当前会话模型是它，会切到第一个还勾着的模型' : ''}。已经写进会话的模型引用会失效。`;
+  }
+  root.innerHTML = `<div class="modal-scrim" data-modal-scrim>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+      <h2 id="modal-title">删除「${esc(p.name)}」？</h2>
+      <p>${esc(body)}</p>
+      <div class="modal-actions">
+        <button type="button" class="btn-quiet" data-modal-action="cancel">${blocked ? '知道了' : '取消'}</button>
+        ${blocked ? '' : `<button type="button" class="btn-danger" data-modal-action="confirm-delete" data-id="${esc(m.id)}">删除来源</button>`}
+      </div>
+    </div>
+  </div>`;
+}
+
+function toast(message) {
+  const el = document.getElementById('toast');
+  el.textContent = message;
+  el.classList.add('is-shown');
+  window.clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => el.classList.remove('is-shown'), 2300);
+}
+
+function updateChrome() {
+  document.documentElement.dataset.theme = state.theme;
+  document.querySelectorAll('[data-preview-view]').forEach((btn) => {
+    const on = btn.dataset.previewView === state.view;
+    btn.classList.toggle('is-active', on);
+    btn.setAttribute('aria-pressed', String(on));
+  });
+  document.querySelectorAll('[data-preview-scenario]').forEach((btn) => {
+    const on = btn.dataset.previewScenario === state.scenario;
+    btn.classList.toggle('is-active', on);
+    btn.setAttribute('aria-pressed', String(on));
+  });
+  const caption = document.getElementById('scenario-caption');
+  if (caption) caption.textContent = state.view === 'picker' ? PICKER_CAPTION : SCENARIO_CAPTIONS[state.scenario];
+  const themeBtn = document.getElementById('theme-toggle');
+  if (themeBtn) themeBtn.setAttribute('aria-label', state.theme === 'dark' ? '切到亮色' : '切到暗色');
+}
+
+function render() {
+  const stage = document.getElementById('stage');
+  const oldPage = stage.querySelector('.settings-page');
+  const oldScroll = oldPage ? oldPage.scrollTop : 0;
+  const active = document.activeElement;
+  const insideStage = active && active.closest && active.closest('#stage');
+  const focusId = insideStage && active.dataset ? active.dataset.focus : null;
+  const selStart = insideStage && active && typeof active.selectionStart === 'number' ? active.selectionStart : null;
+  const selEnd = insideStage && active && typeof active.selectionEnd === 'number' ? active.selectionEnd : null;
+
+  stage.innerHTML = state.view === 'settings' ? renderSettings() : renderPicker();
+  renderModal();
+  updateChrome();
+
+  const newPage = stage.querySelector('.settings-page');
+  if (newPage) newPage.scrollTop = state._resetScroll ? 0 : oldScroll;
+  state._resetScroll = false;
+  if (focusId) {
+    const el = stage.querySelector(`[data-focus="${cssEscape(focusId)}"]`);
+    if (el) {
+      el.focus({ preventScroll: true });
+      if (selStart !== null && el.setSelectionRange && (el.type === 'text' || el.type === 'password' || el.type === 'url')) {
+        try { el.setSelectionRange(selStart, selEnd === null ? selStart : selEnd); } catch { /* 忽略 */ }
+      }
+    }
+  }
+}
+/* ---------- 交互 ---------- */
+function toggleModel(ref, checked) {
+  flushDrafts();
+  if (checked) {
+    if (!state.enabled.includes(ref)) state.enabled.push(ref);
+    render();
+    return;
+  }
+  if (state.enabled.length <= 1) {
+    toast('至少勾选一个模型');
+    render();
+    return;
+  }
+  state.enabled = state.enabled.filter((item) => item !== ref);
+  if (state.model === ref) {
+    state.model = state.enabled[0];
+    toast(`会话模型已切到 ${shortName(idOfRef(state.model))}`);
+  }
+  render();
+}
+
+function deleteCustom(id) {
+  const p = state.providers[id];
+  if (!p) return;
+  state.enabled = state.enabled.filter((ref) => providerOfRef(ref) !== id);
+  if (providerOfRef(state.model) === id) state.model = state.enabled[0] || state.model;
+  delete state.providers[id];
+  state.customOrder = state.customOrder.filter((item) => item !== id);
+  if (state.selectedProvider === id) {
+    state.selectedProvider = state.customOrder[state.customOrder.length - 1] || 'anthropic';
+  }
+  state.modal = null;
+  render();
+  toast(`已删除自定义来源「${p.name}」`);
+}
+
+function handleAction(actionEl) {
+  const action = actionEl.dataset.action;
+  const id = actionEl.dataset.id;
+  switch (action) {
+    case 'select-provider': {
+      flushDrafts();
+      if (state.providers[id]) state.selectedProvider = id;
+      render();
+      break;
+    }
+    case 'toggle-providers': {
+      state.providersExpanded = !state.providersExpanded;
+      render();
+      break;
+    }
+    case 'add-custom': {
+      flushDrafts();
+      if (state.customOrder.length >= MAX_CUSTOMS) {
+        render();
+        toast('最多添加 8 个自定义来源');
+        break;
+      }
+      const n = state.nextCustom++;
+      const newId = `custom-${n}`;
+      const name = n === 1 ? '自定义来源' : `自定义来源 ${n}`;
+      state.providers[newId] = makeCustom(newId, { name });
+      state.customOrder.push(newId);
+      state.selectedProvider = newId;
+      render();
+      toast('已添加自定义来源，填好名称、地址和 Key 后点「测试连接」');
+      const input = document.querySelector(`[data-focus="name-${cssEscape(newId)}"]`);
+      if (input) { input.focus(); input.select(); }
+      break;
+    }
+    case 'delete-custom': {
+      flushDrafts();
+      if (state.providers[id]) state.modal = { type: 'delete-custom', id };
+      render();
+      break;
+    }
+    case 'clear-key': {
+      const p = state.providers[id];
+      if (!p) break;
+      p._seq = ++testSeq;
+      p.saved = false;
+      p.keyTail = '';
+      p.lastKey = '';
+      p.draftKey = '';
+      p._failError = '';
+      p.status = 'unconfigured';
+      p.error = '';
+      p.models = [];
+      render();
+      toast(`已清除 ${p.name} 的 API Key`);
+      break;
+    }
+    case 'reset-base': {
+      flushDrafts();
+      const p = state.providers[id];
+      if (!p) break;
+      if (p.defaultBaseUrl) p.baseUrl = p.defaultBaseUrl;
+      startTest(p);
+      render();
+      toast('地址已恢复默认');
+      break;
+    }
+    case 'test-provider': {
+      const p = state.providers[state.selectedProvider];
+      if (!p) break;
+      flushDrafts();
+      if (!isConfigured(p)) {
+        render();
+        toast(p.kind === 'custom' ? '先填写地址和 API Key' : '先填写 API Key');
+        break;
+      }
+      startTest(p);
+      render();
+      break;
+    }
+    case 'refresh-catalog': {
+      flushDrafts();
+      const configured = providerOrder().map((pid) => state.providers[pid]).filter(isConfigured);
+      if (!configured.length) {
+        render();
+        toast('先配置一个供应商');
+        break;
+      }
+      configured.forEach((p) => startTest(p));
+      render();
+      break;
+    }
+    case 'goto-provider': {
+      flushDrafts();
+      if (state.providers[id]) state.selectedProvider = id;
+      render();
+      window.requestAnimationFrame(() => {
+        document.getElementById('block-providers')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
+      break;
+    }
+    case 'nav-other':
+      toast(`这份预览只画了「模型」分组（「${actionEl.dataset.label || '其它'}」先略过）`);
+      break;
+    case 'toggle-picker':
+      state.pickerOpen = !state.pickerOpen;
+      render();
+      break;
+    case 'pick-model':
+      state.model = actionEl.dataset.ref;
+      state.pickerOpen = false;
+      render();
+      break;
+    case 'fake-send':
+      toast('这是静态预览，不会真的发送');
+      break;
+    default:
+      break;
+  }
+}
+
+function bindEvents() {
+  const stageEl = document.getElementById('stage');
+
+  stageEl.addEventListener('click', (event) => {
+    const actionEl = event.target.closest?.('[data-action]');
+    if (!actionEl) {
+      if (state.view === 'picker' && state.pickerOpen && !event.target.closest?.('.picker-anchor')) {
+        state.pickerOpen = false;
+        render();
+      }
+      return;
+    }
+    handleAction(actionEl);
+  });
+
+  stageEl.addEventListener('change', (event) => {
+    const t = event.target;
+    if (!t.matches) return;
+    if (t.matches('input[data-model-ref]')) {
+      toggleModel(t.dataset.modelRef, t.checked);
+      return;
+    }
+    if (t.matches('select[data-change="model"]')) {
+      flushDrafts();
+      state.model = t.value;
+      render();
+      return;
+    }
+    if (t.matches('select[data-change="effort"]')) {
+      state.efforts[state.model] = t.value;
+      return;
+    }
+    if (t.matches('select[data-change="api"]')) {
+      flushDrafts();
+      const p = state.providers[t.dataset.id];
+      if (!p) return;
+      p.api = t.value;
+      p._failError = '';
+      if (isConfigured(p)) startTest(p);
+      render();
+    }
+  });
+
+  stageEl.addEventListener('input', (event) => {
+    const t = event.target;
+    if (!t.dataset) return;
+    if (t.dataset.commit === 'key') {
+      const p = state.providers[t.dataset.id];
+      if (p) p.draftKey = t.value;
+      return;
+    }
+    if (t.dataset.commit === 'base') {
+      const p = state.providers[t.dataset.id];
+      if (p) p.baseUrl = t.value;
+      return;
+    }
+    if (t.dataset.change === 'name') {
+      const p = state.providers[t.dataset.id];
+      if (!p) return;
+      p.name = t.value;
+      const label = t.value.trim() || '自定义来源';
+      stageEl.querySelectorAll(`[data-tile-name="${cssEscape(p.id)}"], [data-provider-name="${cssEscape(p.id)}"]`)
+        .forEach((el) => { el.textContent = label; });
+      return;
+    }
+    if (t.dataset.change === 'maxTokens') {
+      state.maxTokensText = t.value;
+    }
+  });
+
+  stageEl.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter' || event.isComposing) return;
+    const t = event.target;
+    if (!t.dataset) return;
+    if (t.dataset.commit === 'key' || t.dataset.commit === 'base') {
+      event.preventDefault();
+      const p = state.providers[t.dataset.id];
+      flushDrafts();
+      if (p) startTest(p);
+      render();
+      if (p && isConfigured(p)) toast('已保存，正在拉取模型列表（预览模拟）');
+      return;
+    }
+    if (t.dataset.change === 'name') {
+      event.preventDefault();
+      const p = state.providers[t.dataset.id];
+      if (p) p.name = p.name.trim() || '自定义来源';
+      render();
+      return;
+    }
+    if (t.dataset.change === 'maxTokens') {
+      event.preventDefault();
+      t.blur();
+      render();
+    }
+  });
+
+  const modalRoot = document.getElementById('modal-root');
+  modalRoot.addEventListener('click', (event) => {
+    if (event.target.matches?.('[data-modal-scrim]')) {
+      state.modal = null;
+      render();
+      return;
+    }
+    const btn = event.target.closest?.('[data-modal-action]');
+    if (!btn) return;
+    if (btn.dataset.modalAction === 'cancel') {
+      state.modal = null;
+      render();
+    } else if (btn.dataset.modalAction === 'confirm-delete') {
+      deleteCustom(btn.dataset.id);
+    }
+  });
+
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && state.modal) {
+      state.modal = null;
+      render();
+    }
+  });
+
+  document.querySelectorAll('[data-preview-view]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.view = btn.dataset.previewView;
+      if (state.view === 'picker') state.pickerOpen = true;
+      render();
+    });
+  });
+  document.querySelectorAll('[data-preview-scenario]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      loadScenario(btn.dataset.previewScenario);
+      render();
+    });
+  });
+  document.getElementById('theme-toggle').addEventListener('click', () => {
+    state.theme = state.theme === 'dark' ? 'light' : 'dark';
+    updateChrome();
+  });
+}
+
+/* ---------- 启动 ---------- */
+function init() {
+  const params = new URLSearchParams(window.location.search);
+  if (params.get('theme') === 'dark') state.theme = 'dark';
+  if (params.get('view') === 'picker') state.view = 'picker';
+  const sc = params.get('scenario');
+  if (sc === 'multi' || sc === 'first' || sc === 'error') state.scenario = sc;
+  loadScenario(state.scenario, params.get('provider'));
+  bindEvents();
+  render();
+}
+
+init();
+
+</script>
+</body>
+</html>

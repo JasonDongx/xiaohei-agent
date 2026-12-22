@@ -1,7 +1,9 @@
 // 桌面端的模型设置：保存在 userData/model-settings.json（权限 600，只有本账户能读），API key 也在里面。
 // 不用系统钥匙串：风险大且各平台行为不一；key 明文存本账户私有文件里，和设置文件一起按 600 权限保护。
 // 小黑自己的工具读写这个目录都要确认（agent-guard 的敏感目录）；key 只按需注入 Agent Host 的环境变量，不发给渲染进程。
-// 一个模型来源：通用 OpenAI 兼容 API，地址和 key 都由用户填；模型都写成「来源/模型 id」。
+//
+// v3：内置 9 个厂商预设（providers 里记地址 / Key 覆盖），加上自定义来源（customProviders，含预置的
+// id 为 magpie 的「本机 Magpie 网关」）。模型都写成「来源/模型 id」；旧 api/... 归一成 magpie/...。
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { ModelSettingsView, ProviderSettingsView } from '../src/desktop/protocol.ts';
@@ -16,14 +18,11 @@ import {
   DEFAULT_TITLE_MODEL_ID,
   MAX_ENABLED_MODELS,
   MAX_TOKENS_RANGE,
-  PROVIDER_IDS,
-  PROVIDERS,
   contextLimitFromEnv,
   effortLabel,
   effortLevelsFor,
   isContextLimit,
   isEffortLevel,
-  isProviderId,
   normalizeModelRef,
   resolveEffort,
   shortModelName,
@@ -31,6 +30,21 @@ import {
   type HostEnvKey,
   type ProviderId,
 } from '../src/model-config.ts';
+import {
+  MAGPIE_DEFAULT_BASE_URL,
+  MAGPIE_NAME,
+  MAGPIE_NOTE,
+  MAGPIE_PROVIDER_ID,
+  MAX_CUSTOM_PROVIDERS,
+  PRESET_BY_ID,
+  PROVIDER_PRESETS,
+  isCustomProviderId,
+  isPresetId,
+  isProviderApi,
+  normalizeProviderId,
+  type ProviderApi,
+  type ProviderConnection,
+} from '../src/model-providers.ts';
 import {
   DEFAULT_STYLE,
   STYLE_ENV_KEY,
@@ -40,14 +54,27 @@ import {
   type StyleSettings,
 } from '../src/style-config.ts';
 
-type StoredProvider = {
+type StoredConnection = {
+  baseUrl?: string;
+  apiKey?: string;
+};
+
+type StoredCustomProvider = {
+  id: string;
+  name: string;
+  api: ProviderApi;
   baseUrl?: string;
   apiKey?: string;
 };
 
 type StoredSettings = {
-  version: 2;
-  providers: Partial<Record<ProviderId, StoredProvider>>;
+  version: 3;
+  /** 内置预设的连接覆盖（没改过的项不在表里，地址走预设默认值）。 */
+  providers: Record<string, StoredConnection>;
+  /** 自定义来源；第一条默认是预置的 magpie（用户删了就没了）。 */
+  customProviders: StoredCustomProvider[];
+  /** 下一个自定义来源的编号，删掉的不复用。 */
+  nextCustom?: number;
   model?: string;
   quickModel?: string;
   maxTokens?: number;
@@ -77,21 +104,88 @@ type Options = {
 };
 
 const MAX_KEY_LENGTH = 512;
+const MAX_NAME_LENGTH = 40;
+const CUSTOM_ID_PATTERN = /^custom-([1-9][0-9]{0,2})$/;
+
+type ResolvedProvider = {
+  id: ProviderId;
+  kind: 'preset' | 'custom';
+  name: string;
+  api: ProviderApi;
+  baseUrl: string;
+  defaultBaseUrl: string;
+  apiKey: string;
+  apiKeySource: 'settings' | 'env' | 'none';
+  configured: boolean;
+  keyPlaceholder: string;
+  consoleUrl?: string;
+  note?: string;
+};
+
+function seededMagpie(): StoredCustomProvider {
+  return { id: MAGPIE_PROVIDER_ID, name: MAGPIE_NAME, api: 'openai-completions' };
+}
+
+function freshStored(): StoredSettings {
+  return { version: 3, providers: {}, customProviders: [seededMagpie()], nextCustom: 1 };
+}
 
 export async function loadModelSettings(options: Options): Promise<ModelSettingsStore> {
   let stored = await readStored(options.file);
   const env = options.packaged ? {} : (options.fallbackEnv ?? {});
 
-  const provider = (id: ProviderId) => {
-    const { baseUrlEnv, apiKeyEnv, defaultBaseUrl } = PROVIDERS[id];
-    const storedKey = stored.providers[id]?.apiKey ?? '';
-    const envKey = env[apiKeyEnv]?.trim() ?? '';
+  const customById = (settings: StoredSettings, id: string): StoredCustomProvider | undefined =>
+    settings.customProviders.find((item) => item.id === id);
+
+  const resolvePreset = (settings: StoredSettings, id: string): ResolvedProvider => {
+    const preset = PRESET_BY_ID[id];
+    const saved = settings.providers[id] ?? {};
+    const baseUrl = saved.baseUrl?.trim() || preset.defaultBaseUrl;
+    const apiKey = saved.apiKey?.trim() ?? '';
     return {
-      baseUrl: stored.providers[id]?.baseUrl || env[baseUrlEnv]?.trim() || defaultBaseUrl,
-      apiKey: storedKey || envKey,
-      apiKeySource: storedKey ? 'settings' : envKey ? 'env' : 'none',
-    } as const;
+      id,
+      kind: 'preset',
+      name: preset.name,
+      api: preset.api,
+      baseUrl,
+      defaultBaseUrl: preset.defaultBaseUrl,
+      apiKey,
+      apiKeySource: apiKey ? 'settings' : 'none',
+      configured: Boolean(baseUrl && apiKey),
+      keyPlaceholder: preset.keyPlaceholder,
+      ...(preset.consoleUrl ? { consoleUrl: preset.consoleUrl } : {}),
+      note: preset.note,
+    };
   };
+
+  const resolveCustom = (custom: StoredCustomProvider): ResolvedProvider => {
+    const isMagpie = custom.id === MAGPIE_PROVIDER_ID;
+    const storedBase = custom.baseUrl?.trim() ?? '';
+    const envBase = isMagpie ? (env.XIAOHEI_BASE_URL?.trim() ?? '') : '';
+    const baseUrl = storedBase || envBase || (isMagpie ? MAGPIE_DEFAULT_BASE_URL : '');
+    const storedKey = custom.apiKey?.trim() ?? '';
+    const envKey = isMagpie ? (env.XIAOHEI_API_KEY?.trim() ?? '') : '';
+    const apiKey = storedKey || envKey;
+    return {
+      id: custom.id,
+      kind: 'custom',
+      name: custom.name,
+      api: custom.api,
+      baseUrl,
+      defaultBaseUrl: '',
+      apiKey,
+      apiKeySource: storedKey ? 'settings' : envKey ? 'env' : 'none',
+      configured: Boolean(baseUrl && apiKey),
+      keyPlaceholder: isMagpie ? 'magpie-xiaohei' : 'sk-…',
+      ...(isMagpie ? { note: MAGPIE_NOTE } : {}),
+    };
+  };
+
+  /** 所有来源：内置预设（按预设顺序）在前，自定义来源（含 magpie）在后。 */
+  const resolveAll = (settings: StoredSettings): ResolvedProvider[] => [
+    ...PROVIDER_PRESETS.map((preset) => resolvePreset(settings, preset.id)),
+    ...settings.customProviders.map(resolveCustom),
+  ];
 
   const models = (settings: StoredSettings) => {
     const model = settings.model || envModel(env.XIAOHEI_MODEL) || DEFAULT_MODEL_ID;
@@ -101,42 +195,62 @@ export async function loadModelSettings(options: Options): Promise<ModelSettings
     return { model, quickModel, enabledModels };
   };
 
-  const maxTokens = () => stored.maxTokens || validMaxTokens(env.XIAOHEI_MAX_TOKENS) || DEFAULT_MAX_TOKENS;
-  /** 每个模型记住的上下文上限；表里没这个模型就是不限。 */
-  const contextLimits = (): Record<string, number> => ({ ...stored.contextLimits });
-  /** 没记过时沿用环境变量里的 XIAOHEI_EFFORT，再不行用这个模型的默认档。 */
-  const effortFor = (ref: string): EffortLevel => resolveEffort(ref, stored.efforts?.[ref] ?? env.XIAOHEI_EFFORT?.trim());
-  const efforts = (): Record<string, EffortLevel> => {
-    const { model } = models(stored);
-    return { ...stored.efforts, [model]: effortFor(model) };
+  const maxTokens = (settings: StoredSettings = stored) =>
+    settings.maxTokens || validMaxTokens(env.XIAOHEI_MAX_TOKENS) || DEFAULT_MAX_TOKENS;
+  const contextLimits = (settings: StoredSettings = stored): Record<string, number> => ({ ...settings.contextLimits });
+  const effortFor = (settings: StoredSettings, ref: string): EffortLevel =>
+    resolveEffort(ref, settings.efforts?.[ref] ?? env.XIAOHEI_EFFORT?.trim());
+  const efforts = (settings: StoredSettings): Record<string, EffortLevel> => {
+    const { model } = models(settings);
+    return { ...settings.efforts, [model]: effortFor(settings, model) };
   };
 
-  const view = (): ModelSettingsView => ({
-    providers: PROVIDER_IDS.map((id): ProviderSettingsView => {
-      const current = provider(id);
-      return {
-        id,
-        name: PROVIDERS[id].name,
-        baseUrl: current.baseUrl,
-        defaultBaseUrl: PROVIDERS[id].defaultBaseUrl,
-        apiKeySource: current.apiKeySource,
-        apiKeyHint: current.apiKey ? current.apiKey.slice(-4) : '',
-      };
-    }),
-    ...models(stored),
-    maxTokens: maxTokens(),
-    contextLimits: contextLimits(),
-    efforts: efforts(),
-    maxTokensRange: { ...MAX_TOKENS_RANGE },
-    style: stored.style ?? DEFAULT_STYLE,
-    packaged: options.packaged,
-  });
+  const view = (): ModelSettingsView => {
+    const providers: ProviderSettingsView[] = resolveAll(stored).map((provider) => ({
+      id: provider.id,
+      kind: provider.kind,
+      name: provider.name,
+      api: provider.api,
+      baseUrl: provider.baseUrl,
+      defaultBaseUrl: provider.defaultBaseUrl,
+      apiKeySource: provider.apiKeySource,
+      apiKeyHint: provider.apiKey ? provider.apiKey.slice(-4) : '',
+      configured: provider.configured,
+      keyPlaceholder: provider.keyPlaceholder,
+      ...(provider.consoleUrl ? { consoleUrl: provider.consoleUrl } : {}),
+      ...(provider.note ? { note: provider.note } : {}),
+    }));
+    return {
+      providers,
+      ...models(stored),
+      maxTokens: maxTokens(),
+      contextLimits: contextLimits(),
+      efforts: efforts(stored),
+      maxTokensRange: { ...MAX_TOKENS_RANGE },
+      style: stored.style ?? DEFAULT_STYLE,
+      packaged: options.packaged,
+    };
+  };
 
   return {
     view,
     hostEnv: () => {
       const current = models(stored);
+      const resolved = resolveAll(stored);
+      const table: Record<string, ProviderConnection> = {};
+      for (const provider of resolved) {
+        table[provider.id] = {
+          api: provider.api,
+          name: provider.name,
+          baseUrl: provider.baseUrl,
+          apiKey: provider.apiKey,
+        };
+      }
+      const magpie = resolved.find((provider) => provider.id === MAGPIE_PROVIDER_ID);
       const result = {
+        XIAOHEI_PROVIDERS: JSON.stringify(table),
+        XIAOHEI_BASE_URL: magpie?.baseUrl ?? '',
+        XIAOHEI_API_KEY: magpie?.apiKey ?? '',
         XIAOHEI_MODEL: current.model,
         XIAOHEI_QUICK_MODEL: current.quickModel,
         XIAOHEI_TITLE_MODEL: envModel(env.XIAOHEI_TITLE_MODEL) || DEFAULT_TITLE_MODEL_ID,
@@ -147,29 +261,33 @@ export async function loadModelSettings(options: Options): Promise<ModelSettings
         XIAOHEI_CONTEXT_LIMIT: String(contextLimitFromEnv(env)),
         // 输入框旁选的上限按模型记，Host 按会话模型从这张表里查。
         XIAOHEI_CONTEXT_LIMITS: JSON.stringify(contextLimits()),
-        XIAOHEI_EFFORT: effortFor(current.model),
+        XIAOHEI_EFFORT: effortFor(stored, current.model),
         // 模型跟会话走：Host 要从这张表里找这个会话模型自己的档位。
-        XIAOHEI_EFFORTS: JSON.stringify(efforts()),
+        XIAOHEI_EFFORTS: JSON.stringify(efforts(stored)),
         // 手机上的模型选择器要列这些：Host 自己不存设置，只能由主进程推过去。
         XIAOHEI_ENABLED_MODELS: JSON.stringify(current.enabledModels),
         [STYLE_ENV_KEY]: styleTextFor(stored.style ?? DEFAULT_STYLE),
       } as Record<HostEnvKey, string>;
-      for (const id of PROVIDER_IDS) {
-        const { baseUrlEnv, apiKeyEnv } = PROVIDERS[id];
-        const connection = provider(id);
-        result[baseUrlEnv] = connection.baseUrl;
-        result[apiKeyEnv] = connection.apiKey;
-      }
       return result;
     },
     update: async (patch) => {
       const value = patchObject(patch, '设置');
-      const next: StoredSettings = { ...stored, providers: { ...stored.providers } };
+      const next: StoredSettings = {
+        ...stored,
+        providers: { ...stored.providers },
+        customProviders: stored.customProviders.map((item) => ({ ...item })),
+      };
+
+      // 先处理自定义来源的增删，后面的 providers 更新才能改到新加的那条。
+      if ('customProviders' in value) {
+        const ops = patchObject(value.customProviders, '自定义来源');
+        if ('add' in ops) addCustomProvider(next, ops.add);
+        if ('remove' in ops) removeCustomProvider(next, stringValue(ops.remove, '删除的自定义来源'), models(next));
+      }
 
       if ('providers' in value) {
         for (const [id, raw] of Object.entries(patchObject(value.providers, '模型来源'))) {
-          if (!isProviderId(id)) throw new Error(`不认识的模型来源：${id}`);
-          next.providers[id] = providerPatch(id, raw, next.providers[id] ?? {});
+          updateProvider(next, id, raw);
         }
       }
       if ('enabledModels' in value) next.enabledModels = enabledModelsValue(value.enabledModels);
@@ -204,46 +322,152 @@ export async function loadModelSettings(options: Options): Promise<ModelSettings
   };
 }
 
-function providerPatch(id: ProviderId, raw: unknown, current: StoredProvider): StoredProvider {
-  const label = PROVIDERS[id].name;
-  const value = patchObject(raw, label);
-  const stored: StoredProvider = { ...current };
+function addCustomProvider(settings: StoredSettings, raw: unknown): void {
+  const userCustoms = settings.customProviders.filter((item) => item.id !== MAGPIE_PROVIDER_ID).length;
+  if (userCustoms >= MAX_CUSTOM_PROVIDERS) {
+    throw new Error(`最多添加 ${MAX_CUSTOM_PROVIDERS} 个自定义来源`);
+  }
+  const value = patchObject(raw, '自定义来源');
+  const api = 'api' in value ? providerApiValue(value.api, '自定义来源的接口类型') : 'openai-completions';
+  const name = 'name' in value ? nameValue(value.name) : '自定义来源';
+  const baseUrl = 'baseUrl' in value ? normalizeBaseUrl(stringValue(value.baseUrl, '自定义来源 地址'), api, '自定义来源') : '';
+  const apiKey = 'apiKey' in value ? apiKeyValue(value.apiKey, '自定义来源 API Key') : '';
 
-  if ('baseUrl' in value) {
-    const baseUrl = normalizeBaseUrl(stringValue(value.baseUrl, `${label} 地址`), label);
-    if (baseUrl) stored.baseUrl = baseUrl;
-    else delete stored.baseUrl;
-  }
-  if ('apiKey' in value) {
-    const key = stringValue(value.apiKey, `${label} API Key`).trim();
-    if (!key) {
-      delete stored.apiKey;
-    } else {
-      if (key.length > MAX_KEY_LENGTH || /\s/.test(key)) throw new Error(`${label} API Key 格式不对：不能含空格或换行`);
-      stored.apiKey = key;
-    }
-  }
-  return stored;
+  let n = Math.max(settings.nextCustom ?? 1, maxCustomNumber(settings.customProviders) + 1);
+  while (settings.customProviders.some((item) => item.id === `custom-${n}`)) n += 1;
+  const id = `custom-${n}`;
+  settings.nextCustom = n + 1;
+  settings.customProviders.push({
+    id,
+    name,
+    api,
+    ...(baseUrl ? { baseUrl } : {}),
+    ...(apiKey ? { apiKey } : {}),
+  });
 }
 
-/** 文件是自己写的，但仍按字段校验，坏字段丢掉而不是让启动失败。旧版本里别的模型来源的设置在换来源后直接丢掉。 */
+function removeCustomProvider(settings: StoredSettings, id: string, current: { model: string; quickModel: string; enabledModels: string[] }): void {
+  const target = settings.customProviders.find((item) => item.id === id);
+  if (!target) throw new Error(`找不到自定义来源：${id}`);
+  const keep = current.enabledModels.filter((ref) => providerOfRef(ref) !== id);
+  if (keep.length === 0) {
+    throw new Error('至少保留一个勾选模型：先勾选别的模型，再删除这个来源');
+  }
+  settings.customProviders = settings.customProviders.filter((item) => item.id !== id);
+  const model = providerOfRef(current.model) === id ? keep[0] : current.model;
+  const quickModel = providerOfRef(current.quickModel) === id ? keep[0] : current.quickModel;
+  settings.model = model;
+  settings.quickModel = quickModel;
+  settings.enabledModels = keep.includes(model) && keep.includes(quickModel) ? keep : unique([...keep, model, quickModel]);
+  if (settings.efforts) settings.efforts = pickEfforts(settings.efforts, settings.enabledModels);
+  if (settings.contextLimits) settings.contextLimits = pickContextLimits(settings.contextLimits, settings.enabledModels);
+}
+
+function updateProvider(settings: StoredSettings, id: string, raw: unknown): void {
+  if (!isKnownProviderForStored(settings, id)) throw new Error(`不认识的模型来源：${id}`);
+  const value = patchObject(raw, `模型来源 ${id}`);
+  if (isPresetId(id)) {
+    if ('name' in value || 'api' in value) throw new Error(`内置预设 ${id} 不能修改名称或接口类型`);
+    const label = PRESET_BY_ID[id].name;
+    const stored = { ...(settings.providers[id] ?? {}) };
+    if ('baseUrl' in value) {
+      const baseUrl = normalizeBaseUrl(stringValue(value.baseUrl, `${label} 地址`), PRESET_BY_ID[id].api, label);
+      if (baseUrl) stored.baseUrl = baseUrl;
+      else delete stored.baseUrl;
+    }
+    if ('apiKey' in value) setConnectionKey(stored, value.apiKey, `${label} API Key`);
+    settings.providers[id] = stored;
+    return;
+  }
+
+  const custom = settings.customProviders.find((item) => item.id === id);
+  if (!custom) throw new Error(`找不到自定义来源：${id}`);
+  const label = custom.name;
+  if ('name' in value) custom.name = nameValue(value.name);
+  let api = custom.api;
+  if ('api' in value) {
+    api = providerApiValue(value.api, `${label} 的接口类型`);
+    custom.api = api;
+  }
+  if ('baseUrl' in value) {
+    const baseUrl = normalizeBaseUrl(stringValue(value.baseUrl, `${label} 地址`), api, custom.name);
+    if (baseUrl) custom.baseUrl = baseUrl;
+    else delete custom.baseUrl;
+  } else if ('api' in value && custom.baseUrl) {
+    // 改了协议但没重填地址：按新协议重新规整已有地址（比如 Anthropic 去掉 /v1）。
+    custom.baseUrl = normalizeBaseUrl(custom.baseUrl, api, custom.name) || undefined;
+    if (!custom.baseUrl) delete custom.baseUrl;
+  }
+  if ('apiKey' in value) {
+    const stored: StoredConnection = { ...(custom.apiKey ? { apiKey: custom.apiKey } : {}) };
+    setConnectionKey(stored, value.apiKey, `${custom.name} API Key`);
+    if (stored.apiKey) custom.apiKey = stored.apiKey;
+    else delete custom.apiKey;
+  }
+}
+
+function isKnownProviderForStored(settings: StoredSettings, id: string): boolean {
+  if (isPresetId(id)) return true;
+  return settings.customProviders.some((item) => item.id === id);
+}
+
+function setConnectionKey(stored: StoredConnection, value: unknown, label: string): void {
+  const key = apiKeyValue(value, label);
+  if (key) stored.apiKey = key;
+  else delete stored.apiKey;
+}
+
+/** 文件是自己写的，但仍按字段校验，坏字段丢掉而不是让启动失败。v2 文件读的时候自动迁到 v3。 */
 async function readStored(file: string): Promise<StoredSettings> {
   let text: string;
   try {
     text = await readFile(file, 'utf8');
   } catch (error) {
-    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return { version: 2, providers: {} };
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return freshStored();
     throw error;
   }
   const value = JSON.parse(text) as Record<string, unknown>;
-  const stored: StoredSettings = { version: 2, providers: {} };
-  const providers = isRecord(value.providers) ? value.providers : {};
-  for (const id of PROVIDER_IDS) {
-    const raw = isRecord(providers[id]) ? providers[id] : {};
-    const item: StoredProvider = {};
-    if (typeof raw.baseUrl === 'string' && raw.baseUrl) item.baseUrl = raw.baseUrl;
-    if (typeof raw.apiKey === 'string' && raw.apiKey) item.apiKey = raw.apiKey;
-    stored.providers[id] = item;
+  const isV3 = value.version === 3;
+  const stored: StoredSettings = isV3
+    ? { version: 3, providers: {}, customProviders: [] }
+    : migrateV2(value);
+
+  if (isV3) {
+    const providers = isRecord(value.providers) ? value.providers : {};
+    for (const preset of PROVIDER_PRESETS) {
+      const entry = providers[preset.id];
+      const raw: Record<string, unknown> = isRecord(entry) ? entry : {};
+      const item: StoredConnection = {};
+      if (typeof raw.baseUrl === 'string' && raw.baseUrl.trim()) item.baseUrl = raw.baseUrl.trim();
+      if (typeof raw.apiKey === 'string' && raw.apiKey.trim()) item.apiKey = raw.apiKey.trim();
+      if (item.baseUrl || item.apiKey) stored.providers[preset.id] = item;
+    }
+    const customList: unknown[] = Array.isArray(value.customProviders) ? value.customProviders : [];
+    const seen = new Set<string>();
+    let userCustoms = 0;
+    for (const raw of customList) {
+      if (!isRecord(raw)) continue;
+      const id = typeof raw.id === 'string' ? raw.id : '';
+      if (!isCustomProviderId(id) || seen.has(id)) continue;
+      if (id !== MAGPIE_PROVIDER_ID && userCustoms >= MAX_CUSTOM_PROVIDERS) continue;
+      seen.add(id);
+      const api = isProviderApi(raw.api) ? raw.api : 'openai-completions';
+      const name =
+        typeof raw.name === 'string' && raw.name.trim()
+          ? raw.name.trim().slice(0, MAX_NAME_LENGTH)
+          : id === MAGPIE_PROVIDER_ID
+            ? MAGPIE_NAME
+            : '自定义来源';
+      const item: StoredCustomProvider = { id, name, api };
+      if (typeof raw.baseUrl === 'string' && raw.baseUrl.trim()) item.baseUrl = raw.baseUrl.trim();
+      if (typeof raw.apiKey === 'string' && raw.apiKey.trim()) item.apiKey = raw.apiKey.trim();
+      stored.customProviders.push(item);
+      if (id !== MAGPIE_PROVIDER_ID) userCustoms += 1;
+    }
+    const next = typeof value.nextCustom === 'number' && Number.isInteger(value.nextCustom) && value.nextCustom > 0
+      ? value.nextCustom
+      : maxCustomNumber(stored.customProviders) + 1;
+    stored.nextCustom = Math.max(next, maxCustomNumber(stored.customProviders) + 1);
   }
 
   const model = typeof value.model === 'string' ? normalizeModelRef(value.model) : '';
@@ -277,11 +501,41 @@ async function readStored(file: string): Promise<StoredSettings> {
   return stored;
 }
 
+/** v2 只有一个通用来源 api（默认是 Magpie 网关）：搬成自定义来源 magpie，引用 api/... 归一成 magpie/...。 */
+function migrateV2(value: Record<string, unknown>): StoredSettings {
+  const providers = isRecord(value.providers) ? value.providers : {};
+  const legacy = isRecord(providers.api) ? providers.api : {};
+  const magpie: StoredCustomProvider = { id: MAGPIE_PROVIDER_ID, name: MAGPIE_NAME, api: 'openai-completions' };
+  if (typeof legacy.baseUrl === 'string' && legacy.baseUrl.trim()) {
+    try {
+      const normalized = normalizeBaseUrl(legacy.baseUrl, 'openai-completions', MAGPIE_NAME);
+      if (normalized) magpie.baseUrl = normalized;
+    } catch {
+      // 旧文件里的坏地址丢掉，走默认地址，不让启动失败。
+    }
+  }
+  if (typeof legacy.apiKey === 'string' && legacy.apiKey.trim()) magpie.apiKey = legacy.apiKey.trim();
+  return { version: 3, providers: {}, customProviders: [magpie], nextCustom: 1 };
+}
+
+function maxCustomNumber(customProviders: readonly StoredCustomProvider[]): number {
+  let max = 0;
+  for (const item of customProviders) {
+    const match = CUSTOM_ID_PATTERN.exec(item.id);
+    if (match) max = Math.max(max, Number(match[1]));
+  }
+  return max;
+}
+
 async function writeStored(file: string, data: StoredSettings): Promise<void> {
   await mkdir(path.dirname(file), { recursive: true });
   const temporary = `${file}.${process.pid}.tmp`;
   await writeFile(temporary, `${JSON.stringify(data, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
   await rename(temporary, file);
+}
+
+function providerOfRef(ref: string): string {
+  return normalizeProviderId(ref.slice(0, Math.max(0, ref.indexOf('/')))) ?? ref.split('/')[0];
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -298,8 +552,27 @@ function stringValue(value: unknown, label: string): string {
   return value;
 }
 
-/** 空字符串表示恢复默认地址。 */
-function normalizeBaseUrl(input: string, label: string): string {
+function nameValue(value: unknown): string {
+  const name = stringValue(value, '自定义来源名称').trim();
+  if (!name) throw new Error('自定义来源名称不能为空');
+  if (name.length > MAX_NAME_LENGTH) throw new Error(`自定义来源名称最多 ${MAX_NAME_LENGTH} 个字`);
+  return name;
+}
+
+function providerApiValue(value: unknown, label: string): ProviderApi {
+  if (!isProviderApi(value)) throw new Error(`${label}不对，可选：openai-completions、openai-responses、anthropic-messages`);
+  return value;
+}
+
+function apiKeyValue(value: unknown, label: string): string {
+  const key = stringValue(value, label).trim();
+  if (!key) return '';
+  if (key.length > MAX_KEY_LENGTH || /\s/.test(key)) throw new Error(`${label} 格式不对：不能含空格或换行`);
+  return key;
+}
+
+/** 空字符串表示恢复默认地址（预设）或清空地址（自定义来源）。 */
+function normalizeBaseUrl(input: string, api: ProviderApi, label: string): string {
   const raw = input.trim();
   if (!raw) return '';
   let url: URL;
@@ -310,8 +583,13 @@ function normalizeBaseUrl(input: string, label: string): string {
   }
   if (url.protocol !== 'https:' && url.protocol !== 'http:') throw new Error(`${label} 地址只支持 http/https`);
   if (url.username || url.password) throw new Error(`${label} 地址里不要带用户名或密码`);
-  // 这是 OpenAI SDK 的 baseURL（SDK 自己拼 /chat/completions），一般以 /v1 结尾。
-  // 只填了域名（path 是 / 或空）就补上 /v1；其他路径（/api/v1、/compatible-mode/v1 这类）原样留着。
+  if (api === 'anthropic-messages') {
+    // Anthropic SDK 自己拼 /v1/messages：地址只填域名、不带 /v1；误填了 /v1 结尾时去掉。
+    if (url.pathname === '/v1' || url.pathname === '/v1/') url.pathname = '/';
+    return url.toString().replace(/\/+$/, '');
+  }
+  // OpenAI SDK 的 baseURL（SDK 自己拼 /chat/completions 或 /responses），一般以 /v1 结尾。
+  // 只填了域名（path 是 / 或空）就补上 /v1；其他路径（/api/paas/v4、/compatible-mode/v1 这类）原样留着。
   const normalized = url.toString().replace(/\/+$/, '');
   return url.pathname === '/' || url.pathname === '' ? `${normalized}/v1` : normalized;
 }

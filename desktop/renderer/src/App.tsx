@@ -62,7 +62,7 @@ import { Icon } from './Icon.tsx';
 import { platformKeys } from './platform-keys.ts';
 import { InAppSelection } from './InAppSelection.tsx';
 import { ModelSettings } from './ModelSettings.tsx';
-import { costRatios, useModelCatalog } from './model-store.ts';
+import { costRatios, providerNames, useModelCatalog } from './model-store.ts';
 import { SchedulePage } from './SchedulePage.tsx';
 import { MemoryPage } from './MemoryPage.tsx';
 import { fetchPendingCount } from './memory-api.ts';
@@ -119,7 +119,9 @@ export function App() {
   /** 设置里勾选的模型，输入框的模型下拉只列这些。浏览器预览拿不到，为空。 */
   const [enabledModels, setEnabledModels] = useState<string[]>([]);
   /** 各模型的模型倍率（0.08X 这样的），显示在输入框的模型下拉里；和设置页的模型列表共用一次拉取。 */
-  const ratios = costRatios(useModelCatalog().catalog);
+  const catalog = useModelCatalog().catalog;
+  const ratios = costRatios(catalog);
+  const modelProviderNames = providerNames(catalog);
   /** 每个模型记住的思考强度，存在主进程的设置里。浏览器预览拿不到，为 null，输入框不显示。 */
   const [efforts, setEfforts] = useState<Record<string, EffortLevel> | null>(null);
   /** 每个模型记住的上下文上限（token 数，0 = 不限），存在主进程的设置里。浏览器预览拿不到，为 null，输入框不显示。 */
@@ -1685,6 +1687,7 @@ export function App() {
               modelId={modelId}
               models={enabledModels}
               costRatios={ratios}
+              providerNames={modelProviderNames}
               onSelectModel={desktop ? (ref) => void selectModel(ref) : undefined}
               effort={effort}
               onSelectEffort={desktop ? (level) => void selectEffort(level) : undefined}

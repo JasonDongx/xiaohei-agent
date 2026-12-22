@@ -20,6 +20,8 @@ export type SelectionQuickModel = {
   options: string[];
   /** 「来源/模型 id」→ 模型倍率，显示在模型名后面。 */
   costRatios?: Record<string, string>;
+  /** 供应商 id → 显示名，模型下拉按供应商分组。 */
+  providerNames?: Record<string, string>;
   onChange(value: string): void;
 };
 
@@ -123,6 +125,7 @@ export function SelectionSettings({ quickModel }: SelectionSettingsProps) {
                   value={quickModel.value}
                   options={quickModel.options}
                   costRatios={quickModel.costRatios}
+                  providerNames={quickModel.providerNames}
                   onChange={quickModel.onChange}
                 />
               </label>

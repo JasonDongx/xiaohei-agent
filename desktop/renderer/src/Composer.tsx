@@ -5,6 +5,7 @@ import {
   effortLabel,
   effortLevelsFor,
   modelOptionLabel,
+  parseModelRef,
   shortModelName,
   type EffortLevel,
 } from '../../../src/model-config.ts';
@@ -39,6 +40,8 @@ type ComposerProps = {
   models: string[];
   /** 「来源/模型 id」→ 模型倍率（0.08X 这样的），显示在模型名后面；还没拉到列表时为空。 */
   costRatios?: Record<string, string>;
+  /** 供应商 id → 显示名，模型菜单按供应商分组时当标题。 */
+  providerNames?: Record<string, string>;
   onSelectModel?(ref: string): void;
   /** 当前模型的思考强度。为 null 或没有 onSelectEffort（浏览器预览）时不显示。 */
   effort: EffortLevel | null;
@@ -702,11 +705,15 @@ export function Composer(props: ComposerProps) {
               label="选择模型"
               title={props.modelId}
               value={props.modelId}
-              options={(props.models.includes(props.modelId) ? props.models : [props.modelId, ...props.models]).map((ref) => ({
-                value: ref,
-                label: modelOptionLabel(ref, props.costRatios?.[ref]),
-                title: ref,
-              }))}
+              options={(props.models.includes(props.modelId) ? props.models : [props.modelId, ...props.models]).map((ref) => {
+                const provider = parseModelRef(ref)?.provider ?? 'magpie';
+                return {
+                  value: ref,
+                  label: modelOptionLabel(ref, props.costRatios?.[ref]),
+                  group: props.providerNames?.[provider] ?? provider,
+                  title: ref,
+                };
+              })}
               disabled={props.running || locked}
               onChange={(ref) => props.onSelectModel?.(ref)}
             >

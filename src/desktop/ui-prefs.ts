@@ -66,7 +66,7 @@ export function cleanUiPrefs(value: unknown): UiPrefs {
   const keys = groups.filter((key): key is string => typeof key === 'string' && key.length > 0 && key.length <= MAX_KEY_LENGTH);
   const approvalMode = APPROVAL_MODES.find((option) => option === record.approvalMode) ?? DEFAULT_APPROVAL_MODE;
   const sidebarGroupBy = SIDEBAR_GROUP_BY.find((option) => option === record.sidebarGroupBy) ?? DEFAULT_SIDEBAR_GROUP_BY;
-  // 格式不对的模型引用当作没选过；不带来源的旧写法补成 api/。
+  // 格式不对的模型引用当作没选过；不带来源的旧写法补成默认来源 magpie/。
   const lastModel = typeof record.lastModel === 'string' ? normalizeModelRef(record.lastModel) : '';
   return {
     collapsedGroups: [...new Set(keys)].slice(0, MAX_GROUPS),

@@ -127,15 +127,15 @@ describe('resolveEffort', () => {
 });
 
 describe('parseEnabledModels', () => {
-  const CURRENT = 'api/claude-fake';
+  const CURRENT = 'magpie/claude-fake';
 
   it('主进程推来的勾选列表：原样用，当前模型补在末尾', () => {
-    const raw = JSON.stringify(['api/claude-opus-5.5', 'api/claude-haiku-5-5']);
-    assert.deepEqual(parseEnabledModels(raw, CURRENT), ['api/claude-opus-5.5', 'api/claude-haiku-5-5', CURRENT]);
+    const raw = JSON.stringify(['anthropic/claude-opus-5.5', 'deepseek/deepseek-v4.1-flash']);
+    assert.deepEqual(parseEnabledModels(raw, CURRENT), ['anthropic/claude-opus-5.5', 'deepseek/deepseek-v4.1-flash', CURRENT]);
   });
 
   it('当前模型已经在列表里就不重复', () => {
-    assert.deepEqual(parseEnabledModels(JSON.stringify([CURRENT, 'api/x']), CURRENT), [CURRENT, 'api/x']);
+    assert.deepEqual(parseEnabledModels(JSON.stringify([CURRENT, 'custom-1/gpt-6.2-sol']), CURRENT), [CURRENT, 'custom-1/gpt-6.2-sol']);
   });
 
   it('没推过（浏览器预览、终端入口）：用默认勾选，再加当前模型', () => {
@@ -150,9 +150,9 @@ describe('parseEnabledModels', () => {
     }
   });
 
-  it('数组里不是字符串、格式不对的项丢掉，不带来源的补成 api/，重复的合并', () => {
-    const raw = JSON.stringify(['api/a', 5, null, '', 'api/a', 'b', { x: 1 }]);
-    assert.deepEqual(parseEnabledModels(raw, CURRENT), ['api/a', 'api/b', CURRENT]);
+  it('数组里不是字符串、格式不对的项丢掉，不带来源的补成 magpie/，旧 api/ 别名归一，重复的合并', () => {
+    const raw = JSON.stringify(['api/a', 5, null, '', 'magpie/a', 'b', 'legacy/model-a', { x: 1 }]);
+    assert.deepEqual(parseEnabledModels(raw, CURRENT), ['magpie/a', 'magpie/b', CURRENT]);
   });
 
   it('勾选为空：只剩当前模型', () => {
@@ -160,7 +160,7 @@ describe('parseEnabledModels', () => {
   });
 
   it('数量有上限，当前模型仍然在', () => {
-    const many = JSON.stringify(Array.from({ length: MAX_ENABLED_MODELS + 20 }, (_, index) => `api/m${index}`));
+    const many = JSON.stringify(Array.from({ length: MAX_ENABLED_MODELS + 20 }, (_, index) => `glm/glm-${index}`));
     const result = parseEnabledModels(many, CURRENT);
     assert.ok(result.length <= MAX_ENABLED_MODELS + 1);
   });
@@ -226,15 +226,26 @@ describe('上下文上限', () => {
   });
 });
 
-describe('parseModelRef 带 / 的模型 id（Magpie 的 provider/model）', () => {
+describe('parseModelRef 来源 id 与带 / 的模型 id', () => {
   it('来源按第一个 / 切，剩下的整段当 id', () => {
-    assert.deepEqual(parseModelRef('api/auto/deepseek-v4.1-flash'), { provider: 'api', id: 'auto/deepseek-v4.1-flash' });
-    assert.deepEqual(parseModelRef('api/trae-cn/minimax-m4'), { provider: 'api', id: 'trae-cn/minimax-m4' });
-    assert.equal(normalizeModelRef('api/auto/deepseek-v4.1-flash'), 'api/auto/deepseek-v4.1-flash');
+    assert.deepEqual(parseModelRef('magpie/auto/deepseek-v4.1-flash'), { provider: 'magpie', id: 'auto/deepseek-v4.1-flash' });
+    assert.deepEqual(parseModelRef('magpie/trae-cn/minimax-m4'), { provider: 'magpie', id: 'trae-cn/minimax-m4' });
+    assert.equal(normalizeModelRef('magpie/auto/deepseek-v4.1-flash'), 'magpie/auto/deepseek-v4.1-flash');
   });
 
-  it('不带来源的写法会把第一段当来源：auto/… 不是合法来源', () => {
+  it('旧 api/ 别名归一成 magpie/；新预设和自定义来源都能当来源', () => {
+    assert.deepEqual(parseModelRef('api/auto/deepseek-v4.1-flash'), { provider: 'magpie', id: 'auto/deepseek-v4.1-flash' });
+    assert.equal(normalizeModelRef('api/x'), 'magpie/x');
+    assert.deepEqual(parseModelRef('anthropic/claude-opus-5-5'), { provider: 'anthropic', id: 'claude-opus-5-5' });
+    assert.deepEqual(parseModelRef('custom-1/anthropic/claude-opus-5-5'), { provider: 'custom-1', id: 'anthropic/claude-opus-5-5' });
+    assert.deepEqual(parseModelRef('gemini/gemini-3.2-pro'), { provider: 'gemini', id: 'gemini-3.2-pro' });
+  });
+
+  it('不带 / 的写法当作默认来源 magpie；不认识的来源判非法', () => {
+    assert.equal(normalizeModelRef('deepseek-flash'), 'magpie/deepseek-flash');
     assert.equal(normalizeModelRef('auto/deepseek-v4.1-flash'), '');
+    assert.equal(normalizeModelRef('legacy/model-a'), '');
+    assert.equal(normalizeModelRef('custom-0/x'), '');
   });
 
   it('空段、以 / 开头或结尾、超过三段的都拒绝', () => {

@@ -3,6 +3,7 @@ import type {
   AppearancePrefs,
   ModelSettingsPatch,
   ModelSettingsView,
+  ProviderCatalogView,
   ProviderSettingsPatch,
   ProviderSettingsView,
   SessionView,
@@ -18,6 +19,7 @@ import {
   type EffortLevel,
   type ProviderId,
 } from '../../../src/model-config.ts';
+import { apiLabel } from '../../../src/model-providers.ts';
 import { AppearanceSettings } from './AppearanceSettings.tsx';
 import { Icon } from './Icon.tsx';
 import { ApprovalRulesSettings } from './ApprovalRulesSettings.tsx';
@@ -26,6 +28,7 @@ import { McpSettings } from './McpSettings.tsx';
 import { ModelCatalog } from './ModelCatalog.tsx';
 import { ModelSelect } from './ModelSelect.tsx';
 import { costRatios, useModelCatalog } from './model-store.ts';
+import { ProviderLogo } from './ProviderLogo.tsx';
 import { ProviderSettings, type ProviderDraft } from './ProviderSettings.tsx';
 import { SelectionSettings } from './SelectionSettings.tsx';
 import { CaptureSettings } from './CaptureSettings.tsx';
@@ -70,7 +73,7 @@ type ModelSettingsProps = {
 };
 
 type Draft = {
-  providers: Record<ProviderId, ProviderDraft>;
+  providers: Record<string, ProviderDraft>;
   model: string;
   quickModel: string;
   maxTokens: string;
@@ -87,6 +90,8 @@ const PREFERENCE_KEYS: PreferenceKey[] = ['model', 'quickModel', 'maxTokens', 'e
 /** 停手这么久才保存，连着勾选、打字时合成一次。 */
 const AUTOSAVE_DELAY_MS = 600;
 const SAVED_NOTICE = '已自动保存，下一次提问开始生效';
+/** 供应商卡片默认最多展示两行（3 列 × 2 个）。 */
+const MAX_VISIBLE_PROVIDERS = 6;
 
 export function ModelSettings({ needsSetup, group, onGroupChange, appearance, onAppearance, onSaved, archivedSessions, workspaces, onRestoreArchived, onOpenArchived, onDeleteArchived, buildInfo }: ModelSettingsProps) {
   const bridge = window.xiaoheiDesktop;
@@ -97,8 +102,14 @@ export function ModelSettings({ needsSetup, group, onGroupChange, appearance, on
   const [notice, setNotice] = useState('');
   /** 地址或 key 保存后加一，让模型列表用新配置重新拉。 */
   const [catalogVersion, setCatalogVersion] = useState(0);
-  /** 各模型的模型倍率，显示在模型下拉的名字后面；和「可用模型」列表共用一次拉取。 */
-  const ratios = costRatios(useModelCatalog().catalog);
+  /** 当前选中的供应商、卡片展开状态、删除确认框。 */
+  const [selectedProvider, setSelectedProvider] = useState('');
+  const [providersExpanded, setProvidersExpanded] = useState(false);
+  const [pendingDelete, setPendingDelete] = useState<ProviderSettingsView | null>(null);
+  /** 可用模型的共享缓存：倍率给下拉，配置状态给供应商卡片，加载态给详情面板。 */
+  const catalogState = useModelCatalog();
+  const catalog = catalogState.catalog;
+  const ratios = costRatios(catalog);
   // 当前打开的分组由 App 记着：离开设置页、从导航回来，还停在之前那一组。
   // 保存排队执行，轮到时才拿最新的已保存状态和草稿算差异；离开页面时也要读，所以放 ref。
   const latest = useRef({ view, draft, onSaved });
@@ -138,6 +149,7 @@ export function ModelSettings({ needsSetup, group, onGroupChange, appearance, on
   function load(next: ModelSettingsView) {
     setView(next);
     setDraft(draftFromView(next));
+    setSelectedProvider((current) => (next.providers.some((item) => item.id === current) ? current : defaultSelectedProvider(next)));
   }
 
   function showError(caught: unknown) {
@@ -150,11 +162,17 @@ export function ModelSettings({ needsSetup, group, onGroupChange, appearance, on
     setDraft((current) => (current ? { ...current, [field]: value } : current));
   }
 
-  function changeProvider(id: ProviderId, field: keyof ProviderDraft, value: string) {
+  function changeProvider(id: string, field: keyof ProviderDraft, value: string) {
     setNotice('');
-    setDraft((current) =>
-      current ? { ...current, providers: { ...current.providers, [id]: { ...current.providers[id], [field]: value } } } : current,
-    );
+    setDraft((current) => {
+      if (!current) return current;
+      const previous = current.providers[id];
+      if (!previous) return current;
+      return {
+        ...current,
+        providers: { ...current.providers, [id]: { ...previous, [field]: value } as ProviderDraft },
+      };
+    });
   }
 
   /** 取消勾选正在用的模型时，下拉自动换成第一个还勾着的。 */
@@ -234,7 +252,7 @@ export function ModelSettings({ needsSetup, group, onGroupChange, appearance, on
   }
 
   /** key 和地址填到一半不保存，失焦或回车时才存。 */
-  function saveConnection(id: ProviderId) {
+  function saveConnection(id: string, reveal = true) {
     persist(
       (saved, current) => {
         const patch = connectionPatch(saved, current, id);
@@ -242,7 +260,7 @@ export function ModelSettings({ needsSetup, group, onGroupChange, appearance, on
       },
       SAVED_NOTICE,
       true,
-      true,
+      reveal,
     );
   }
 
@@ -255,13 +273,89 @@ export function ModelSettings({ needsSetup, group, onGroupChange, appearance, on
     persist(() => ({ providers: { [provider.id]: { apiKey: '' } } }), `已清除 ${provider.name} API Key`, true);
   }
 
+  /** 内置预设的地址恢复默认：清掉保存的覆盖值，草稿同步回默认地址。 */
+  function resetBaseUrl(provider: ProviderSettingsView) {
+    persist(() => ({ providers: { [provider.id]: { baseUrl: '' } } }), '地址已恢复默认', true, true);
+  }
+
+  /** 添加自定义来源：排进队列，返回后选中新加的那条。 */
+  function addCustomProvider() {
+    setNotice('');
+    setError('');
+    savePreferences();
+    queue.current = queue.current.then(async () => {
+      if (!bridge) return;
+      const before = latest.current.view;
+      setSaving(true);
+      try {
+        const next = await bridge.updateModelSettings({ customProviders: { add: { name: '自定义来源', api: 'openai-completions' } } });
+        const created = next.providers.find((item) => item.kind === 'custom' && !before?.providers.some((old) => old.id === item.id));
+        const nextDraft = draftFromView(next);
+        latest.current = { ...latest.current, view: next, draft: nextDraft };
+        setView(next);
+        setDraft(nextDraft);
+        if (created) setSelectedProvider(created.id);
+        setNotice('已添加自定义来源，填好名称、地址和 Key 后会自动拉取模型列表');
+        setCatalogVersion((version) => version + 1);
+        latest.current.onSaved();
+      } catch (caught) {
+        showError(caught);
+      } finally {
+        setSaving(false);
+      }
+    });
+  }
+
+  /** 确认后删除自定义来源；来自它的已勾选模型由主进程一起取消勾选并回退当前模型。 */
+  function confirmDeleteProvider(provider: ProviderSettingsView) {
+    setPendingDelete(null);
+    setNotice('');
+    setError('');
+    savePreferences();
+    queue.current = queue.current.then(async () => {
+      if (!bridge) return;
+      setSaving(true);
+      try {
+        const next = await bridge.updateModelSettings({ customProviders: { remove: provider.id } });
+        const nextDraft = draftFromView(next);
+        latest.current = { ...latest.current, view: next, draft: nextDraft };
+        setView(next);
+        setDraft(nextDraft);
+        setSelectedProvider((current) => (next.providers.some((item) => item.id === current) ? current : defaultSelectedProvider(next)));
+        setNotice(`已删除自定义来源「${provider.name}」`);
+        setCatalogVersion((version) => version + 1);
+        latest.current.onSaved();
+      } catch (caught) {
+        showError(caught);
+      } finally {
+        setSaving(false);
+      }
+    });
+  }
+
+  /** 从「可用模型」底部的未配置胶囊或错误里的「去修改」跳过来：选中供应商并把卡片区滚到眼前。 */
+  function selectProviderFromCatalog(id: string) {
+    setSelectedProvider(id);
+    window.requestAnimationFrame(() => {
+      pageRef.current?.querySelector('#block-providers')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+  }
+
   const issue = view && draft ? draftIssue(view, draft) : '';
   const styleText = draft ? (draft.style.texts[draft.style.preset] ?? STYLE_PRESETS[draft.style.preset].prompt) : '';
   const canResetStyle = Boolean(
     draft && STYLE_PRESETS[draft.style.preset].prompt && draft.style.texts[draft.style.preset] !== undefined,
   );
   const currentProvider = view ? parseModelRef(view.model)?.provider : undefined;
-  const configured = Boolean(view?.providers.some((item) => item.id === currentProvider && item.apiKeySource !== 'none'));
+  const configured = Boolean(view?.providers.some((item) => item.id === currentProvider && item.configured));
+  const orderedProviders = view ? [...view.providers.filter((item) => item.kind === 'custom'), ...view.providers.filter((item) => item.kind === 'preset')] : [];
+  const visibleProviders = visibleProviderList(orderedProviders, selectedProvider, providersExpanded);
+  const hiddenProviderCount = orderedProviders.length - visibleProviders.length;
+  const selectedProviderView = view?.providers.find((item) => item.id === selectedProvider);
+  const catalogById = new Map((catalog?.providers ?? []).map((item) => [item.provider, item]));
+  const providerNames = draft
+    ? Object.fromEntries(Object.entries(draft.providers).map(([id, item]) => [id, item.name]))
+    : undefined;
 
   return (
     <section className="workspace-shell">
@@ -318,9 +412,9 @@ export function ModelSettings({ needsSetup, group, onGroupChange, appearance, on
                 <h2>模型</h2>
                 <p>
                   {needsSetup ? '先给当前模型的来源填好 API Key，小黑才能回答问题。' : ''}
-                  小黑通过通用的 OpenAI 兼容接口调模型，默认 DeepSeek 官方；换别的服务改地址和 Key 就行。
-                  Key 只保存在本机、只有你的账户能读，不会写进安装包，也不会显示在页面上。
-                  改动会自动保存；Key 和地址在按回车或点到别处时保存。
+                  可以同时配置多个模型供应商，会话里随时切换。Claude、OpenAI 用官方原生协议，其余内置和自定义来源走
+                  OpenAI 兼容接口；卡片默认只展示两行，点「查看更多」看全部。Key 只保存在本机、只有你的账户能读，
+                  不会写进安装包，也不会显示在页面上。改动会自动保存；Key 和地址在按回车或点到别处时保存。
                 </p>
               </header>
 
@@ -330,21 +424,82 @@ export function ModelSettings({ needsSetup, group, onGroupChange, appearance, on
 
               {bridge && view && draft ? (
                 <>
-                  <SettingsBlock title="模型来源" hint="从哪个接口调模型。填好地址和 API Key 后，下面会拉取这个接口的可用模型。">
-                    {view.providers.map((provider) => (
+                  <SettingsBlock
+                    id="block-providers"
+                    title="模型供应商"
+                    hint="填好 Key 和地址的供应商会出现在下面的「可用模型」里。自定义来源排在最前面，其余按已配置优先展示，最多两行；点「查看更多」展开全部。"
+                    aside={
+                      <button type="button" className="settings-button is-quiet" disabled={saving} onClick={addCustomProvider}>
+                        ＋ 自定义来源
+                      </button>
+                    }
+                  >
+                    <div className="provider-grid">
+                      {visibleProviders.map((provider) => {
+                        const status = tileStatus(provider, catalogById.get(provider.id));
+                        return (
+                          <button
+                            key={provider.id}
+                            type="button"
+                            className={`provider-tile${provider.id === selectedProvider ? ' is-selected' : ''}`}
+                            aria-pressed={provider.id === selectedProvider}
+                            onClick={() => setSelectedProvider(provider.id)}
+                          >
+                            <ProviderLogo id={provider.id} kind={provider.kind} />
+                            <span className="tile-body">
+                              <span className="tile-name-row">
+                                <span className="tile-name">{provider.name}</span>
+                                <span className={`tile-status ${status.cls}`}>
+                                  <i />
+                                  {status.label}
+                                </span>
+                              </span>
+                              <span className="tile-api">
+                                {provider.kind === 'custom' ? '自定义 · ' : ''}
+                                {apiLabel(provider.api)}
+                              </span>
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {orderedProviders.length > MAX_VISIBLE_PROVIDERS ? (
+                      <div className="provider-more-row">
+                        <button
+                          type="button"
+                          className="provider-more"
+                          aria-expanded={providersExpanded}
+                          onClick={() => setProvidersExpanded((value) => !value)}
+                        >
+                          {providersExpanded ? '收起' : `查看更多（还有 ${hiddenProviderCount} 个）`}
+                          <Icon name="chevron" className="provider-more-chevron" />
+                        </button>
+                      </div>
+                    ) : null}
+                    {selectedProviderView && draft.providers[selectedProviderView.id] ? (
                       <ProviderSettings
-                        key={provider.id}
-                        provider={provider}
-                        draft={draft.providers[provider.id]}
+                        provider={selectedProviderView}
+                        draft={draft.providers[selectedProviderView.id]!}
+                        catalog={catalogById.get(selectedProviderView.id)}
+                        catalogLoading={catalogState.loading}
                         saving={saving}
-                        onChange={(field, value) => changeProvider(provider.id, field, value)}
-                        onCommit={() => saveConnection(provider.id)}
-                        onClear={() => clearKey(provider)}
+                        onChange={(field, value) => changeProvider(selectedProviderView.id, field, value)}
+                        onCommit={(reveal = true) => saveConnection(selectedProviderView.id, reveal)}
+                        onClear={() => clearKey(selectedProviderView)}
+                        onResetBase={() => resetBaseUrl(selectedProviderView)}
+                        onDelete={
+                          selectedProviderView.kind === 'custom' ? () => setPendingDelete(selectedProviderView) : undefined
+                        }
                       />
-                    ))}
+                    ) : null}
                   </SettingsBlock>
 
-                  <ModelCatalog checked={draft.enabledModels} onToggle={toggleModel} reloadKey={catalogVersion} />
+                  <ModelCatalog
+                    checked={draft.enabledModels}
+                    onToggle={toggleModel}
+                    onSelectProvider={selectProviderFromCatalog}
+                    reloadKey={catalogVersion}
+                  />
 
                   <SettingsBlock
                     title="默认模型与生成参数"
@@ -360,6 +515,7 @@ export function ModelSettings({ needsSetup, group, onGroupChange, appearance, on
                           value={draft.model}
                           options={draft.enabledModels}
                           costRatios={ratios}
+                          providerNames={providerNames}
                           onChange={(value) => change('model', value)}
                         />
                       </label>
@@ -368,7 +524,7 @@ export function ModelSettings({ needsSetup, group, onGroupChange, appearance, on
                         <span className="settings-text">
                           <strong>思考强度</strong>
                           <span>
-                            {shortModelName(draft.model)} 回答前想多久。每个模型分别记住，档位按模型自己的规则列（DeepSeek 只有 low / high / max）。越高越慢、越费 token；只影响会话模型，划词模型不用这个档位。
+                            {shortModelName(draft.model)} 回答前想多久。每个模型分别记住，档位按模型自己的规则列（比如 GLM / Kimi 只有 low / high / max，Claude Opus 没有「不思考」）。越高越慢、越费 token；只影响会话模型，划词模型不用这个档位。
                           </span>
                         </span>
                         <select
@@ -488,6 +644,7 @@ export function ModelSettings({ needsSetup, group, onGroupChange, appearance, on
                         value: draft.quickModel,
                         options: draft.enabledModels,
                         costRatios: ratios,
+                        providerNames,
                         onChange: (value: string) => change('quickModel', value),
                       }
                     : undefined
@@ -627,7 +784,64 @@ export function ModelSettings({ needsSetup, group, onGroupChange, appearance, on
           </div>
         </div>
       </div>
+      {pendingDelete && draft ? (
+        <DeleteProviderDialog
+          provider={pendingDelete}
+          enabledModels={draft.enabledModels}
+          model={draft.model}
+          onCancel={() => setPendingDelete(null)}
+          onConfirm={() => confirmDeleteProvider(pendingDelete)}
+        />
+      ) : null}
     </section>
+  );
+}
+
+function DeleteProviderDialog({
+  provider,
+  enabledModels,
+  model,
+  onCancel,
+  onConfirm,
+}: {
+  provider: ProviderSettingsView;
+  enabledModels: string[];
+  model: string;
+  onCancel(): void;
+  onConfirm(): void;
+}) {
+  const affected = enabledModels.filter((ref) => parseModelRef(ref)?.provider === provider.id);
+  const currentAffected = parseModelRef(model)?.provider === provider.id;
+  const remaining = enabledModels.filter((ref) => parseModelRef(ref)?.provider !== provider.id);
+  const blocked = remaining.length === 0;
+  const body = blocked
+    ? '至少保留一个勾选模型：请先在上面勾选别的模型，再回来删除这个来源。'
+    : affected.length === 0 && !currentAffected
+      ? '删除后它的地址和 Key 会一起清掉，已经写进会话的模型引用会失效。'
+      : `来自它的 ${affected.length} 个已勾选模型会一起取消勾选${currentAffected ? '；当前会话模型是它，会切到第一个还勾着的模型' : ''}。已经写进会话的模型引用会失效。`;
+  return (
+    <div className="model-confirm-scrim" onClick={onCancel}>
+      <div
+        className="model-confirm-card"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="model-confirm-title"
+        onClick={(event) => event.stopPropagation()}
+      >
+        <h2 id="model-confirm-title">删除「{provider.name}」？</h2>
+        <p>{body}</p>
+        <div className="model-confirm-actions">
+          <button type="button" className="settings-button is-quiet" onClick={onCancel}>
+            {blocked ? '知道了' : '取消'}
+          </button>
+          {!blocked ? (
+            <button type="button" className="settings-button is-danger" onClick={onConfirm}>
+              删除来源
+            </button>
+          ) : null}
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -655,8 +869,11 @@ function parseMaxTokens(text: string, range: ModelSettingsView['maxTokensRange']
 function draftFromView(view: ModelSettingsView): Draft {
   return {
     providers: Object.fromEntries(
-      view.providers.map((provider) => [provider.id, { baseUrl: provider.baseUrl, apiKey: '' }]),
-    ) as Record<ProviderId, ProviderDraft>,
+      view.providers.map((provider) => [
+        provider.id,
+        { name: provider.name, api: provider.api, baseUrl: provider.baseUrl, apiKey: '' },
+      ]),
+    ) as Record<string, ProviderDraft>,
     model: view.model,
     quickModel: view.quickModel,
     maxTokens: String(view.maxTokens),
@@ -717,7 +934,54 @@ function connectionPatch(view: ModelSettingsView, draft: Draft, id: ProviderId):
   const patch: ProviderSettingsPatch = {};
   if (current.baseUrl !== saved.baseUrl) patch.baseUrl = current.baseUrl;
   if (current.apiKey.trim()) patch.apiKey = current.apiKey;
+  if (saved.kind === 'custom') {
+    if (current.name !== saved.name) patch.name = current.name;
+    if (current.api !== saved.api) patch.api = current.api;
+  }
   return Object.keys(patch).length > 0 ? patch : undefined;
+}
+
+/** 第一次打开时停在哪家：当前会话模型的来源，没有就选第一家。 */
+function defaultSelectedProvider(view: ModelSettingsView): string {
+  const current = parseModelRef(view.model)?.provider;
+  if (current && view.providers.some((provider) => provider.id === current)) return current;
+  return view.providers[0]?.id ?? '';
+}
+
+/** 供应商卡片默认最多两行：自定义来源永远排前，再放已配置的预设，不够 6 个按预设顺序补；当前选中的保证在里面。 */
+function visibleProviderList(
+  ordered: ProviderSettingsView[],
+  selected: string,
+  expanded: boolean,
+): ProviderSettingsView[] {
+  if (expanded) return ordered;
+  const chosen = new Set<string>();
+  if (selected) chosen.add(selected);
+  const customs = ordered.filter((provider) => provider.kind === 'custom');
+  const presets = ordered.filter((provider) => provider.kind === 'preset');
+  for (const provider of customs) {
+    if (chosen.size >= MAX_VISIBLE_PROVIDERS) break;
+    chosen.add(provider.id);
+  }
+  for (const provider of presets) {
+    if (chosen.size >= MAX_VISIBLE_PROVIDERS) break;
+    if (provider.configured) chosen.add(provider.id);
+  }
+  for (const provider of presets) {
+    if (chosen.size >= MAX_VISIBLE_PROVIDERS) break;
+    chosen.add(provider.id);
+  }
+  return ordered.filter((provider) => chosen.has(provider.id));
+}
+
+function tileStatus(
+  provider: ProviderSettingsView,
+  catalog: ProviderCatalogView | undefined,
+): { cls: string; label: string } {
+  if (!provider.configured) return { cls: 'is-idle', label: '未配置' };
+  if (catalog?.error) return { cls: 'is-err', label: '连接失败' };
+  if (catalog?.configured) return { cls: 'is-ok', label: '已连接' };
+  return { cls: 'is-ok', label: '已配置' };
 }
 
 /**
@@ -741,7 +1005,7 @@ function rebase(
       copyField(result, saved, key);
     }
   }
-  for (const id of Object.keys(patch.providers ?? {}) as ProviderId[]) {
+  for (const id of Object.keys(patch.providers ?? {})) {
     if (current.providers[id] === snapshot.providers[id]) result.providers[id] = saved.providers[id];
   }
   return result;

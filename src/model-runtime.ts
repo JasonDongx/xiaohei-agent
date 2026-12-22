@@ -1,4 +1,4 @@
-// 会话用的 pi ModelRuntime：把通用 API 来源注册成 OpenAI 兼容协议的 provider。
+// 会话用的 pi ModelRuntime：按来源协议（OpenAI 兼容 / OpenAI Responses / Anthropic Messages）注册 provider。
 // 划词、起标题、审命令、抽记忆仍然直接走 pi-ai（provider.ts），它们不需要会话、工具和压缩。
 import path from 'node:path';
 import type { Api, Model, ThinkingLevelMap } from '@earendil-works/pi-ai';
@@ -7,7 +7,6 @@ import {
   DEFAULT_CONTEXT_WINDOW,
   DEFAULT_MODEL_ID,
   EFFORT_LEVELS,
-  PROVIDERS,
   capContextWindow,
   contextLimitForRef,
   contextWindowForId,
@@ -21,7 +20,7 @@ import {
   type ProviderId,
 } from './model-config.ts';
 import { ensureLabeledWindows, labeledContextWindow } from './model-catalog.ts';
-import { apiCompat, requireModel } from './provider.ts';
+import { modelDefinition, providerConnection, requireModel } from './provider.ts';
 
 /**
  * 会话模型的实际上下文窗口：/v1/models 里给了 window（id 后缀 `[1M]` 或 `context_window` / `context_length` 字段）就用它，
@@ -109,42 +108,43 @@ const runtimes = new Map<string, Promise<ModelRuntime>>();
 /** 每个来源注册过的模型。同一进程里换过模型时，旧会话还在跑也能找到它的模型。 */
 const usedModels = new Map<ProviderId, Set<string>>();
 
+/** pi 的 apiKey 配置会把 $ 当环境变量模板 / ! 开头的当命令；字面 key 里的 $ / 开头 ! 要转义。 */
+function escapeConfigLiteral(value: string): string {
+  const escaped = value.replace(/\$/g, () => '$$');
+  return escaped.startsWith('!') ? `$${escaped}` : escaped;
+}
+
 /**
- * 取会话模型。地址、key、max_tokens 每次从环境变量读：设置改完推给 Host，下一轮就生效。
- * key 写成 `$XIAOHEI_API_KEY` 这种引用，pi 在发请求时才从 process.env 取。
+ * 取会话模型。地址、key、协议每次从 XIAOHEI_PROVIDERS 读：设置改完推给 Host，下一轮就生效。
+ * 每一问开始都重新注册 provider：密钥按当前来源表里的值传进去（pi 会把它当配置模板解析，$ 已转义）。
  */
 export async function chatModel(agentDir: string, ref = currentModelId()): Promise<{ modelRuntime: ModelRuntime; model: Model<Api> }> {
   // 先等模型列表（窗口、最大输出、标注）：下面 requireModel / registerProvider 都要用这些数。
   await windowsReady(ref);
   const base = requireModel(ref, 'XIAOHEI_MODEL');
   const provider = base.provider as ProviderId;
+  const connection = providerConnection(provider);
+  if (!connection) throw new Error(`模型来源 ${provider} 不在当前配置里`);
   const modelRuntime = await runtimeFor(agentDir);
 
   const ids = usedModels.get(provider) ?? new Set<string>();
   ids.add(base.id);
   usedModels.set(provider, ids);
-  const { name, apiKeyEnv } = PROVIDERS[provider];
+
   modelRuntime.registerProvider(provider, {
-    name,
+    name: connection.name,
     baseUrl: base.baseUrl,
-    apiKey: `$${apiKeyEnv}`,
-    api: 'openai-completions',
+    apiKey: escapeConfigLiteral(connection.apiKey),
+    api: connection.api,
     models: [...ids].map((id) => {
       const idRef = modelRef(provider, id);
-      return {
-        id,
-        name: id,
-        reasoning: true,
-        // 默认所有模型都能看图，图原样发过去；真遇到不支持的，由 image-support.ts 在收尾时认出来再提示。
-        input: ['text', 'image'],
-        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-        // id 后缀标了 [1M] 的按 100 万，其他按 20 万；设置里的「上下文上限」再取小的那个。
+      // 默认所有模型都能看图，图原样发过去；真遇到不支持的，由 image-support.ts 在收尾时认出来再提示。
+      // 窗口：id 后缀标了 [1M] 的按 100 万，其他按 20 万；设置里的「上下文上限」再取小的那个。
+      const definition = modelDefinition({ ...connection, id: provider }, id, base.maxTokens, {
         contextWindow: contextWindowFor(idRef),
-        maxTokens: base.maxTokens,
-        // 通用 OpenAI 兼容的兼容项；DeepSeek 走 thinking + reasoning_effort。
-        compat: apiCompat(base.baseUrl, id),
-        thinkingLevelMap: thinkingLevelMapFor(idRef),
-      };
+        input: ['text', 'image'],
+      });
+      return { ...definition, thinkingLevelMap: thinkingLevelMapFor(idRef) };
     }),
   });
 

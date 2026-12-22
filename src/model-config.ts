@@ -2,35 +2,24 @@
 // 命令行入口读环境变量或应用里的设置；桌面端由主进程按「设置」里的值注入 Agent Host。
 import { STYLE_ENV_KEY } from './style-config.ts';
 
-/**
- * 模型来源：一个通用的 OpenAI 兼容接口（/v1/chat/completions），默认地址是本机 Magpie 网关。
- * 用户可以改成任何 OpenAI 兼容的服务（DeepSeek、OpenRouter、中转站、本地 vllm 等）。
- */
-export const PROVIDERS = {
-  api: {
-    name: '通用 API',
-    baseUrlEnv: 'XIAOHEI_BASE_URL',
-    apiKeyEnv: 'XIAOHEI_API_KEY',
-    /** OpenAI SDK 的 baseURL，要带 /v1（SDK 自己拼 /chat/completions）。 */
-    defaultBaseUrl: 'http://127.0.0.1:3425/v1',
-    /** 单次回复上限的硬顶。 */
-    maxOutputTokens: 128000,
-  },
-} as const;
+// 模型来源的 id 规则由 model-providers.ts 管：内置 9 个预设、custom-数字、保留的 magpie，
+// 旧别名 api 一律归一到 magpie。模型都写成「来源/模型 id」。
+import {
+  MAGPIE_PROVIDER_ID,
+  isConnectionUsable,
+  normalizeProviderId,
+  providersFromEnv,
+} from './model-providers.ts';
 
-export type ProviderId = keyof typeof PROVIDERS;
-export const PROVIDER_IDS = Object.keys(PROVIDERS) as ProviderId[];
+export type ProviderId = string;
 
 type Env = Record<string, string | undefined>;
 
-export function isProviderId(value: string): value is ProviderId {
-  return Object.hasOwn(PROVIDERS, value);
-}
-
 // ---- 模型引用 ----
-// 模型都写成「来源/模型 id」，如 api/deepseek-flash、api/auto/deepseek-v4.1-flash。
-// 不带来源的写法（XIAOHEI_MODEL=deepseek-flash）当作 api。id 本身可以带 /（Magpie 这类网关的 id 是 provider/model），
-// 所以按第一个 / 切出来源，剩下的整段当 id。
+// 模型都写成「来源/模型 id」，如 magpie/auto/deepseek-v4.1-flash、anthropic/claude-opus-5-5、custom-1/gpt-6.2-sol。
+// 不带来源的写法（XIAOHEI_MODEL=deepseek-flash）当作默认来源 magpie；
+// 旧别名 api/... 也归一成 magpie/...（设置文件 v2 迁移和旧会话都靠它）。
+// id 本身可以带 /（Magpie 这类网关的 id 是 provider/model），按第一个 / 切出来源，剩下的整段当 id。
 
 // 每段只认字母数字和 . _ : -，最多三段（如 auto/deepseek-v4.1-flash、trae-cn/minimax-m4）；
 // 不能以 / 开头或结尾、不能有空段。
@@ -41,9 +30,18 @@ export type ParsedModelRef = { provider: ProviderId; id: string };
 export function parseModelRef(value: string): ParsedModelRef | null {
   const raw = value.trim();
   const slash = raw.indexOf('/');
-  const provider = slash === -1 ? 'api' : raw.slice(0, slash);
-  const id = slash === -1 ? raw : raw.slice(slash + 1);
-  if (!isProviderId(provider) || !MODEL_ID_PATTERN.test(id)) return null;
+  let provider: string;
+  let id: string;
+  if (slash === -1) {
+    provider = MAGPIE_PROVIDER_ID;
+    id = raw;
+  } else {
+    const normalized = normalizeProviderId(raw.slice(0, slash));
+    if (!normalized) return null;
+    provider = normalized;
+    id = raw.slice(slash + 1);
+  }
+  if (!MODEL_ID_PATTERN.test(id)) return null;
   return { provider, id };
 }
 
@@ -51,7 +49,7 @@ export function modelRef(provider: ProviderId, id: string): string {
   return `${provider}/${id}`;
 }
 
-/** 补上来源前缀；格式不对返回空字符串。 */
+/** 补上来源前缀；格式不对返回空字符串。旧 api/... 归一成 magpie/...。 */
 export function normalizeModelRef(value: string): string {
   const parsed = parseModelRef(value);
   return parsed ? modelRef(parsed.provider, parsed.id) : '';
@@ -77,14 +75,14 @@ export function modelOptionLabel(ref: string, ratio?: string): string {
 
 // ---- 默认值 ----
 
-/** 默认模型：本机 Magpie 网关的 DeepSeek V4.1 Flash 路由组，会话、划词、起标题、审命令、抽记忆都用它。 */
-export const DEFAULT_MODEL_ID = 'api/auto/deepseek-v4.1-flash';
-export const DEFAULT_QUICK_MODEL_ID = 'api/auto/deepseek-v4.1-flash';
-export const DEFAULT_TITLE_MODEL_ID = 'api/auto/deepseek-v4.1-flash';
-export const DEFAULT_REVIEW_MODEL_ID = 'api/auto/deepseek-v4.1-flash';
-export const DEFAULT_MEMORY_MODEL_ID = 'api/auto/deepseek-v4.1-flash';
+/** 默认模型：本机 Magpie 网关（预置自定义来源 magpie）的 DeepSeek V4.1 Flash 路由组，会话、划词、起标题、审命令、抽记忆都用它。 */
+export const DEFAULT_MODEL_ID = 'magpie/auto/deepseek-v4.1-flash';
+export const DEFAULT_QUICK_MODEL_ID = 'magpie/auto/deepseek-v4.1-flash';
+export const DEFAULT_TITLE_MODEL_ID = 'magpie/auto/deepseek-v4.1-flash';
+export const DEFAULT_REVIEW_MODEL_ID = 'magpie/auto/deepseek-v4.1-flash';
+export const DEFAULT_MEMORY_MODEL_ID = 'magpie/auto/deepseek-v4.1-flash';
 /** 设置里还没勾选过模型时，输入框里能选的模型：Magpie 的 DeepSeek V4.1 Flash 和 MiniMax M4，其他等用户自己在设置里勾。 */
-export const DEFAULT_ENABLED_MODELS = ['api/auto/deepseek-v4.1-flash', 'api/trae-cn/minimax-m4'] as const;
+export const DEFAULT_ENABLED_MODELS = ['magpie/auto/deepseek-v4.1-flash', 'magpie/trae-cn/minimax-m4'] as const;
 /** 勾选数量上限，防止设置文件被写坏后无限增长。 */
 export const MAX_ENABLED_MODELS = 100;
 
@@ -309,6 +307,7 @@ export function effortLabel(level: EffortLevel): string {
 }
 
 export const MODEL_ENV_KEYS = [
+  'XIAOHEI_PROVIDERS',
   'XIAOHEI_BASE_URL',
   'XIAOHEI_API_KEY',
   'XIAOHEI_MODEL',
@@ -329,8 +328,8 @@ export type HostEnvKey = (typeof HOST_ENV_KEYS)[number];
 
 /** 这个来源的地址和 key 都有了才能发请求。 */
 export function isProviderConfigured(provider: ProviderId, env: Env): boolean {
-  const { baseUrlEnv, apiKeyEnv } = PROVIDERS[provider];
-  return Boolean(env[baseUrlEnv]?.trim() && env[apiKeyEnv]?.trim());
+  const connection = providersFromEnv(env)[provider];
+  return Boolean(connection && isConnectionUsable(connection));
 }
 
 /** 当前会话模型所属的来源配好了才算可用。 */

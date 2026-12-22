@@ -48,10 +48,10 @@ describe('cleanUiPrefs', () => {
     }
   });
 
-  it('上一次选的模型：合法引用留下，不带来源的补 api/，其余当作没选过', () => {
-    assert.equal(cleanUiPrefs({ lastModel: 'api/claude-haiku-5-5' }).lastModel, 'api/claude-haiku-5-5');
-    assert.equal(cleanUiPrefs({ lastModel: 'claude-deepseek-v4.1-flash' }).lastModel, 'api/claude-deepseek-v4.1-flash');
-    for (const lastModel of ['', '   ', 'nope/some-model', 'other/model-x', 'api/带空格 的', 1, null, {}]) {
+  it('上一次选的模型：合法引用留下，不带来源的补 magpie/，其余当作没选过', () => {
+    assert.equal(cleanUiPrefs({ lastModel: 'magpie/claude-haiku-5-5' }).lastModel, 'magpie/claude-haiku-5-5');
+    assert.equal(cleanUiPrefs({ lastModel: 'claude-deepseek-v4.1-flash' }).lastModel, 'magpie/claude-deepseek-v4.1-flash');
+    for (const lastModel of ['', '   ', 'nope/some-model', 'other/model-x', 'magpie/带空格 的', 1, null, {}]) {
       assert.equal(cleanUiPrefs({ lastModel }).lastModel, '');
     }
   });
@@ -134,7 +134,7 @@ describe('UiPrefsStore', () => {
       assert.deepEqual(await store.write({ approvalMode: 'manual' }), { collapsedGroups: ['general'], approvalMode: 'manual', sidebarGroupBy: 'workspace', lastModel: '', ...LOOKS });
       assert.deepEqual(await store.write({ collapsedGroups: [] }), { collapsedGroups: [], approvalMode: 'manual', sidebarGroupBy: 'workspace', lastModel: '', ...LOOKS });
       assert.deepEqual(await store.write({ sidebarGroupBy: 'date' }), { collapsedGroups: [], approvalMode: 'manual', sidebarGroupBy: 'date', lastModel: '', ...LOOKS });
-      assert.deepEqual(await store.write({ lastModel: 'api/claude-haiku-5-5' }), { collapsedGroups: [], approvalMode: 'manual', sidebarGroupBy: 'date', lastModel: 'api/claude-haiku-5-5', ...LOOKS });
+      assert.deepEqual(await store.write({ lastModel: 'magpie/claude-haiku-5-5' }), { collapsedGroups: [], approvalMode: 'manual', sidebarGroupBy: 'date', lastModel: 'magpie/claude-haiku-5-5', ...LOOKS });
     }));
 
   it('字体能存能读，不动其他字段', () =>

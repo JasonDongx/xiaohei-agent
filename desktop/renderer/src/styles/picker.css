@@ -125,3 +125,17 @@
   height: 10px;
   border-radius: 1px;
 }
+
+/* 模型菜单按供应商分组的标题：吸在菜单顶上。 */
+.picker-group {
+  position: sticky;
+  top: -4px;
+  z-index: 1;
+  flex: none;
+  padding: 7px 8px 3px;
+  background: var(--surface);
+  color: var(--ink-3);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}

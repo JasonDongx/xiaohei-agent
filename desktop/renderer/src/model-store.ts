@@ -71,3 +71,10 @@ export function costRatios(catalog: ModelCatalogView | null): Record<string, str
   }
   return ratios;
 }
+
+/** 供应商 id → 显示名，输入框的模型菜单和设置页按供应商分组时用。 */
+export function providerNames(catalog: ModelCatalogView | null): Record<string, string> {
+  const names: Record<string, string> = {};
+  for (const provider of catalog?.providers ?? []) names[provider.provider] = provider.name;
+  return names;
+}

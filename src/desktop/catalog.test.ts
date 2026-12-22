@@ -130,12 +130,12 @@ describe('会话的归档', () => {
 
   it('归档不动标题和模型', () =>
     withCatalog(async (catalog) => {
-      const created = await catalog.createSession(null, 'api/claude-deepseek-v4.1-flash');
+      const created = await catalog.createSession(null, 'magpie/claude-deepseek-v4.1-flash');
       await catalog.renameSession(created.id, '留着以后看');
       await catalog.setSessionArchived(created.id, true);
       const session = await catalog.getSession(created.id);
       assert.equal(session?.title, '留着以后看');
-      assert.equal(session?.modelId, 'api/claude-deepseek-v4.1-flash');
+      assert.equal(session?.modelId, 'magpie/claude-deepseek-v4.1-flash');
       assert.ok(session?.archivedAt);
     }));
 
@@ -178,22 +178,22 @@ describe('会话的置顶', () => {
 describe('会话的模型', () => {
   it('建会话时带上模型，之后只改这一个会话', () =>
     withCatalog(async (catalog) => {
-      const first = await catalog.createSession(null, 'api/claude-kr-claude-opus-5.5');
-      const second = await catalog.createSession(null, 'api/claude-haiku-5-5');
-      assert.equal(first.modelId, 'api/claude-kr-claude-opus-5.5');
-      assert.equal(second.modelId, 'api/claude-haiku-5-5');
+      const first = await catalog.createSession(null, 'magpie/claude-kr-claude-opus-5.5');
+      const second = await catalog.createSession(null, 'magpie/claude-haiku-5-5');
+      assert.equal(first.modelId, 'magpie/claude-kr-claude-opus-5.5');
+      assert.equal(second.modelId, 'magpie/claude-haiku-5-5');
 
-      const updated = await catalog.setSessionModel(first.id, 'api/claude-deepseek-v4.1-flash');
-      assert.equal(updated?.modelId, 'api/claude-deepseek-v4.1-flash');
+      const updated = await catalog.setSessionModel(first.id, 'magpie/claude-deepseek-v4.1-flash');
+      assert.equal(updated?.modelId, 'magpie/claude-deepseek-v4.1-flash');
       // 改模型不算会话里有了新动静，侧栏排序不变。
       assert.equal(updated?.updatedAt, first.updatedAt);
       // 另一个会话不受影响。
-      assert.equal((await catalog.getSession(second.id))?.modelId, 'api/claude-haiku-5-5');
+      assert.equal((await catalog.getSession(second.id))?.modelId, 'magpie/claude-haiku-5-5');
     }));
 
   it('会话不存在时返回 undefined', () =>
     withCatalog(async (catalog) => {
-      assert.equal(await catalog.setSessionModel('session-missing', 'api/claude-deepseek-v4.1-flash'), undefined);
+      assert.equal(await catalog.setSessionModel('session-missing', 'magpie/claude-deepseek-v4.1-flash'), undefined);
     }));
 
   it('没记过模型的老会话不受影响', () =>
@@ -222,8 +222,8 @@ describe('会话的模型', () => {
       );
       const sessions = await new CatalogStore(dataDir).listSessions();
       assert.equal(sessions.find((item) => item.id === 'session-a')?.modelId, undefined);
-      // 不带来源的旧写法补成 api/。
-      assert.equal(sessions.find((item) => item.id === 'session-b')?.modelId, 'api/claude-opus-5.5');
+      // 不带来源的旧写法补成默认来源 magpie/。
+      assert.equal(sessions.find((item) => item.id === 'session-b')?.modelId, 'magpie/claude-opus-5.5');
     } finally {
       await rm(dataDir, { recursive: true, force: true });
     }

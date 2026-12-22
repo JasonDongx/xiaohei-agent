@@ -1,4 +1,5 @@
 import {
+  Fragment,
   useEffect,
   useId,
   useLayoutEffect,
@@ -19,6 +20,8 @@ import { Icon, type IconName } from './Icon.tsx';
 export type PickerOption<T extends string> = {
   value: T;
   label: string;
+  /** 分组标题（模型菜单按供应商分组）；相邻且相同的值只显示一次标题。 */
+  group?: string;
   hint?: string;
   icon?: IconName;
   title?: string;
@@ -218,26 +221,29 @@ function PickerMenu<T extends string>(props: {
       onKeyDown={onKeyDown}
       onContextMenu={(event) => event.preventDefault()}
     >
-      {props.options.map((option) => {
+      {props.options.map((option, index) => {
         const checked = option.value === props.value;
+        const showGroup = Boolean(option.group) && option.group !== props.options[index - 1]?.group;
         return (
-          <button
-            key={option.value}
-            type="button"
-            role="menuitemradio"
-            aria-checked={checked}
-            className={`picker-item${checked ? ' is-checked' : ''}`}
-            title={option.title}
-            onClick={() => props.onPick(option.value)}
-          >
-            {option.icon ? <Icon name={option.icon} /> : null}
-            {option.swatches ? <Swatches colors={option.swatches} /> : null}
-            <span className="picker-item-text">
-              <span className="picker-item-label">{option.label}</span>
-              {option.hint ? <span className="picker-item-hint">{option.hint}</span> : null}
-            </span>
-            {checked ? <Icon name="check" className="picker-check" /> : null}
-          </button>
+          <Fragment key={option.value}>
+            {showGroup ? <div className="picker-group" role="presentation">{option.group}</div> : null}
+            <button
+              type="button"
+              role="menuitemradio"
+              aria-checked={checked}
+              className={`picker-item${checked ? ' is-checked' : ''}`}
+              title={option.title}
+              onClick={() => props.onPick(option.value)}
+            >
+              {option.icon ? <Icon name={option.icon} /> : null}
+              {option.swatches ? <Swatches colors={option.swatches} /> : null}
+              <span className="picker-item-text">
+                <span className="picker-item-label">{option.label}</span>
+                {option.hint ? <span className="picker-item-hint">{option.hint}</span> : null}
+              </span>
+              {checked ? <Icon name="check" className="picker-check" /> : null}
+            </button>
+          </Fragment>
         );
       })}
       {props.actions.length > 0 ? <div className="picker-separator" role="separator" /> : null}
