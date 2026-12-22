@@ -39,7 +39,9 @@ export function applyHostEvent(items: TimelineItem[], event: HostEvent): Timelin
         return [...items, { id: event.messageId, kind: 'assistant', text: event.delta, timestamp: Date.now(), state: 'streaming' }];
       }
       return items.map((item) =>
-        item.kind === 'assistant' && item.id === event.messageId ? { ...item, text: item.text + event.delta } : item,
+        item.kind === 'assistant' && item.id === event.messageId
+          ? { ...item, text: item.text + event.delta, state: 'streaming' }
+          : item,
       );
     case 'message.thinking':
       if (!items.some((item) => item.id === event.messageId)) {
@@ -66,7 +68,13 @@ export function applyHostEvent(items: TimelineItem[], event: HostEvent): Timelin
       if (!items.some((item) => item.id === event.messageId)) {
         return [...items, { id: event.messageId, kind: 'assistant', timestamp: Date.now(), ...completed }];
       }
-      return items.map((item) => (item.kind === 'assistant' && item.id === event.messageId ? { ...item, ...completed } : item));
+      return items.map((item) => {
+        if (item.kind !== 'assistant' || item.id !== event.messageId) return item;
+        const next = { ...item, ...completed };
+        // 这次没有错就清掉上一次留下来的，不然自动续写接上后还会挂着旧的报错。
+        if (!event.error) delete next.error;
+        return next;
+      });
     }
     case 'message.entry':
       // 回复落盘后才有条目 id，补到已有的那条上；找不到（比如还没收到这条）就不动。

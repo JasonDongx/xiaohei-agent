@@ -20,6 +20,7 @@ import {
   type ToolDefinition,
 } from '@earendil-works/pi-coding-agent';
 import { createGuardExtension, type ApprovalMode, type Approver } from './agent-guard.ts';
+import { createAutoContinueExtension } from './auto-continue.ts';
 import { createGitAiExtension } from './git-ai.ts';
 import { reviewCommand } from './command-review.ts';
 import { browserTools, createBrowserTools, type BrowserBridge } from './browser-tools.ts';
@@ -315,6 +316,8 @@ export async function runChat(question: string, options: ChatRunOptions): Promis
       }),
       // 排在 guard 后面：被用户拒掉的调用不会走到这里，免得记一条没发生的编辑。
       createGitAiExtension({ cwd: options.projectRoot }),
+      // 回复撞上输出上限时自动接着写，不用用户手动回「继续」；用户点了停止就不再续。
+      createAutoContinueExtension({ aborted: () => options.signal?.aborted === true }),
       ...(mcp?.extensionFactories ?? []),
     ],
   });

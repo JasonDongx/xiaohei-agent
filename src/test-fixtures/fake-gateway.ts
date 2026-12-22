@@ -9,7 +9,7 @@ export type GatewayBody = { model?: string; system?: unknown; tools?: { name: st
 /** 假接口：每个 /v1/chat/completions 请求按顺序取一条脚本；/v1/models 回空列表。 */
 export function fakeGateway() {
   const requests: GatewayBody[] = [];
-  type Step = { tool: string; input: unknown } | { text: string } | { fail: string };
+  type Step = { tool: string; input: unknown; length?: true } | { text: string; length?: true } | { fail: string };
   let script: Step[] = [];
   let server: Server;
 
@@ -32,14 +32,14 @@ export function fakeGateway() {
       return [
         chunk(model, { role: 'assistant', content: null, tool_calls: [{ index: 0, id: `call_${requests.length}`, type: 'function', function: { name: step.tool, arguments: '' } }] }, null),
         chunk(model, { tool_calls: [{ index: 0, function: { arguments: JSON.stringify(step.input) } }] }, null),
-        chunk(model, {}, 'tool_calls', { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 }),
+        chunk(model, {}, step.length ? 'length' : 'tool_calls', { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 }),
         done,
       ].join('');
     }
     return [
       chunk(model, { role: 'assistant', content: '' }, null),
       chunk(model, { content: step.text }, null),
-      chunk(model, {}, 'stop', { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 }),
+      chunk(model, {}, step.length ? 'length' : 'stop', { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 }),
       done,
     ].join('');
   }

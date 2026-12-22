@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { recordView } from './board.ts';
-import { entriesToTimeline, interruptedNotice, usageView, type SessionEntryLike } from './views.ts';
+import { entriesToTimeline, interruptedNotice, TRUNCATED_TOOL_TEXT, usageView, type SessionEntryLike } from './views.ts';
 
 const usage = { input: 10, output: 5, cacheRead: 0, cacheWrite: 0, totalTokens: 15 };
 
@@ -143,6 +143,95 @@ describe('图片', () => {
       assert.equal(withText.text, '看这张图');
       assert.deepEqual(withText.images, [{ data: 'REVG', mimeType: 'image/jpeg' }]);
     }
+  });
+});
+
+describe('回复被长度上限截断', () => {
+  it('不再标成错误；自动续写紧接在后面的那一段并成同一条回复', () => {
+    const items = entriesToTimeline([
+      message('u', { role: 'user', content: '写', timestamp: 60 }),
+      message('a1', {
+        role: 'assistant',
+        content: [
+          { type: 'thinking', thinking: '先想' },
+          { type: 'text', text: '前半段' },
+        ],
+        stopReason: 'length',
+        usage: { ...usage, output: 10 },
+        timestamp: 61,
+        durationMs: 100,
+      }),
+      // 自动续写的提示是 custom_message，不在时间线上出现。
+      { type: 'custom_message', id: 'cm', timestamp: '2026-12-22T00:00:00.000Z' },
+      message('a2', {
+        role: 'assistant',
+        content: [
+          { type: 'thinking', thinking: '再想' },
+          { type: 'text', text: '后半段' },
+        ],
+        stopReason: 'stop',
+        usage: { ...usage, output: 7 },
+        timestamp: 62,
+        durationMs: 50,
+      }),
+    ]);
+    assert.equal(items.length, 2);
+    const reply = items[1];
+    assert.equal(reply.kind, 'assistant');
+    if (reply.kind !== 'assistant') return;
+    assert.equal(reply.id, 'assistant-61');
+    assert.equal(reply.text, '前半段后半段');
+    assert.equal(reply.thinking, '先想\n\n再想');
+    assert.equal(reply.stopReason, 'stop');
+    assert.equal(reply.state, 'complete');
+    assert.equal('error' in reply, false);
+    assert.equal(reply.durationMs, 150);
+    assert.equal(reply.usage?.output, 17);
+    assert.equal(reply.usage?.input, 20);
+    assert.equal(reply.entryId, 'a2');
+  });
+
+  it('中间隔着用户回「继续」时不算自动续写，不合并', () => {
+    const items = entriesToTimeline([
+      message('a1', { role: 'assistant', content: [{ type: 'text', text: '前半' }], stopReason: 'length', usage, timestamp: 70 }),
+      message('u', { role: 'user', content: '继续', timestamp: 71 }),
+      message('a2', { role: 'assistant', content: [{ type: 'text', text: '后半' }], stopReason: 'stop', usage, timestamp: 72 }),
+    ]);
+    assert.equal(items.length, 3);
+    assert.equal(items[0].kind === 'assistant' && items[0].text, '前半');
+    assert.equal(items[0].kind === 'assistant' && 'error' in items[0], false);
+    assert.equal(items[2].kind === 'assistant' && items[2].text, '后半');
+  });
+
+  it('参数太长被截断、没执行的工具调用不标红，换成中文说明', () => {
+    const items = entriesToTimeline([
+      message('a', {
+        role: 'assistant',
+        content: [{ type: 'toolCall', id: 'c1', name: 'write', arguments: { path: 'x.html' } }],
+        stopReason: 'length',
+        usage,
+        timestamp: 80,
+      }),
+      message('t', {
+        role: 'toolResult',
+        toolCallId: 'c1',
+        toolName: 'write',
+        isError: true,
+        timestamp: 81,
+        content: [
+          {
+            type: 'text',
+            text: 'Tool call "write" was not executed: the response hit the output token limit, so its arguments may be truncated. Re-issue the tool call with complete arguments.',
+          },
+        ],
+      }),
+    ]);
+    const tool = items[1];
+    assert.equal(tool.kind, 'tool');
+    if (tool.kind !== 'tool') return;
+    assert.equal(tool.state, 'complete');
+    assert.equal(tool.output, TRUNCATED_TOOL_TEXT);
+    assert.equal('args' in tool, false);
   });
 });
 

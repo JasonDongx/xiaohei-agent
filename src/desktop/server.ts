@@ -70,6 +70,7 @@ import type {
   ImageAttachment,
   QuickAction,
   TimelineItem,
+  UsageView,
   QuickEvent,
   QuickRequest,
   QuickTurn,
@@ -90,9 +91,14 @@ import {
   compactionNotice,
   entriesToTimeline,
   interruptedNotice,
+  isTruncatedToolResult,
+  joinThinking,
+  mergeDuration,
+  mergeUsage,
   toolDiff,
   toolItemId,
   toolText,
+  TRUNCATED_TOOL_TEXT,
   usageView,
   userItem,
   userText,
@@ -961,6 +967,8 @@ async function runTurn(state: ServerState, target: TurnTarget, input: TurnInput)
           ),
         };
     const previousReply = lastAssistantReply(sessionManager.getBranch());
+    // 界面事件转发要跨事件记自动续写的状态：这次运行里同一个 context 一直沿用。
+    const forward: ForwardContext = { touch, board, sessionId, sessionManager, continued: new Map() };
     // 提示里说的模型名用这一问实际用的那个：会话自己的模型，或者 Host 的默认模型。
     const modelName = shortModelName(session.modelId ?? currentModelId());
     // 后台整理记忆只看用户这一问发的消息（含插话），不看工具输出。
@@ -1003,7 +1011,7 @@ async function runTurn(state: ServerState, target: TurnTarget, input: TurnInput)
           const text = withoutSkillBody(userText(event.message)).trim();
           if (text) userMessages.push(text);
         }
-        forwardEvent(event, emit, { touch, board, sessionId, sessionManager });
+        forwardEvent(event, emit, forward);
       },
     });
     // 正常答完才整理：停掉、出错、截断的不算。在 run.completed 之前登记，界面收到就能来取。
@@ -1034,7 +1042,17 @@ async function runTurn(state: ServerState, target: TurnTarget, input: TurnInput)
       board?.runFinished(sessionId, 'cancelled');
       emit({ type: 'run.cancelled', runId });
       outcome = { runId, status: 'cancelled' };
-    } else if (last && (last.stopReason === 'error' || last.stopReason === 'length')) {
+    } else if (last && last.stopReason === 'length') {
+      // 自动续写了几次还是撞上上限：不当失败，落成可继续的中断（和防打转、轮数上限一样）。
+      // 对话末尾给带「继续 / 忽略」的提示条，重开会话也还在。
+      const stoppedAt = new Date().toISOString();
+      const reason = '回复达到长度上限，被截断了。要接着写就说「继续」。';
+      await catalog.markSessionInterrupted(sessionId, stoppedAt, reason).catch(() => undefined);
+      emit({ type: 'notice', item: interruptedNotice(stoppedAt, reason) });
+      board?.runFinished(sessionId, 'failed', reason);
+      emit({ type: 'run.failed', runId, error: reason, resumable: true });
+      outcome = { runId, status: 'failed', error: reason, resumable: true };
+    } else if (last && last.stopReason === 'error') {
       const reason = assistantError(last) ?? '模型请求失败';
       // 带图的请求被上游拒了：报错后面补一句「换模型」，不然只看到一段 400，不知道该怎么办。
       const error = images.length > 0 ? withImageErrorHint(reason, modelName) : reason;
@@ -1245,7 +1263,28 @@ type ForwardContext = {
   sessionId: string;
   /** 查刚落盘的消息的条目 id，分叉用。message_end 时 pi 还没写记录，查不到；回复的 id 在 turn_end 时再查。 */
   sessionManager: SessionManager;
+  /**
+   * 自动续写：上一条回复被长度上限截断（没有工具调用要处理），模型接着写出来的内容仍是同一条回复，
+   * 事件全部并到原来那条消息的 id 上（历史加载 views.ts 有同一套合并规则）。
+   */
+  continuation?: {
+    /** 界面上那条回复的 id。 */
+    baseId: string;
+    /** 已经写出来的正文和思考，续写的接着接在后面。 */
+    text: string;
+    thinking: string;
+    durationMs?: number;
+    usage?: UsageView;
+    /** 正在写的续写消息 id；还没开始下一段时没有。 */
+    activeId?: string;
+  };
+  /** 续写消息 id → 原来那条回复的 id，turn_end 补条目 id 时用。 */
+  continued: Map<string, string>;
 };
+
+function hasToolCall(message: { content: readonly { type: string }[] }): boolean {
+  return message.content.some((block) => block.type === 'toolCall');
+}
 
 /** pi 的会话事件 → 界面事件。消息 id 和历史加载（views.ts）一致。 */
 function forwardEvent(event: AgentSessionEvent, emit: (event: HostEvent) => void, context: ForwardContext): void {
@@ -1253,28 +1292,39 @@ function forwardEvent(event: AgentSessionEvent, emit: (event: HostEvent) => void
   switch (event.type) {
     case 'message_start':
       if (event.message.role === 'assistant') {
+        const id = assistantId(event.message);
+        // 自动续写开始：不发新条目，接下来的增量和完成都挂到被截断的那条回复上。
+        if (context.continuation && context.continuation.activeId === undefined) {
+          context.continuation.activeId = id;
+          context.continued.set(id, context.continuation.baseId);
+          return;
+        }
         emit({
           type: 'message.started',
-          item: { id: assistantId(event.message), kind: 'assistant', text: '', timestamp: event.message.timestamp, state: 'streaming' },
+          item: { id, kind: 'assistant', text: '', timestamp: event.message.timestamp, state: 'streaming' },
         });
       }
       return;
-    case 'message_update':
+    case 'message_update': {
       // 工具参数不上屏，只把状态换掉，界面末尾的等待提示跟着显示在做什么。思考内容作为轨上的一步实时显示。
+      const id = assistantId(event.message);
+      const messageId = context.continuation?.activeId === id ? context.continuation.baseId : id;
       if (event.assistantMessageEvent.type === 'thinking_start') {
         emit({ type: 'run.status', text: '正在思考' });
       } else if (event.assistantMessageEvent.type === 'thinking_delta') {
-        emit({ type: 'message.thinking', messageId: assistantId(event.message), delta: event.assistantMessageEvent.delta });
+        emit({ type: 'message.thinking', messageId, delta: event.assistantMessageEvent.delta });
       } else if (event.assistantMessageEvent.type === 'toolcall_start') {
         emit({ type: 'run.status', text: '正在准备下一步操作' });
       } else if (event.assistantMessageEvent.type === 'text_delta') {
         board?.runAction(sessionId, '正在整理回复');
-        emit({ type: 'message.delta', messageId: assistantId(event.message), delta: event.assistantMessageEvent.delta });
+        emit({ type: 'message.delta', messageId, delta: event.assistantMessageEvent.delta });
       }
       return;
+    }
     case 'message_end': {
       const message = event.message;
       if (message.role === 'user') {
+        context.continuation = undefined;
         const item = userItem(message);
         // 只贴图没写字的提问、没带参数的 skill 调用也要发到界面。
         if (!item.text.trim() && !item.images?.length && !item.skill) return;
@@ -1283,20 +1333,34 @@ function forwardEvent(event: AgentSessionEvent, emit: (event: HostEvent) => void
         context.touch(withoutSkillBody(userText(message)));
         emit({ type: 'message.user', item });
       } else if (message.role === 'assistant') {
+        const id = assistantId(message);
+        const continuation = context.continuation?.activeId === id ? context.continuation : undefined;
+        const messageId = continuation ? continuation.baseId : id;
+        const text = continuation ? continuation.text + assistantText(message) : assistantText(message);
+        const thinking = continuation ? joinThinking(continuation.thinking, assistantThinking(message)) : assistantThinking(message);
+        const durationMs = continuation ? mergeDuration(continuation.durationMs, message.durationMs) : message.durationMs;
+        const usage = (continuation ? mergeUsage(continuation.usage, usageView(message.usage)) : undefined) ?? usageView(message.usage);
         const error = assistantError(message);
-        const thinking = assistantThinking(message);
         const entryId = lastMessageEntryId(context.sessionManager, 'assistant', message.timestamp);
         emit({
           type: 'message.completed',
-          messageId: assistantId(message),
-          text: assistantText(message),
+          messageId,
+          text,
           ...(entryId ? { entryId } : {}),
           ...(thinking ? { thinking } : {}),
-          ...(message.durationMs === undefined ? {} : { durationMs: message.durationMs }),
+          ...(durationMs === undefined ? {} : { durationMs }),
           stopReason: message.stopReason,
-          usage: usageView(message.usage),
+          usage,
           ...(error ? { error } : {}),
         });
+        // 这一段结束了。又被截断且没有工具调用要处理（带 tool call 的 pi 自己会拒掉重发、继续 loop）：
+        // 接下来模型再开口就是自动续写的下一段，仍接到这条回复上。
+        context.continuation =
+          message.stopReason === 'length' && !hasToolCall(message)
+            ? { baseId: messageId, text, thinking, ...(durationMs === undefined ? {} : { durationMs }), usage }
+            : undefined;
+      } else if (message.role === 'toolResult') {
+        context.continuation = undefined;
       }
       return;
     }
@@ -1307,7 +1371,8 @@ function forwardEvent(event: AgentSessionEvent, emit: (event: HostEvent) => void
       const message = event.message;
       if (message.role !== 'assistant') return;
       const entryId = lastMessageEntryId(context.sessionManager, 'assistant', message.timestamp);
-      if (entryId) emit({ type: 'message.entry', messageId: assistantId(message), entryId });
+      const id = assistantId(message);
+      if (entryId) emit({ type: 'message.entry', messageId: context.continued.get(id) ?? id, entryId });
       return;
     }
     case 'tool_execution_start':
@@ -1328,11 +1393,17 @@ function forwardEvent(event: AgentSessionEvent, emit: (event: HostEvent) => void
     case 'tool_execution_end': {
       board?.runAction(sessionId, `${event.toolName} 已返回，继续处理`);
       const result = event.result as { content?: { type: string; text?: string }[]; details?: unknown } | undefined;
+      const raw = toolText({ content: result?.content ?? [] });
+      // 参数超长被截断的那次调用没有执行，模型会重发：不按失败标红，换一句中文说明。
+      if (event.isError && isTruncatedToolResult(raw)) {
+        emit({ type: 'tool.completed', toolCallId: event.toolCallId, output: TRUNCATED_TOOL_TEXT, isError: false });
+        return;
+      }
       const diff = event.isError ? undefined : toolDiff(result?.details);
       emit({
         type: 'tool.completed',
         toolCallId: event.toolCallId,
-        output: clip(toolText({ content: result?.content ?? [] })),
+        output: clip(raw),
         isError: event.isError,
         ...(diff ? { diff } : {}),
       });

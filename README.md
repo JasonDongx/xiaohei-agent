@@ -20,7 +20,7 @@ Windows 上跑的方式见「运行 → Windows」。
 - 不少模型**默认先输出 thinking（推理）内容**，再输出正文。解析回复时不能假设 `content[0]` 就是 text，要按 `type` 过滤
 - thinking 也计入 `max_tokens`。给太小会被思考占满、正文为空
 - agent 默认给 **32000**。调大不额外花钱（按实际输出计费），调小最大的风险是 `tool_use` 的 JSON 参数写到一半被截断
-- 无论设多少，loop 里都要处理 `stop_reason === "max_tokens"`：要么让模型续写，要么明确报错，**不能当正常结束**
+- 不管设多少，`stop_reason === "max_tokens"` 都要处理：带 `tool_use` 的截断 pi 会拒掉这次调用（补一条 `not executed — output token limit` 的 toolResult），模型自己重发完整参数再继续；纯文本/思考被截断的，由 `src/auto-continue.ts` 的 turn_end 扩展追加一条不上屏的 custom 提示让 loop 自动接着写（最多 2 次）。续写出来的内容和原回复并成同一条（实时在 `src/desktop/server.ts` 的 `forwardEvent`，历史加载在 `src/desktop/views.ts`），续写、重发不算失败；自动续完还是 `length` 才收成带「继续」的中断提示，不当正常结束
 - 普通对话的 `usage` 都是真实数（`input_tokens`、`output_tokens`、`cache_*` 都有）
 
 ### 上下文窗口与压缩

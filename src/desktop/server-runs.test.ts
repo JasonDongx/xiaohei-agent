@@ -232,4 +232,126 @@ describe('运行和连接分开（真 Host 服务 + 假网关）', () => {
     await api(`/api/runs/${runId}/cancel`, { method: 'POST' });
     for (let tries = 0; tries < 50 && (await sessionOf(sessionId)).activeRun; tries++) await sleep(50);
   });
+
+  it('回复被长度上限截断：自动接着写，界面上并成同一条回复，不算失败', async () => {
+    const sessionId = await newSession();
+    gateway.steps([{ text: '前半段', length: true }, { text: '后半段' }]);
+    const response = await api(`/api/sessions/${sessionId}/chat`, {
+      method: 'POST',
+      body: JSON.stringify({ message: '写一篇' }),
+    });
+    const events: HostEvent[] = [];
+    for await (const frame of frames(response)) events.push(frame.event);
+    const runId = events.find((event) => event.type === 'run.started')?.runId;
+
+    // 模型被自动要求接着写：第二次请求带上了内部的续写提示（不显示成用户消息）。
+    assert.ok(gateway.requests.length >= 2);
+    assert.match(JSON.stringify(gateway.requests[1]?.messages.at(-1)), /达到长度上限被截断了/);
+
+    // 只开始过一条消息；两次完成用同一个消息 id，最后一条是合并后的全文。
+    assert.equal(events.filter((event) => event.type === 'message.started').length, 1);
+    const completed = events.filter(
+      (event): event is Extract<HostEvent, { type: 'message.completed' }> => event.type === 'message.completed',
+    );
+    assert.equal(completed.length, 2);
+    assert.equal(completed[0].messageId, completed[1].messageId);
+    assert.equal(completed[0].error, undefined);
+    assert.equal(completed[1].text, '前半段后半段');
+    assert.equal(completed[1].stopReason, 'stop');
+    assert.equal(completed[1].error, undefined);
+    assert.equal(events.some((event) => event.type === 'run.failed'), false);
+    assert.equal(events.at(-1)?.type, 'run.completed');
+
+    // 重新加载历史得到同一条回复，续写提示不在时间线里。
+    const { items } = await json<{ items: { kind: string; text?: string }[] }>(
+      await api(`/api/sessions/${sessionId}/messages`),
+    );
+    const assistants = items.filter((item) => item.kind === 'assistant');
+    assert.equal(assistants.length, 1);
+    assert.equal(assistants[0].text, '前半段后半段');
+
+    if (runId) await api(`/api/runs/${runId}/memory`);
+  });
+
+  it('自动续写用尽还是被截断：落下「继续」提示，不标成失败', async () => {
+    const sessionId = await newSession();
+    gateway.steps([
+      { text: '一', length: true },
+      { text: '二', length: true },
+      { text: '三', length: true },
+    ]);
+    const response = await api(`/api/sessions/${sessionId}/chat`, {
+      method: 'POST',
+      body: JSON.stringify({ message: '写长文' }),
+    });
+    const events: HostEvent[] = [];
+    for await (const frame of frames(response)) events.push(frame.event);
+
+    // 第一次 + 自动续写两次，一共三次请求。
+    assert.equal(gateway.requests.length, 3);
+    assert.equal(events.filter((event) => event.type === 'message.started').length, 1);
+    const completed = events.filter(
+      (event): event is Extract<HostEvent, { type: 'message.completed' }> => event.type === 'message.completed',
+    );
+    assert.equal(completed.at(-1)?.text, '一二三');
+    assert.equal(completed.at(-1)?.stopReason, 'length');
+    assert.equal(completed.every((event) => event.error === undefined), true);
+
+    const notice = events.find((event) => event.type === 'notice');
+    assert.ok(notice && notice.type === 'notice' && notice.item.continuePrompt === true);
+    assert.match(notice.type === 'notice' ? notice.item.text : '', /长度上限/);
+    const failed = events.find((event) => event.type === 'run.failed');
+    assert.ok(failed && failed.type === 'run.failed' && failed.resumable === true);
+    assert.equal(events.some((event) => event.type === 'run.completed'), false);
+
+    const session = await sessionOf(sessionId);
+    assert.ok(session.interruptedAt);
+    assert.equal(session.finishedKind, undefined);
+  });
+
+  it('工具调用参数被截断：这次调用不算失败，pi 让模型重发后继续，不触发自动续写', async () => {
+    const sessionId = await newSession();
+    gateway.steps([
+      { tool: 'read', input: { path: 'nope.txt' }, length: true },
+      { tool: 'read', input: { path: 'nope.txt' } },
+      { text: '读完了' },
+    ]);
+    const response = await api(`/api/sessions/${sessionId}/chat`, {
+      method: 'POST',
+      body: JSON.stringify({ message: '读一下' }),
+    });
+    const events: HostEvent[] = [];
+    for await (const frame of frames(response)) events.push(frame.event);
+    const runId = events.find((event) => event.type === 'run.started')?.runId;
+
+    // 三次请求：截断 → 模型重发 read → 收尾文字（后面的可能还有后台整理记忆的请求）；
+    // 重发不是自动续写，第二条消息该新开条目。
+    assert.ok(gateway.requests.length >= 3);
+    assert.equal(events.filter((event) => event.type === 'message.started').length, 3);
+    const completed = events.filter(
+      (event): event is Extract<HostEvent, { type: 'message.completed' }> => event.type === 'message.completed',
+    );
+    assert.equal(completed[0].stopReason, 'length');
+    assert.equal(completed[0].error, undefined);
+    assert.equal(completed.at(-1)?.text, '读完了');
+
+    // 被截断、没执行的那次 read 显示成完成 + 中文说明，不按失败标红。
+    const tools = events.filter(
+      (event): event is Extract<HostEvent, { type: 'tool.completed' }> => event.type === 'tool.completed',
+    );
+    assert.equal(tools[0].isError, false);
+    assert.match(tools[0].output, /被截断了，没有执行/);
+
+    // 重新加载历史：截断的回复不挂报错，工具步骤也不是红叉。
+    const { items } = await json<{ items: { kind: string; state?: string; error?: string; output?: string }[] }>(
+      await api(`/api/sessions/${sessionId}/messages`),
+    );
+    const assistants = items.filter((item) => item.kind === 'assistant');
+    assert.equal(assistants.every((item) => item.error === undefined), true);
+    const firstTool = items.find((item) => item.kind === 'tool');
+    assert.equal(firstTool?.state, 'complete');
+    assert.match(firstTool?.output ?? '', /被截断了，没有执行/);
+
+    if (runId) await api(`/api/runs/${runId}/memory`);
+  });
 });
