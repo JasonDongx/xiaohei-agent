@@ -643,3 +643,23 @@ describe('AppUpdateService', () => {
     }
   });
 });
+
+describe('默认仓库路径', () => {
+  it('打包版没手动选过仓库路径时留空并给出提示', async () => {
+    const userData = await mkdtemp(path.join(tmpdir(), 'xiaohei-userdata-'));
+    try {
+      const service = new AppUpdateService({
+        userDataDir: userData,
+        packaged: true,
+        run: async () => ({ stdout: '', stderr: '' }),
+        nodeTools: async () => FAKE_TOOLS,
+      });
+      const view = await service.view();
+      assert.equal(view.repoPath, '');
+      assert.equal(view.repoValid, false);
+      assert.match(view.repoProblem ?? '', /还没填仓库路径/);
+    } finally {
+      await cleanup(userData);
+    }
+  });
+});

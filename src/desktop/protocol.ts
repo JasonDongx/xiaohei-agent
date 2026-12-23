@@ -822,6 +822,8 @@ export type DesktopBridge = {
   openLogsDir(): Promise<void>;
   /** 应用内更新：当前仓库、版本和上次更新结果。 */
   getAppUpdate(): Promise<AppUpdateView>;
+  /** 弹系统目录选择器挑仓库路径；取消返回 null。 */
+  pickAppUpdateRepo(): Promise<string | null>;
   /** 改仓库路径：校验是 git 仓库后保存，返回新的状态。 */
   setAppUpdateRepo(repoPath: string): Promise<AppUpdateView>;
   /** 拉远端看看落后多少个提交，不修改代码。 */
@@ -870,7 +872,7 @@ export type AppUpdateView = {
   packaged: boolean;
   /** 当前生效的仓库路径（~ 已展开）。 */
   repoPath: string;
-  /** 没设置过时的默认仓库路径。 */
+  /** 没设置过时的默认仓库路径（打包版为空，需手动选）。 */
   defaultRepoPath: string;
   /** 仓库存在且是 git 仓库。false 时 repoProblem 说明原因。 */
   repoValid: boolean;

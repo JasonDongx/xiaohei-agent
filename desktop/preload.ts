@@ -111,6 +111,7 @@ const bridge: DesktopBridge = {
   relaunchApp: () => ipcRenderer.invoke('startup:relaunch') as Promise<void>,
   openLogsDir: () => ipcRenderer.invoke('startup:open-logs') as Promise<void>,
   getAppUpdate: () => ipcRenderer.invoke('app-update:get') as Promise<AppUpdateView>,
+  pickAppUpdateRepo: () => ipcRenderer.invoke('app-update:pick-repo') as Promise<string | null>,
   setAppUpdateRepo: (repoPath) => ipcRenderer.invoke('app-update:set-repo', repoPath) as Promise<AppUpdateView>,
   checkAppUpdate: () => ipcRenderer.invoke('app-update:check') as Promise<AppUpdateCheck>,
   prepareAppUpdate: () => ipcRenderer.invoke('app-update:prepare') as Promise<AppUpdatePrepareResult>,

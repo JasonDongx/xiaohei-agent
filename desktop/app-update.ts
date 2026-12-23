@@ -30,9 +30,9 @@ export function defaultInstallPath(platform: NodeJS.Platform = process.platform)
   return platform === 'win32' ? path.dirname(process.execPath) : INSTALL_PATH;
 }
 
-/** 没设置仓库路径时，打包版默认去看这个仓库（开发机上的位置，设置里可以改）。 */
+/** 打包版不猜仓库位置：没设置过就留空，由用户在设置里手动选。 */
 export function defaultRepoPath(): string {
-  return path.join(os.homedir(), 'Code', 'testCode', 'xiaohei-agent2');
+  return '';
 }
 
 export type RunResult = { stdout: string; stderr: string };
@@ -297,7 +297,7 @@ export type AppUpdateServiceOptions = {
   userDataDir: string;
   /** 是不是打包好的应用；只有打包版能替换安装包。 */
   packaged: boolean;
-  /** 没设置仓库时的默认路径；打包版用开发机上的仓库位置，开发模式用当前目录。 */
+  /** 没设置仓库时的默认路径；打包版默认留空由用户手动选，开发模式用当前目录。 */
   defaultRepoPath?: string;
   /** 要替换的应用路径，默认按平台取（macOS /Applications/小黑.app，Windows 当前 Xiaohei.exe 所在目录）。 */
   installPath?: string;

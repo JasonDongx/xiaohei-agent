@@ -137,20 +137,33 @@ export function UpdateSettings({ active = true, buildInfo }: UpdateSettingsProps
   // 已是最新也可以重新打包；本地未提交的改动会自动 stash、分叉的提交会自动变基，都不拦。
   const canBuild = Boolean(view?.packaged && view.repoValid && !repoChanged && !busy);
 
-  async function saveRepo() {
+  async function saveRepo(nextPath?: string) {
     if (!bridge) return;
+    const valueToSave = nextPath ?? repoDraft;
     setSavingRepo(true);
     setError('');
     setRemoteWarning('');
     try {
-      const value = await bridge.setAppUpdateRepo(repoDraft);
+      const value = await bridge.setAppUpdateRepo(valueToSave);
       setView(value);
       setRepoDraft(value.repoPath);
       setCheck(null);
     } catch (caught) {
+      if (nextPath !== undefined) setRepoDraft(nextPath);
       setError(errorText(caught));
     } finally {
       setSavingRepo(false);
+    }
+  }
+
+  async function pickRepo() {
+    if (!bridge) return;
+    setError('');
+    try {
+      const picked = await bridge.pickAppUpdateRepo();
+      if (picked) await saveRepo(picked);
+    } catch (caught) {
+      setError(errorText(caught));
     }
   }
 
@@ -222,7 +235,7 @@ export function UpdateSettings({ active = true, buildInfo }: UpdateSettingsProps
           <div className="settings-row is-stacked is-field">
             <div className="settings-text">
               <strong>仓库路径</strong>
-              <span>小黑从这里取最新代码。填 git 仓库目录，子目录会自动归到仓库根。</span>
+              <span>小黑从这里取最新代码。点「选择…」挑 git 仓库目录，也可以直接填路径；子目录会自动归到仓库根。</span>
             </div>
             <div className="settings-field-row">
               <input
@@ -235,6 +248,14 @@ export function UpdateSettings({ active = true, buildInfo }: UpdateSettingsProps
                   if (event.key === 'Enter' && repoChanged && !savingRepo && !busy) void saveRepo();
                 }}
               />
+              <button
+                type="button"
+                className="settings-button is-quiet"
+                disabled={savingRepo || busy}
+                onClick={() => void pickRepo()}
+              >
+                选择…
+              </button>
               <button
                 type="button"
                 className="settings-button is-quiet"
@@ -408,7 +429,7 @@ function statusText(input: {
   if (preparing) return '正在准备新版本…';
   if (installing) return '打包完成，正在退出并重启小黑…';
   if (!view) return '正在读取仓库状态…';
-  if (!view.repoValid) return '先填一个能用的仓库路径。';
+  if (!view.repoValid) return '先选一个能用的仓库路径。';
 
   if (!check) {
     const parts: string[] = [];

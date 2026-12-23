@@ -224,7 +224,7 @@ void app
       userDataDir: app.getPath('userData'),
       packaged: app.isPackaged,
       ...(runningCommit ? { runningCommit } : {}),
-      // 开发模式下仓库就是启动服务的当前目录；打包版用 ~/Code/testCode/xiaohei-agent2。
+      // 开发模式下仓库就是启动服务的当前目录；打包版默认留空，由用户在设置里手动选。
       ...(app.isPackaged ? {} : { defaultRepoPath: process.cwd() }),
     });
     windowStates = loadWindowStates(path.join(app.getPath('userData'), 'window-state.json'));
@@ -1000,6 +1000,17 @@ function registerIpc(): void {
   ipcMain.handle('app-update:get', async (event) => {
     assertOwnedEvent(event);
     return await requireAppUpdate().view();
+  });
+
+  ipcMain.handle('app-update:pick-repo', async (event) => {
+    assertOwnedEvent(event);
+    if (!mainWindow) throw new Error('桌面窗口尚未准备好');
+    const result = await dialog.showOpenDialog(mainWindow, {
+      title: '选择小黑代码仓库目录',
+      buttonLabel: '选择仓库',
+      properties: ['openDirectory'],
+    });
+    return result.canceled ? null : (result.filePaths[0] ?? null);
   });
 
   ipcMain.handle('app-update:set-repo', async (event, repoPath: unknown) => {
