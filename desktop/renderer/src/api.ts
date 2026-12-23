@@ -220,6 +220,7 @@ export async function getAppearance(): Promise<AppearancePrefs> {
     diffLayout: prefs.diffLayout ?? DEFAULT_APPEARANCE.diffLayout,
     changesView: prefs.changesView ?? DEFAULT_APPEARANCE.changesView,
     browserZoom: prefs.browserZoom ?? DEFAULT_APPEARANCE.browserZoom,
+    browserPageZoom: prefs.browserPageZoom ?? DEFAULT_APPEARANCE.browserPageZoom,
   };
 }
 

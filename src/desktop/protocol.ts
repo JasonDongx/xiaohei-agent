@@ -377,8 +377,10 @@ export type AppearancePrefs = {
   codeTheme: string;
   diffLayout: DiffLayout;
   changesView: ChangesView;
-  /** 内置浏览器网页内容的缩放倍数（0.5～1.5，默认 0.8）；只影响显示，不影响 AI 读页面和点击。 */
+  /** 对话里浏览器卡片网页内容的缩放倍数（0.5～1.5，默认 0.8）；只影响显示，不影响 AI 读页面和点击。 */
   browserZoom: number;
+  /** 侧栏「浏览器」页的缩放倍数（0.5～1.5，默认 1），用户调过就记住。 */
+  browserPageZoom: number;
 };
 
 /** 挂在工具卡片上的一次确认。state 是 pending 时显示按钮。 */
@@ -780,8 +782,10 @@ export type DesktopBridge = {
   setApprovalPending(pending: boolean): Promise<void>;
   /** 应用字号：主窗口整页缩放（0.9～1.25 倍），红绿灯跟着挪。 */
   setZoom(factor: number): Promise<void>;
-  /** 内置浏览器网页的显示比例：只缩网页内容，卡片和窗口不动。 */
+  /** 对话里浏览器卡片的网页显示比例：只缩网页内容，卡片和窗口不动。 */
   setBrowserZoom(factor: number): Promise<void>;
+  /** 侧栏「浏览器」页的网页显示比例：只影响用户自己开的标签，和对话里的卡片分开。 */
+  setBrowserPageZoom(factor: number): Promise<void>;
   /**
    * 窗口按钮（最小化 / 最大化还原 / 关闭）。macOS 用系统自己的红绿灯，没有这些。
    * 返回窗口现在是不是最大化：窗口管理器自己也能改（Win+↑、拖到屏幕顶），页面靠它换图标。

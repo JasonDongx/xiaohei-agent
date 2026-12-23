@@ -148,16 +148,25 @@ export function AppearanceSettings({ appearance, onAppearance }: AppearanceSetti
 
       <SettingsBlock
         title="内置浏览器"
-        hint="对话里的浏览器卡片和侧栏「浏览器」页共用这个比例。网页缩了只是看得更多，卡片和窗口不变；AI 读页面、点按钮走的是页面结构，不受显示比例影响。应用里的链接默认在「浏览器」页打开；按住 ⌘ / Ctrl 点链接，改用系统默认浏览器。"
+        hint="对话里的浏览器卡片和侧栏「浏览器」页各记各的比例。网页缩了只是看得更多，卡片和窗口不变；AI 读页面、点按钮走的是页面结构，不受显示比例影响。应用里的链接默认在「浏览器」页打开；按住 ⌘ / Ctrl 点链接，改用系统默认浏览器。"
       >
         <div className="settings-card">
           <div className="settings-row font-row">
             <div className="font-row-head">
-              <strong>网页显示比例</strong>
-              <span>默认 80%。点中间的百分比回到 100%。</span>
+              <strong>对话里的浏览器卡片</strong>
+              <span>AI 打开网页时用的比例，默认 80%。点中间的百分比回到 100%。</span>
             </div>
             <div className="font-row-controls">
               <BrowserZoomControl value={appearance.browserZoom} onChange={(browserZoom) => onAppearance({ browserZoom })} />
+            </div>
+          </div>
+          <div className="settings-row font-row">
+            <div className="font-row-head">
+              <strong>「浏览器」页</strong>
+              <span>你自己打开的「浏览器」页，默认 100%，调过会记住。点中间的百分比回到 100%。</span>
+            </div>
+            <div className="font-row-controls">
+              <BrowserZoomControl value={appearance.browserPageZoom} onChange={(browserPageZoom) => onAppearance({ browserPageZoom })} />
             </div>
           </div>
         </div>

@@ -563,36 +563,47 @@
 }
 
 /*
- * 别的页面（没顶栏能放开关的那些）侧栏收起后左上角的「展开」按钮。
+ * 侧边栏开关：展开和收起是同一个按钮。
  * 对话页不用它：开关在顶栏标题左边，收起后还在原地。
+ * 浏览器页和代码预览页把按钮放进自己的顶栏里（走 flex 排版，顶栏的 padding 给它留位置），侧栏开着时也一直在；
+ * 设置、定时、记忆这些没顶栏的页面用 floated 版，只在收起后出现，fixed 贴在窗口左上角。
  * macOS 的三个红绿灯从 x=14 排到 78，按钮挂在它右边；其它平台没有灯，贴着角落放。
- * 注意 Electron 的拖拽区不认 CSS 定位：这个 fixed 按钮如果压在拖拽区（顶栏）上，点不到。
+ * 注意 Electron 的拖拽区不认 CSS 定位：fixed 按钮如果压在拖拽区（顶栏）上，点不到。
  */
-.sidebar-reveal {
-  position: fixed;
-  top: 14px;
-  left: 12px;
-  z-index: 25;
+.sidebar-toggle {
   display: grid;
   width: 28px;
   height: 28px;
+  flex: none;
   place-items: center;
+  padding: 0;
   border: 0;
   border-radius: 7px;
   background: transparent;
   color: var(--ink-2);
+  cursor: pointer;
   -webkit-app-region: no-drag;
 }
-.sidebar-reveal:hover {
+.sidebar-toggle:hover {
   background: var(--hover);
   color: var(--ink);
+}
+.sidebar-toggle.is-open {
+  background: var(--active);
+  color: var(--ink);
+}
+.sidebar-toggle.is-floated {
+  position: fixed;
+  top: 14px;
+  left: 12px;
+  z-index: 25;
 }
 /* 对话页顶栏左边的开关（收起 / 展开同一个按钮）：收起时让出红绿灯，落在原来那枚右的位置。 */
 .app-shell.is-sidebar-collapsed .content-header {
   /* 开关有 margin-left: -6，给 18 才落在 x=12；非 mac 没有红绿灯。 */
   padding-left: 18px;
 }
-.app-shell.is-sidebar-collapsed.is-mac .sidebar-reveal {
+.app-shell.is-sidebar-collapsed.is-mac .sidebar-toggle.is-floated {
   left: 92px;
 }
 .app-shell.is-sidebar-collapsed.is-mac .content-header {

@@ -3,13 +3,13 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
-import { DEFAULT_BROWSER_ZOOM } from './browser-zoom.ts';
+import { DEFAULT_BROWSER_PAGE_ZOOM, DEFAULT_BROWSER_ZOOM } from './browser-zoom.ts';
 import { DEFAULT_CODE_THEME } from './code-themes.ts';
 import { DEFAULT_TYPOGRAPHY } from './typography.ts';
 import { cleanUiPrefs, UiPrefsStore } from './ui-prefs.ts';
 
 /** 外观相关字段、手动缩放和开机启动的默认值，下面比较整份偏好时拼在后面。 */
-const LOOKS = { theme: 'system', darkStyle: 'gray', typography: DEFAULT_TYPOGRAPHY, codeTheme: DEFAULT_CODE_THEME, diffLayout: 'split', changesView: 'tree', browserZoom: DEFAULT_BROWSER_ZOOM, zoom: null, launchAtLogin: true } as const;
+const LOOKS = { theme: 'system', darkStyle: 'gray', typography: DEFAULT_TYPOGRAPHY, codeTheme: DEFAULT_CODE_THEME, diffLayout: 'split', changesView: 'tree', browserZoom: DEFAULT_BROWSER_ZOOM, browserPageZoom: DEFAULT_BROWSER_PAGE_ZOOM, zoom: null, launchAtLogin: true } as const;
 
 async function withDir(check: (dataDir: string) => Promise<void>): Promise<void> {
   const dataDir = await mkdtemp(path.join(tmpdir(), 'xiaohei-prefs-'));
@@ -91,13 +91,24 @@ describe('cleanUiPrefs 的字体', () => {
     assert.equal(cleanUiPrefs({ changesView: 'list' }).changesView, 'list');
     assert.equal(cleanUiPrefs({ changesView: 1 }).changesView, 'tree');
   });
-  it('浏览器网页显示比例：合法的档位留下，别的吸到最近一档，不像数字的用默认 80%', () => {
+  it('对话里浏览器卡片的显示比例：合法的档位留下，别的吸到最近一档，不像数字的用默认 80%', () => {
     assert.equal(cleanUiPrefs({ browserZoom: 0.8 }).browserZoom, 0.8);
     assert.equal(cleanUiPrefs({ browserZoom: 1.25 }).browserZoom, 1.25);
     assert.equal(cleanUiPrefs({ browserZoom: 0.79 }).browserZoom, 0.8);
     assert.equal(cleanUiPrefs({ browserZoom: 9 }).browserZoom, 1.5);
     for (const browserZoom of ['0.8', NaN, null, {}, undefined]) {
       assert.equal(cleanUiPrefs({ browserZoom }).browserZoom, DEFAULT_BROWSER_ZOOM);
+    }
+  });
+
+  it('「浏览器」页的显示比例单独记：默认 100%，调过的档位留下，不影响对话卡片', () => {
+    assert.equal(cleanUiPrefs({ browserZoom: 0.8 }).browserPageZoom, 1);
+    assert.equal(cleanUiPrefs({ browserPageZoom: 1.25, browserZoom: 0.8 }).browserZoom, 0.8);
+    assert.equal(cleanUiPrefs({ browserPageZoom: 1.25 }).browserPageZoom, 1.25);
+    assert.equal(cleanUiPrefs({ browserPageZoom: 0.79 }).browserPageZoom, 0.8);
+    assert.equal(cleanUiPrefs({ browserPageZoom: 9 }).browserPageZoom, 1.5);
+    for (const browserPageZoom of ['1', NaN, null, {}, undefined]) {
+      assert.equal(cleanUiPrefs({ browserPageZoom }).browserPageZoom, DEFAULT_BROWSER_PAGE_ZOOM);
     }
   });
 

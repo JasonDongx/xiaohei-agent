@@ -39,7 +39,7 @@ import {
   sessionFromBrowserSrc,
 } from '../src/desktop/browser-pane.ts';
 import { isHttpUrl } from '../src/desktop/app-links.ts';
-import { DEFAULT_BROWSER_ZOOM, cleanBrowserZoom } from '../src/desktop/browser-zoom.ts';
+import { DEFAULT_BROWSER_PAGE_ZOOM, DEFAULT_BROWSER_ZOOM, cleanBrowserZoom } from '../src/desktop/browser-zoom.ts';
 import { pagePermissionAllowed } from '../src/desktop/permissions.ts';
 import type { BrowserTabEvent, CaptureStatus, DarkStyle, ImageAttachment, LaunchAtLoginStatus, SelectionSettings, StartupStateView, ThemeMode } from '../src/desktop/protocol.ts';
 import { THUMBNAIL_EDGE, THUMBNAIL_QUALITY } from '../src/desktop/thumbnail.ts';
@@ -129,8 +129,10 @@ const browserContents = new Map<string, WebContents>();
 const browserWaiters = new Map<string, Set<() => void>>();
 /** 「浏览器」页里已经接管过的标签（webContents id）：只接管一次，销毁时移除。 */
 const webTabContents = new Set<number>();
-/** 内置浏览器的网页显示比例：启动时从 ui-prefs 读，界面调了之后由 app:set-browser-zoom 更新。 */
+/** 对话里浏览器卡片的网页显示比例：启动时从 ui-prefs 读，界面调了之后由 app:set-browser-zoom 更新。 */
 let browserZoom = DEFAULT_BROWSER_ZOOM;
+/** 侧栏「浏览器」页的网页显示比例：和卡片分开记，默认 100%，由 app:set-browser-page-zoom 更新。 */
+let browserPageZoom = DEFAULT_BROWSER_PAGE_ZOOM;
 
 app.setName('小黑');
 // Windows 的 Toast 通知要靠 AppUserModelId 认应用，不设的话通知不显示。
@@ -556,6 +558,7 @@ async function createWindow(): Promise<void> {
   const prefs = await prefsStore().read();
   const zoom = pageZoom(prefs.typography, prefs.zoom);  // 上次调过的尺寸和位置；第一次启动或记录失效时用默认值。
   browserZoom = cleanBrowserZoom(prefs.browserZoom);
+  browserPageZoom = cleanBrowserZoom(prefs.browserPageZoom, DEFAULT_BROWSER_PAGE_ZOOM);
   const remembered = windowStates?.restore('main', { width: 920, height: 620 });
   const mode = themeMode(prefs.theme);
   const style = darkStyle(prefs.darkStyle);
@@ -847,12 +850,20 @@ function registerIpc(): void {
     if (process.platform === 'darwin') app.dock?.bounce('informational');
   });
 
-  // 内置浏览器的网页显示比例：只缩网页内容，卡片和窗口不动。AI 读页面、点按钮不走画面，不受影响。
+  // 对话里浏览器卡片的网页显示比例：只缩网页内容，卡片和窗口不动。AI 读页面、点按钮不走画面，不受影响。
   ipcMain.handle('app:set-browser-zoom', (event, factor: unknown) => {
     assertOwnedEvent(event);
     if (typeof factor !== 'number' || !Number.isFinite(factor)) throw new Error('缩放倍数不对');
     browserZoom = cleanBrowserZoom(factor);
-    applyBrowserZoomToAll();
+    applyBrowserZoomToAll('card');
+  });
+
+  // 侧栏「浏览器」页的网页显示比例：用户自己调的，和对话里的卡片分开记、各缩各的。
+  ipcMain.handle('app:set-browser-page-zoom', (event, factor: unknown) => {
+    assertOwnedEvent(event);
+    if (typeof factor !== 'number' || !Number.isFinite(factor)) throw new Error('缩放倍数不对');
+    browserPageZoom = cleanBrowserZoom(factor, DEFAULT_BROWSER_PAGE_ZOOM);
+    applyBrowserZoomToAll('page');
   });
 
   // 设置里改了应用字号：整页缩放，红绿灯跟着挪。只缩主窗口自己，网页标签和划词窗口不受影响。
@@ -1334,36 +1345,46 @@ async function runBrowserCommand(
   }
 }
 
-/** 给一个浏览器网页设上当前比例。 */
-function applyGuestZoom(contents: WebContents): void {
-  if (!contents.isDestroyed()) contents.setZoomFactor(browserZoom);
+/** 两类内置浏览器的网页：对话里 AI 用的卡片，和用户自己的「浏览器」页，比例各记各的。 */
+type GuestKind = 'card' | 'page';
+
+function guestZoom(kind: GuestKind): number {
+  return kind === 'card' ? browserZoom : browserPageZoom;
+}
+
+/** 给一个浏览器网页设上对应那一类的当前比例。 */
+function applyGuestZoom(contents: WebContents, kind: GuestKind): void {
+  if (!contents.isDestroyed()) contents.setZoomFactor(guestZoom(kind));
 }
 
 /**
  * 给浏览器网页设上当前比例，并跟着每次导航重设：Chromium 会按站点各记一份缩放，
  * 跳到另一个站点时不重设就会跳回 100%。
  */
-function keepGuestZoom(contents: WebContents): void {
-  applyGuestZoom(contents);
-  const apply = () => applyGuestZoom(contents);
+function keepGuestZoom(contents: WebContents, kind: GuestKind): void {
+  applyGuestZoom(contents, kind);
+  const apply = () => applyGuestZoom(contents, kind);
   contents.on('did-navigate', apply);
   contents.on('dom-ready', apply);
   contents.on('did-finish-load', apply);
 }
 
-/** 比例改了之后，所有还开着的浏览器卡片和「浏览器」页标签一起跟着变。 */
-function applyBrowserZoomToAll(): void {
-  for (const contents of browserContents.values()) applyGuestZoom(contents);
+/** 比例改了之后，只更新对应的那一类：对话卡片，或者「浏览器」页标签。 */
+function applyBrowserZoomToAll(kind: GuestKind): void {
+  if (kind === 'card') {
+    for (const contents of browserContents.values()) applyGuestZoom(contents, 'card');
+    return;
+  }
   for (const id of webTabContents) {
     const contents = webContents.fromId(id);
-    if (contents) applyGuestZoom(contents);
+    if (contents) applyGuestZoom(contents, 'page');
   }
 }
 
 /** 卡片挂上来了就登记；等它的工具调用在这里被叫醒。 */
 function registerBrowserContents(sessionId: string, contents: WebContents): void {
   browserContents.set(sessionId, contents);
-  keepGuestZoom(contents);
+  keepGuestZoom(contents, 'card');
   const waiters = browserWaiters.get(sessionId);
   if (waiters) {
     browserWaiters.delete(sessionId);
@@ -1441,7 +1462,7 @@ function attachWebTab(contents: WebContents): void {
   if (webTabContents.has(contents.id)) return;
   webTabContents.add(contents.id);
   contents.once('destroyed', () => webTabContents.delete(contents.id));
-  keepGuestZoom(contents);
+  keepGuestZoom(contents, 'page');
 
   contents.setUserAgent(chromeUserAgent());
   contents.setWindowOpenHandler(({ url: target }) => {

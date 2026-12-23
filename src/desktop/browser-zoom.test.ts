@@ -2,16 +2,25 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
   BROWSER_ZOOM_LEVELS,
+  DEFAULT_BROWSER_PAGE_ZOOM,
   DEFAULT_BROWSER_ZOOM,
   cleanBrowserZoom,
   stepBrowserZoom,
 } from './browser-zoom.ts';
 
 describe('cleanBrowserZoom', () => {
-  it('默认 80%', () => {
+  it('对话里的浏览器卡片默认 80%', () => {
     assert.equal(DEFAULT_BROWSER_ZOOM, 0.8);
     assert.equal(cleanBrowserZoom(undefined), 0.8);
     assert.equal(cleanBrowserZoom(null), 0.8);
+  });
+
+  it('「浏览器」页默认 100%，可以按传入的默认值回退', () => {
+    assert.equal(DEFAULT_BROWSER_PAGE_ZOOM, 1);
+    for (const value of [undefined, null, '1', NaN, Infinity, -Infinity, {}, []]) {
+      assert.equal(cleanBrowserZoom(value, DEFAULT_BROWSER_PAGE_ZOOM), 1);
+    }
+    assert.equal(cleanBrowserZoom(1.3, DEFAULT_BROWSER_PAGE_ZOOM), 1.25);
   });
 
   it('只留档位上的值，别的吸到最近一档', () => {

@@ -964,16 +964,71 @@
   font-size: 12px;
 }
 
-.schedule-run-banner .schedule-denied-samples {
-  margin: 6px 0 0;
-  padding-left: 16px;
+/* 被拒的操作收在解释后的小链接里，点开是贴在按钮下的浮层，不撑高横幅。 */
+.schedule-denied-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+}
+
+.schedule-denied-link:hover {
+  text-decoration: underline;
+}
+
+.schedule-denied-link .icon {
+  width: 12px;
+  height: 12px;
+  transition: transform 120ms ease;
+}
+
+.schedule-denied-link.is-open .icon {
+  transform: rotate(180deg);
+}
+
+.schedule-denied-popover {
+  position: fixed;
+  z-index: 60;
+  box-sizing: border-box;
+  width: min(560px, calc(100vw - 24px));
+  max-height: 320px;
+  padding: 10px 12px;
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: 0 12px 32px rgb(30 60 45 / 13%), 0 2px 6px rgb(30 60 45 / 7%);
   color: var(--ink-2);
   font-size: 12px;
+  line-height: 1.5;
+}
+
+.schedule-denied-popover p {
+  margin: 0 0 6px;
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.schedule-denied-popover ul {
+  margin: 0;
+  padding-left: 16px;
   word-break: break-all;
 }
 
-.schedule-run-banner .schedule-denied-samples li + li {
-  margin-top: 2px;
+.schedule-denied-popover li + li {
+  margin-top: 4px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .schedule-denied-link .icon {
+    transition: none;
+  }
 }
 
 .schedule-run-banner.is-bad {

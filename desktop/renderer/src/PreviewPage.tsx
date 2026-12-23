@@ -17,6 +17,7 @@ import { FileTree, type TreeRow } from './FileTree.tsx';
 import { FileViewer } from './FileViewer.tsx';
 import { LOCAL_SCOPE, listFiles, loadGitStatus } from './files-api.ts';
 import { Icon } from './Icon.tsx';
+import { SidebarToggle } from './SidebarToggle.tsx';
 
 export type PreviewMode = 'files' | 'changes';
 
@@ -79,6 +80,8 @@ export function PreviewPage({
   home,
   appearance,
   onAppearance,
+  sidebarOpen,
+  onToggleSidebar,
   onClose,
   onReveal,
 }: {
@@ -94,6 +97,9 @@ export function PreviewPage({
   /** 代码配色、对比方式、变更的展示方式都在这里，改了由 App 存盘。 */
   appearance: AppearancePrefs;
   onAppearance(patch: Partial<AppearancePrefs>): void;
+  /** 左侧会话栏展开着没有：顶栏最左边的侧栏开关跟着显示「收起」还是「展开」。 */
+  sidebarOpen: boolean;
+  onToggleSidebar(): void;
   onClose(): void;
   /** 在访达里显示目录（仓库目录、仓库外文件所在的目录）；浏览器预览里没有，不传就不显示按钮。 */
   onReveal?: (dir: string) => void;
@@ -266,6 +272,7 @@ export function PreviewPage({
       {workspace ? (
         <aside className="pv-side">
           <header className="pv-side-head">
+            <SidebarToggle open={sidebarOpen} onToggle={onToggleSidebar} />
             <strong className="pv-repo" title={workspace?.path}>
               {workspace?.name ?? '预览'}
             </strong>
@@ -331,6 +338,7 @@ export function PreviewPage({
 
       <div className="pv-main">
         <div className="pv-strip">
+          {workspace ? null : <SidebarToggle open={sidebarOpen} onToggle={onToggleSidebar} />}
           <div className="pv-tabs" role="tablist" aria-label="已打开的文件">
             {repo.tabs.map((tab) => {
               const name = basenameOf(tab.path);

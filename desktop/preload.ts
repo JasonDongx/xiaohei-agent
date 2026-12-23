@@ -75,6 +75,7 @@ const bridge: DesktopBridge = {
   setApprovalPending: (pending) => ipcRenderer.invoke('app:set-approval-pending', pending) as Promise<void>,
   setZoom: (factor) => ipcRenderer.invoke('app:set-zoom', factor) as Promise<void>,
   setBrowserZoom: (factor) => ipcRenderer.invoke('app:set-browser-zoom', factor) as Promise<void>,
+  setBrowserPageZoom: (factor) => ipcRenderer.invoke('app:set-browser-page-zoom', factor) as Promise<void>,
   windowControl: (action) => ipcRenderer.invoke('window:control', action) as Promise<boolean>,
   windowMaximized: () => ipcRenderer.invoke('window:maximized') as Promise<boolean>,
   onWindowMaximized: (listener) => {

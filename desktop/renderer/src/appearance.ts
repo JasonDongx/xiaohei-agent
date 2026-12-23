@@ -1,4 +1,4 @@
-import { DEFAULT_BROWSER_ZOOM } from '../../../src/desktop/browser-zoom.ts';
+import { DEFAULT_BROWSER_PAGE_ZOOM, DEFAULT_BROWSER_ZOOM } from '../../../src/desktop/browser-zoom.ts';
 import { codeTheme, DEFAULT_CODE_THEME } from '../../../src/desktop/code-themes.ts';
 import type { AppearancePrefs, DarkStyle, ThemeMode } from '../../../src/desktop/protocol.ts';
 import { DEFAULT_TYPOGRAPHY, typographyVars, uiZoom, type Typography } from '../../../src/desktop/typography.ts';
@@ -11,6 +11,7 @@ export const DEFAULT_APPEARANCE: AppearancePrefs = {
   diffLayout: 'split',
   changesView: 'tree',
   browserZoom: DEFAULT_BROWSER_ZOOM,
+  browserPageZoom: DEFAULT_BROWSER_PAGE_ZOOM,
 };
 
 /** 系统现在是深色还是浅色。主进程把 nativeTheme 设在同一个模式上，所以这里读到的就是最终生效的那个。 */
@@ -85,9 +86,14 @@ export function applyTypography(typography: Typography, syncZoom = false): void 
 }
 
 /**
- * 内置浏览器的网页显示比例：交给主进程去缩所有开着的浏览器网页。
+ * 对话里浏览器卡片的显示比例：交给主进程去缩开着的卡片网页。
  * 浏览器预览里没有桌面壳，只改界面上的百分比，网页本身本来就不在那里。
  */
 export function applyBrowserZoom(zoom: number): void {
   void window.xiaoheiDesktop?.setBrowserZoom(zoom).catch(() => undefined);
+}
+
+/** 侧栏「浏览器」页的显示比例：只缩用户自己开的标签，和对话里的卡片分开。 */
+export function applyBrowserPageZoom(zoom: number): void {
+  void window.xiaoheiDesktop?.setBrowserPageZoom(zoom).catch(() => undefined);
 }

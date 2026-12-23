@@ -101,10 +101,18 @@
   /* 标题栏是 hidden 的：这一条可以拖动窗口，按钮扣出来才点得到。 */
   -webkit-app-region: drag;
 }
-/* 侧栏收起后 macOS 的红绿灯压在这一条上，给它让出位置。没有仓库时没有左栏，压在标签那一条上。 */
+/* 侧栏收起后页面贴到窗口左边：先给页头的「展开」按钮留位置，macOS 还要让出红绿灯。没有仓库时没有左栏，按钮落在标签那一条上。 */
+.app-shell.is-sidebar-collapsed .pv-side-head,
+.app-shell.is-sidebar-collapsed .preview-page.is-bare .pv-strip {
+  padding-left: 12px;
+}
 .app-shell.is-mac.is-sidebar-collapsed .pv-side-head,
 .app-shell.is-mac.is-sidebar-collapsed .preview-page.is-bare .pv-strip {
-  padding-left: 84px;
+  padding-left: 92px;
+}
+/* 左栏只有 264px，macOS 收起侧栏后这一条还要让出红绿灯和展开按钮：先保住仓库名，分支收起来。 */
+.app-shell.is-mac.is-sidebar-collapsed .pv-side-head .pv-branch {
+  display: none;
 }
 .pv-repo {
   min-width: 0;
@@ -471,6 +479,10 @@
 }
 .pv-strip-close {
   margin-bottom: 8px;
+}
+/* 没有仓库时「展开」按钮在标签条里：标签贴底，按钮跟着顶栏居中。 */
+.pv-strip > .sidebar-toggle {
+  align-self: center;
 }
 .pv-tabs {
   display: flex;

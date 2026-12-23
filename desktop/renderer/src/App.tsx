@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type {
   AppearancePrefs,
   ApprovalDecision,
@@ -59,7 +59,6 @@ import { Conversation } from './Conversation.tsx';
 import { BrowserPage } from './BrowserPage.tsx';
 import { PreviewPage, type PreviewMode, type PreviewRequest } from './PreviewPage.tsx';
 import { Icon } from './Icon.tsx';
-import { platformKeys } from './platform-keys.ts';
 import { InAppSelection } from './InAppSelection.tsx';
 import { ModelSettings } from './ModelSettings.tsx';
 import { costRatios, providerNames, useModelCatalog } from './model-store.ts';
@@ -67,11 +66,12 @@ import { SchedulePage } from './SchedulePage.tsx';
 import { MemoryPage } from './MemoryPage.tsx';
 import { fetchPendingCount } from './memory-api.ts';
 import { ScheduleRunBanner } from './ScheduleRunBanner.tsx';
+import { SidebarToggle } from './SidebarToggle.tsx';
 import { useAvatarMood } from './use-avatar-mood.ts';
 import { XiaoheiAvatar } from './XiaoheiAvatar.tsx';
 import { useXiaoheiFlight } from './xiaohei-flight.tsx';
 import { showsInSidebar } from './schedule-view.ts';
-import { DEFAULT_APPEARANCE, applyBrowserZoom, applyTheme, applyTypography, codeThemeFor, watchSystemTheme, withMatchingCodeTheme } from './appearance.ts';
+import { DEFAULT_APPEARANCE, applyBrowserPageZoom, applyBrowserZoom, applyTheme, applyTypography, codeThemeFor, watchSystemTheme, withMatchingCodeTheme } from './appearance.ts';
 import type { RunEventMeta, RunFollow } from './run-events.ts';
 import { isUnusedSession, SessionSidebar, type PageVisit, type RunMark } from './SessionSidebar.tsx';
 import type { SettingsGroupId } from './SettingsGroups.tsx';
@@ -186,6 +186,27 @@ export function App() {
    * 收起后会话区顶到左边，macOS 的红绿灯会压到顶栏标题上，所以收起时按钮和留白都要算上它。
    */
   const [sidebarOpen, setSidebarOpen] = useState(true);
+  /** 上一次停在哪个页：判断是不是刚进 / 刚出浏览器、代码预览。 */
+  const previousViewRef = useRef(view);
+  /** 进浏览器 / 代码预览前侧栏是开还是收：出来时照原样恢复。 */
+  const sidebarBeforeImmersive = useRef(true);
+  /**
+   * 浏览器页和代码预览页要尽量多露网页和代码：进去时先收起侧栏，出来再恢复原来的开合。
+   * 用 layout effect，在页面画出来之前就收好，免得内容先窄一下再跳宽。
+   */
+  useLayoutEffect(() => {
+    const previous = previousViewRef.current;
+    if (previous === view) return;
+    previousViewRef.current = view;
+    const wasImmersive = previous === 'web' || previous === 'preview';
+    const isImmersive = view === 'web' || view === 'preview';
+    if (isImmersive) {
+      if (!wasImmersive) sidebarBeforeImmersive.current = sidebarOpen;
+      setSidebarOpen(false);
+    } else if (wasImmersive) {
+      setSidebarOpen(sidebarBeforeImmersive.current);
+    }
+  }, [view, sidebarOpen]);
   /** 桌面端在 macOS 上：左上角有红绿灯，收起侧栏后要给它让位置。浏览器预览里没有。 */
   const macWindow = desktop && /Mac/i.test(navigator.userAgent);
   /** 打包好的应用为 true；开发时的预览（含浏览器预览）为 false。 */
@@ -726,8 +747,9 @@ export function App() {
     setAppearance((current) => ({ ...current, ...next }));
     // 改字号是显式的页面缩放调整：立刻交给主进程，让它把手动 cmd +/− 的比例覆盖掉。
     if (next.typography) applyTypography(next.typography, true);
-    // 浏览器网页的显示比例也马上交给主进程：开着的卡片和浏览器页标签一起缩。
+    // 浏览器网页的显示比例也马上交给主进程：对话里的卡片和「浏览器」页各缩各的。
     if (next.browserZoom !== undefined) applyBrowserZoom(next.browserZoom);
+    if (next.browserPageZoom !== undefined) applyBrowserPageZoom(next.browserPageZoom);
     saveAppearance(next).catch((caught: unknown) => {
       showError(caught);
       void getAppearance()
@@ -735,6 +757,7 @@ export function App() {
           setAppearance(next);
           // 存盘失败回退后，主进程那边也要退回上一个比例。
           if (patch.browserZoom !== undefined) applyBrowserZoom(next.browserZoom);
+          if (patch.browserPageZoom !== undefined) applyBrowserPageZoom(next.browserPageZoom);
         })
         .catch(() => undefined);
     });
@@ -1493,19 +1516,11 @@ export function App() {
         onUrl={(id, cardId, url) => updateBrowserMeta(id, cardId, { url })}
       />
       {/*
-       * 对话页的侧栏开关在顶栏里（和右侧栏开关对称）；其它页没有顶栏框，收起后要左上角留个按钮才找得回来。
-       * 那个按钮是 fixed 写的，别指望盖在 content-header 的拖拽区上还能点到：Electron 的拖拽区不认定位。
+       * 对话页的侧栏开关在顶栏里（和右侧栏开关对称）；浏览器页和代码预览页也把开关放进了自己的顶栏。
+       * 剩下的设置、定时、记忆页没有顶栏框，收起后在左上角 fixed 留一个按钮才找得回来。
        */}
-      {sidebarOpen || view === 'chat' ? null : (
-        <button
-          type="button"
-          className="sidebar-reveal"
-          title={`展开侧边栏（${platformKeys('⌘B')}）`}
-          aria-label="展开侧边栏"
-          onClick={() => setSidebarOpen(true)}
-        >
-          <Icon name="panelLeft" />
-        </button>
+      {sidebarOpen || view === 'chat' || view === 'web' || view === 'preview' ? null : (
+        <SidebarToggle floated onToggle={() => setSidebarOpen(true)} />
       )}
       {sidebarOpen ? (
         <SessionSidebar
@@ -1547,8 +1562,10 @@ export function App() {
           desktop={desktop}
           active={view === 'web'}
           request={webRequest}
-          browserZoom={appearance.browserZoom}
-          onBrowserZoom={(browserZoom) => updateAppearance({ browserZoom })}
+          zoom={appearance.browserPageZoom}
+          onZoom={(browserPageZoom) => updateAppearance({ browserPageZoom })}
+          sidebarOpen={sidebarOpen}
+          onToggleSidebar={() => setSidebarOpen((value) => !value)}
           onClose={() => setView('chat')}
         />
       ) : null}
@@ -1563,6 +1580,8 @@ export function App() {
           home={home}
           appearance={appearance}
           onAppearance={updateAppearance}
+          sidebarOpen={sidebarOpen}
+          onToggleSidebar={() => setSidebarOpen((value) => !value)}
           onClose={() => setView('chat')}
           onReveal={desktop ? (dir) => void revealInFinder(dir).catch(showError) : undefined}
         />

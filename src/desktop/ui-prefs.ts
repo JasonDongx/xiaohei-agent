@@ -6,7 +6,7 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { ApprovalMode } from '../agent-guard.ts';
 import { normalizeModelRef } from '../model-config.ts';
-import { cleanBrowserZoom } from './browser-zoom.ts';
+import { DEFAULT_BROWSER_PAGE_ZOOM, cleanBrowserZoom } from './browser-zoom.ts';
 import { cleanCodeTheme } from './code-themes.ts';
 import type { AppearancePrefs, ChangesView, DarkStyle, DiffLayout, SidebarGroupBy, ThemeMode } from './protocol.ts';
 import { cleanPageZoom, cleanTypography } from './typography.ts';
@@ -60,6 +60,7 @@ export function cleanUiPrefs(value: unknown): UiPrefs {
           diffLayout?: unknown;
           changesView?: unknown;
           browserZoom?: unknown;
+          browserPageZoom?: unknown;
         })
       : {};
   const groups = Array.isArray(record.collapsedGroups) ? record.collapsedGroups : [];
@@ -80,10 +81,11 @@ export function cleanUiPrefs(value: unknown): UiPrefs {
     darkStyle: DARK_STYLES.find((option) => option === record.darkStyle) ?? 'gray',
     typography: cleanTypography(record.typography, record.readingFont),
     codeTheme: cleanCodeTheme(record.codeTheme),
-    // 对比默认并排，变更默认按目录树；浏览器网页默认缩到 80%。
+    // 对比默认并排，变更默认按目录树；对话里的浏览器卡片默认缩到 80%，「浏览器」页默认 100%。
     diffLayout: DIFF_LAYOUTS.find((option) => option === record.diffLayout) ?? 'split',
     changesView: CHANGES_VIEWS.find((option) => option === record.changesView) ?? 'tree',
     browserZoom: cleanBrowserZoom(record.browserZoom),
+    browserPageZoom: cleanBrowserZoom(record.browserPageZoom, DEFAULT_BROWSER_PAGE_ZOOM),
   };
 }
 

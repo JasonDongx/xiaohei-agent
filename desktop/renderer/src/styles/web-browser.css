@@ -35,9 +35,12 @@
   background: var(--bg);
   -webkit-app-region: drag;
 }
-/* 侧栏收起后 macOS 的红绿灯压在这一条上，给它让出位置。 */
+/* 侧栏收起后页面贴到窗口左边：先给页头的「展开」按钮留位置，macOS 还要让出红绿灯。 */
+.app-shell.is-sidebar-collapsed .web-head {
+  padding-left: 12px;
+}
 .app-shell.is-mac.is-sidebar-collapsed .web-head {
-  padding-left: 84px;
+  padding-left: 92px;
 }
 .web-tabs {
   display: flex;

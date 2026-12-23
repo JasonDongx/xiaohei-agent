@@ -5,6 +5,7 @@ import type { BrowserTabEvent } from '../../../src/desktop/protocol.ts';
 import { BrowserZoomControl } from './BrowserZoomControl.tsx';
 import { logoUrl } from './brand.ts';
 import { Icon } from './Icon.tsx';
+import { SidebarToggle } from './SidebarToggle.tsx';
 import { WebChat } from './WebChat.tsx';
 
 type WebviewElement = HTMLElement & {
@@ -56,8 +57,10 @@ export function BrowserPage({
   desktop,
   active,
   request,
-  browserZoom,
-  onBrowserZoom,
+  zoom,
+  onZoom,
+  sidebarOpen,
+  onToggleSidebar,
   onClose,
 }: {
   desktop: boolean;
@@ -65,9 +68,12 @@ export function BrowserPage({
   active: boolean;
   /** 从应用里点的链接：nonce 变了就在新标签打开这个地址。 */
   request: { url: string; nonce: number } | null;
-  /** 网页内容的显示比例，和对话里的浏览器卡片共用。 */
-  browserZoom: number;
-  onBrowserZoom(zoom: number): void;
+  /** 网页内容的显示比例，和对话里的浏览器卡片分开记；默认 100%，用户调过就记住。 */
+  zoom: number;
+  onZoom(zoom: number): void;
+  /** 左侧会话栏展开着没有：标签条最左边的侧栏开关跟着显示「收起」还是「展开」。 */
+  sidebarOpen: boolean;
+  onToggleSidebar(): void;
   onClose(): void;
 }) {
   const hostRef = useRef<HTMLDivElement>(null);
@@ -318,6 +324,7 @@ export function BrowserPage({
   return (
     <div className={`web-page${active ? '' : ' is-away'}`} aria-hidden={!active}>
       <header className="web-head">
+        <SidebarToggle open={sidebarOpen} onToggle={onToggleSidebar} />
         <div className="web-tabs" role="tablist" aria-label="标签页">
           {tabs.map((tab) => (
             <div key={tab.id} className={`web-tab${tab.id === activeId ? ' is-active' : ''}`}>
@@ -436,7 +443,7 @@ export function BrowserPage({
           />
           {addressError ? <span className="web-address-error" role="alert">{addressError}</span> : null}
         </form>
-        <BrowserZoomControl value={browserZoom} onChange={onBrowserZoom} />
+        <BrowserZoomControl value={zoom} onChange={onZoom} />
         <button
           type="button"
           className={`web-ask-toggle${chatOpen ? ' is-on' : ''}`}
