@@ -1,0 +1,33 @@
+desktop/renderer/src/App.tsx
+  s_4537441741131a::t_de668cd021f5fe 1,69,74,189-209,750,752,760,1519-1520,1522-1523,1565-1568,1583-1584
+src/desktop/protocol.ts
+  s_4537441741131a::t_36bb4c15e2f92a 380,382-383,785,787-788
+desktop/main.ts
+  s_4537441741131a::t_3a5e276cab1516 42,132,134-135,561,853,858-866,1348-1357,1364-1366,1372-1377,1380,1387,1465
+desktop/renderer/src/SidebarToggle.tsx
+  s_4537441741131a::t_a17f53d3f0cafd 2-24
+desktop/renderer/src/appearance.ts
+  s_4537441741131a::t_e647c678586f90 1,14,89,95-98
+desktop/preload.ts
+  s_4537441741131a::t_93d360dee48556 78
+src/desktop/ui-prefs.test.ts
+  s_4537441741131a::t_162704e0ed367b 6,12,94,104-111
+src/desktop/ui-prefs.ts
+  s_4537441741131a::t_6ee5603b288cc8 9,63,84,88
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.56-trip",
+  "base_commit_sha": "700c9992da185a9fefb4bbba01f282254a8f2720",
+  "prompts": {},
+  "sessions": {
+    "s_4537441741131a": {
+      "agent_id": {
+        "tool": "xiaohei",
+        "id": "01a2a194-45b1-722a-870c-d3877ef493e1",
+        "model": "claude-deepseek-v4.1-flash"
+      },
+      "human_author": null
+    }
+  }
+}
