@@ -15,6 +15,7 @@ import type { QuickEvent, QuickRequest, QuickTurn } from '../../../src/desktop/p
 import { logoUrl } from './brand.ts';
 import { Icon } from './Icon.tsx';
 import { streamQuick } from './quick-api.ts';
+import { selectionQuote } from './selection-quote.ts';
 
 export type DoneMeta = Extract<QuickEvent, { type: 'done' }>;
 
@@ -44,7 +45,7 @@ type SelectionAskProps = {
   target: AskTarget;
   mode?: AskMode;
   onClose(): void;
-  /** 带着这段对话回主会话：那条线才有仓库和工具。 */
+  /** 带着这段对话去新的自由对话：那边才有仓库和工具。 */
   onHandoff(draft: string): void;
 };
 
@@ -449,16 +450,9 @@ function historyFor(turns: Turn[]): QuickTurn[] {
     .map((turn) => ({ question: turn.question, answer: turn.answer.text }));
 }
 
-/** 转到小黑：把选中内容和已经问过的问答带成草稿，缺的问题由用户补。 */
+/** 转到小黑：选中文字连同所在内容、已经问过的问答带成引用，缺的问题由用户补。 */
 function handoffDraft(target: AskTarget, turns: Turn[]): string {
-  const lines = ['我在界面里选中了这段文字：', '"""', target.text, '"""'];
-  const history = historyFor(turns);
-  if (history.length > 0) {
-    lines.push('', '刚刚问过：');
-    for (const turn of history) lines.push(`问：${turn.question}`, `答：${turn.answer}`);
-  }
-  lines.push('', '');
-  return lines.join('\n');
+  return selectionQuote({ text: target.text, context: target.context, history: historyFor(turns) });
 }
 
 export function metaText(meta: DoneMeta): string {

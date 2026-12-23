@@ -8,7 +8,6 @@ import {
   resultLabel,
   runLine,
   runsOfTask,
-  showsInSidebar,
   whenLabel,
 } from '../../desktop/renderer/src/schedule-view.ts';
 import type { ScheduledRunMeta, SessionView } from './protocol.ts';
@@ -32,27 +31,6 @@ describe('isScheduledRun', () => {
     assert.equal(isScheduledRun(session()), false);
     assert.equal(isScheduledRun(session({}, { takenOver: true })), true);
     assert.equal(isScheduledRun(session({}, {})), true);
-  });
-});
-
-describe('showsInSidebar', () => {
-  it('普通会话、被接管的和已经有结果的定时会话都列出来', () => {
-    assert.equal(showsInSidebar(session()), true);
-    assert.equal(showsInSidebar(session({}, { takenOver: true })), true);
-    assert.equal(showsInSidebar(session({}, { result: 'found' })), true);
-  });
-
-  it('还在跑、没有结果的定时会话先不列，跑完才出现', () => {
-    const running = { activeRun: { runId: 'run-1', startedAt: '2026-12-10T01:00:00.000Z' } };
-    assert.equal(showsInSidebar(session(running, { result: undefined })), false);
-    assert.equal(showsInSidebar(session(running, { result: 'done' })), true);
-    // 没有 activeRun 也没有结果（比如 Host 在中途退出过）：列出来，让人看得到。
-    assert.equal(showsInSidebar(session({}, { result: undefined })), true);
-  });
-
-  it('接管后的定时会话再跑一轮（有 activeRun）也照常列', () => {
-    const running = { activeRun: { runId: 'run-2', startedAt: '2026-12-10T01:00:00.000Z' } };
-    assert.equal(showsInSidebar(session(running, { takenOver: true, result: undefined })), true);
   });
 });
 

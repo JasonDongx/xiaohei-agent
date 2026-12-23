@@ -482,55 +482,6 @@ textarea:focus-visible {
   line-height: 1.6;
 }
 
-.sel-hint {
-  margin: 0;
-  color: var(--faint);
-  font-size: 13.5px;
-  line-height: 1.6;
-}
-
-.sel-turn + .sel-turn {
-  margin-top: 14px;
-}
-
-.sel-question {
-  margin: 0 0 4px;
-  color: var(--bandana);
-  font-size: 13.5px;
-  font-weight: 600;
-  line-height: 1.5;
-  white-space: pre-wrap;
-}
-
-.sel-ask {
-  padding: 0 10px;
-}
-
-.sel-ask textarea {
-  display: block;
-  width: 100%;
-  min-height: 32px;
-  max-height: 90px;
-  padding: 7px 10px;
-  border: 1px solid transparent;
-  border-radius: 9px;
-  outline: none;
-  background: var(--mist);
-  resize: none;
-  font-size: 12.5px;
-  line-height: 1.45;
-  user-select: text;
-}
-
-.sel-ask textarea::placeholder {
-  color: var(--faint);
-}
-
-.sel-ask textarea:focus {
-  border-color: color-mix(in srgb, var(--bandana) 45%, transparent);
-  background: var(--surface);
-}
-
 .sel-foot {
   display: flex;
   align-items: center;

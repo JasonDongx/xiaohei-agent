@@ -196,6 +196,16 @@ export async function saveSidebarGroupBy(sidebarGroupBy: SidebarGroupBy): Promis
   await request('/api/prefs', { method: 'PUT', body: JSON.stringify({ sidebarGroupBy }) });
 }
 
+/** 侧边栏是展开还是收起：用户点按钮或快捷键切换后记住；没升级的 Host 不带这个字段，按展开。 */
+export async function getSidebarOpen(): Promise<boolean> {
+  const { prefs } = await request<{ prefs: { sidebarOpen?: boolean } }>('/api/prefs');
+  return prefs.sidebarOpen ?? true;
+}
+
+export async function saveSidebarOpen(sidebarOpen: boolean): Promise<void> {
+  await request('/api/prefs', { method: 'PUT', body: JSON.stringify({ sidebarOpen }) });
+}
+
 export async function getApprovalMode(): Promise<ApprovalMode> {
   return (await request<{ prefs: { approvalMode: ApprovalMode } }>('/api/prefs')).prefs.approvalMode;
 }

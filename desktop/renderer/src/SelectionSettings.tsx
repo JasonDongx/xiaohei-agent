@@ -89,7 +89,7 @@ export function SelectionSettings({ quickModel }: SelectionSettingsProps) {
 
       <SettingsBlock
         title="划词工具栏"
-        hint="翻译：中文译成英文，其他语言译成中文，只选一个单词时附上音标和常见义项。解释：一两句话讲清一个名词或一句话，按选中文字所在的应用判断领域。追问：基于选中文字连续提问。"
+        hint="翻译：中文译成英文，其他语言译成中文，只选一个单词时附上音标和常见义项。解释：一两句话讲清一个名词或一句话，按选中文字所在的应用判断领域。追问：带着选中文字和上下文进小黑，在新的自由对话里接着问。"
         aside={
           status ? (
             <span className={`selection-state is-${status.state}`}>
@@ -223,10 +223,9 @@ export function SelectionSettings({ quickModel }: SelectionSettingsProps) {
       <SettingsBlock title="使用方法">
         <div className="settings-card settings-usage">
           <ol>
-            <li>在任意应用里用鼠标选中文字，光标旁会出现工具栏：翻译、解释、问…、复制。</li>
+            <li>在任意应用里用鼠标选中文字，光标旁会出现工具栏：翻译、解释、追问、复制。</li>
             <li>鼠标停在「翻译」上会自动开始（可在上面关掉），点「解释」立刻展开，内容边生成边显示。</li>
-            <li>卡片底部的输入框可以继续追问；按 Enter 发送，Shift + Enter 换行。</li>
-            <li>需要读代码或动手时点「转到小黑」，选中文字和问答会填进会话输入框。</li>
+            <li>点「追问」或卡片里的「转到小黑」，会开一个新的自由对话，选中文字连同来源、窗口标题和已经问过的问答作为引用放进输入框。</li>
             <li>按 Esc 或点卡片外面关闭。在小黑自己的窗口里选中文字不会弹出工具栏。</li>
           </ol>
         </div>

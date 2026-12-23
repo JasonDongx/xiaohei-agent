@@ -1,5 +1,5 @@
 /** 每点一次「再显示」多露这么多条；「收起」也一次收回这么多条。 */
-export const GROUP_PAGE_STEP = 5;
+export const GROUP_PAGE_STEP = 4;
 
 export type GroupPage = {
   /** 露出前几条。 */

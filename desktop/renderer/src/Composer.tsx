@@ -64,9 +64,7 @@ type ComposerProps = {
     /** 「添加仓库…」：选目录、绑定后直接选上。 */
     onAdd(): void;
   };
-  /** 外部要求填入输入框的文字（划词「转到小黑」），nonce 变了才填。 */
-  prefill?: { text: string; nonce: number } | null;
-  /** 划词「引用」要加到输入框顶部的文字，会变成一张引用卡片。和 prefill 不同：不动输入框里的字；取走后要通知 onQuoteTaken。 */
+  /** 划词「引用」「追问」要加到输入框顶部的文字，会变成一张引用卡片。不动输入框里的字；取走后要通知 onQuoteTaken。 */
   quote?: { text: string; nonce: number } | null;
   onQuoteTaken?(): void;
   /** 截图工具条点「发给小黑」带过来的图；nonce 变了才加。 */
@@ -227,20 +225,6 @@ export function Composer(props: ComposerProps) {
     setScrollbarWidth(textarea.offsetWidth - textarea.clientWidth);
     syncHighlightScroll();
   }, [message, pickedSkill]);
-
-  const prefill = props.prefill;
-  useEffect(() => {
-    if (!prefill) return;
-    setMessage(prefill.text);
-    setPickedSkill(null);
-    requestAnimationFrame(() => {
-      const textarea = textareaRef.current;
-      if (!textarea || textarea.disabled) return;
-      textarea.focus();
-      textarea.setSelectionRange(textarea.value.length, textarea.value.length);
-      textarea.scrollTop = textarea.scrollHeight;
-    });
-  }, [prefill?.nonce]);
 
   const quote = props.quote;
   const onQuoteTaken = props.onQuoteTaken;

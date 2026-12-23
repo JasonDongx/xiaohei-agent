@@ -27,6 +27,8 @@ export const QUICK_LIMITS = {
   pageContext: PAGE_TEXT_LIMIT,
   pageTitle: 300,
   pageUrl: 600,
+  /** 外部划词时选中文字所在窗口的标题，和页面标题一样截断。 */
+  windowTitle: 300,
 } as const;
 
 // 以下 prompt 必须是固定文本，支持缓存的模型才能命中前缀缓存。不要拼接时间或变量。
@@ -46,8 +48,8 @@ const translateToEnglish = [
 const explainPrompt = [
   '用户在其他应用里选中了一个词或一句话，请用中文解释它。',
   '- 第一句直接说清它是什么。再补一两句关键背景或用法。总共不超过 150 字。',
-  '- 会给出选中文字所在的应用名，只用它判断领域（例如在代码编辑器或终端里优先按编程含义解释），回答里不要提到这个应用名。',
-  '- 有几种常见含义且无法判断时，分条简要列出。',
+  '- 会给出选中文字所在的应用名，有时还有窗口标题（文档名、网页标题）。只用它们判断领域和语境（例如在代码编辑器或终端里优先按编程含义解释，在某个文档里按这篇文档的主题理解），回答里不要提到应用名和窗口标题。',
+  '- 有几种常见含义时，先按语境最可能的一种解释；语境也判断不了再分条简要列出。',
   '- 不要复述原文，不要客套。',
 ].join('\n');
 
@@ -82,6 +84,9 @@ export function quickUserContent(request: QuickRequest): string {
 
   const parts = [
     `来源应用：${request.source?.trim() || '未知'}`,
+    ...(request.action === 'explain' && request.windowTitle?.trim()
+      ? [`窗口标题：${request.windowTitle.trim()}`]
+      : []),
     '选中文字：',
     '"""',
     request.text,

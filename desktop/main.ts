@@ -111,7 +111,7 @@ type ZoomState = {
   saved: number | null;
 };
 let mainZoom: ZoomState | undefined;
-/** 「转到小黑」时主窗口还没建好，先存着，等主窗口页面来取。 */
+/** 「转到小黑」「追问」时主窗口还没建好，先存着，等主窗口页面来取。 */
 let pendingHandoff: string | undefined;
 /** 截图工具条点「发给小黑」时主窗口还没建好，先存着，等主窗口页面来取。 */
 let pendingCaptureImage: ImageAttachment | undefined;
@@ -1153,7 +1153,7 @@ function focusMainWindow(): void {
   mainWindow.focus();
 }
 
-/** 划词卡片点「转到小黑」：把主窗口带到前台，把草稿填进输入框。 */
+/** 划词卡片点「转到小黑」「追问」（或截图 OCR 文字发给小黑）：把主窗口带到前台，把内容带进新的自由对话。 */
 async function handoffToMainWindow(draft: string): Promise<void> {
   if (!mainWindow || mainWindow.isDestroyed()) {
     // 新窗口的页面订阅时会通过 selection:take-handoff 取走。

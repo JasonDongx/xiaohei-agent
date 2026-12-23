@@ -70,12 +70,9 @@ type GroupMenu = {
 
 /**
  * 每组默认露出的会话数，多的点「再显示」一次多露几条（见 group-page.ts），也能一次次收回来。
- * 按仓库分组时一个仓库只露 5 条，仓库多的时候侧栏不至于被单个仓库占满；
- * 「定时任务」组每天都在长，也只露 5 条；
- * 按时间 / 状态分组时一组代表一整段时间或一种状态，放宽到 10 条。
+ * 不管按仓库还是按时间 / 状态分组，一组都只露 4 条，仓库多、会话多的时候侧栏不至于被一组占满。
  */
-const WORKSPACE_GROUP_LIMIT = 5;
-const GROUP_LIMIT = 10;
+const GROUP_LIMIT = 4;
 /** 手动改名的上限，和 Host 的 SESSION_TITLE_LIMIT 一致。 */
 const TITLE_LIMIT = 60;
 /** 运行中的会话不能归档 / 删除，菜单里灰掉时给的说明。 */
@@ -585,7 +582,7 @@ export function SessionSidebar(props: SessionSidebarProps) {
           const workspaceId = group.workspaceId;
           const isClosed = collapsed.has(key) && !query;
           // 搜索时全部列出；平时只露最近几条，正在看的那条排得再靠后也露出来。
-          const limit = groupBy === 'workspace' || key === SCHEDULE_KEY ? WORKSPACE_GROUP_LIMIT : GROUP_LIMIT;
+          const limit = GROUP_LIMIT;
           const page = groupPage({
             total: group.sessions.length,
             limit,

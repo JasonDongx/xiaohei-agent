@@ -1,4 +1,4 @@
-// 界面上要跨启动记住的小状态：侧栏哪些分组折起来了、侧栏按什么分组、确认模式是手动、自动还是全自动、输入框上一次选的模型，
+// 界面上要跨启动记住的小状态：侧栏展开还是收起、侧栏哪些分组折起来了、侧栏按什么分组、确认模式是手动、自动还是全自动、输入框上一次选的模型，
 // 外观（外观模式、暗色风格、三种字体、代码配色、预览页的对比方式和变更列表的展示方式）、开机启动，以及 cmd +/− 手动调过的页面缩放。
 // 不放 localStorage：桌面端 Host 每次启动换一个随机端口，localStorage 按 origin（含端口）存，重启就丢。
 // Host 只在启动时读一次确认模式，之后只认 PUT /api/prefs；桌面端的数据目录又在权限门的敏感路径里，小黑改这个文件每次都要用户点头。
@@ -12,6 +12,8 @@ import type { AppearancePrefs, ChangesView, DarkStyle, DiffLayout, SidebarGroupB
 import { cleanPageZoom, cleanTypography } from './typography.ts';
 
 export type UiPrefs = AppearancePrefs & {
+  /** 侧边栏展开着没有：用户点顶栏按钮或快捷键切换后记住，默认展开。 */
+  sidebarOpen: boolean;
   /** 折起来的侧栏分组：仓库 id，自由对话是 'general'；按时间 / 状态分组时带 date: / status: 前缀。 */
   collapsedGroups: string[];
   approvalMode: ApprovalMode;
@@ -50,6 +52,7 @@ export function cleanUiPrefs(value: unknown): UiPrefs {
           sidebarGroupBy?: unknown;
           lastModel?: unknown;
           zoom?: unknown;
+          sidebarOpen?: unknown;
           launchAtLogin?: unknown;
           /** 旧版本只存了问答字体的预设，没有 typography 时拿它补上。 */
           readingFont?: unknown;
@@ -70,6 +73,7 @@ export function cleanUiPrefs(value: unknown): UiPrefs {
   // 格式不对的模型引用当作没选过；不带来源的旧写法补成默认来源 magpie/。
   const lastModel = typeof record.lastModel === 'string' ? normalizeModelRef(record.lastModel) : '';
   return {
+    sidebarOpen: typeof record.sidebarOpen === 'boolean' ? record.sidebarOpen : true,
     collapsedGroups: [...new Set(keys)].slice(0, MAX_GROUPS),
     approvalMode,
     sidebarGroupBy,

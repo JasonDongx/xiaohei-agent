@@ -1,11 +1,11 @@
-import { Check, Copy, Languages, Lightbulb, MessagesSquare, X, type LucideIcon } from 'lucide-react';
+import { Check, Copy, Languages, Lightbulb, MessageSquarePlus, X, type LucideIcon } from 'lucide-react';
 
 // 浮窗图标统一用 Lucide（ISC）。16px 下单线偏细，描边给 1.9 才清楚。
 const shapes = {
   translate: Languages,
   explain: Lightbulb,
-  // 两个叠起的方气泡：接着上一段继续聊。
-  ask: MessagesSquare,
+  // 带加号的方气泡：带着选中的文字去小黑接着问。
+  ask: MessageSquarePlus,
   copy: Copy,
   check: Check,
   close: X,

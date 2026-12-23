@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import type { AgentSession, AgentSessionEvent, SessionManager, Skill } from '@earendil-works/pi-coding-agent';
 import type { ImageContent } from '@earendil-works/pi-ai';
 import { chatToolNames, listSkills, runChat, skillNames, TurnLimitError } from '../agent.ts';
-import { routeFiles } from './file-routes.ts';
+import { PREVIEW_ASSET_PREFIX, routeFiles } from './file-routes.ts';
 import { McpAdmin } from './mcp-admin.ts';
 import { routeMcp } from './mcp-routes.ts';
 import { pipeStream, RunStream } from './run-stream.ts';
@@ -343,9 +343,13 @@ export async function startDesktopServer(options: DesktopServerOptions): Promise
 
 async function route(req: IncomingMessage, res: ServerResponse, state: ServerState): Promise<void> {
   if (!hasSafeHost(req)) throw new HttpError(403, '拒绝未知来源');
-  if (!isAuthorized(req, state.options.token)) throw new HttpError(401, '桌面连接已失效，请重启应用');
 
   const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+  // 预览 HTML 里的图片/CSS 等子资源来自无同源沙箱 iframe，不会带 SameSite=Strict 的会话 Cookie：
+  // 这个子路径放行 Cookie 检查，改由 routeFiles 校验独立的预览令牌且只吐白名单静态类型；其它接口照常要 Cookie。
+  if (!url.pathname.startsWith(PREVIEW_ASSET_PREFIX) && !isAuthorized(req, state.options.token)) {
+    throw new HttpError(401, '桌面连接已失效，请重启应用');
+  }
   if (url.pathname.startsWith('/api/')) {
     await routeApi(req, res, url, state);
     return;
@@ -1498,6 +1502,11 @@ export function parseQuickRequest(body: Record<string, unknown>): QuickRequest {
 
   const source = body.source === undefined ? undefined : stringField(body, 'source').slice(0, 200);
   const request: QuickRequest = { action: action as QuickAction, text, source };
+  if (action === 'explain') {
+    const windowTitle = body.windowTitle === undefined ? '' : stringField(body, 'windowTitle').trim();
+    if (windowTitle) request.windowTitle = windowTitle.slice(0, QUICK_LIMITS.windowTitle);
+    return request;
+  }
   if (action !== 'ask' && !isPage) return request;
 
   const question = stringField(body, 'question').trim();

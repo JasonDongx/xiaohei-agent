@@ -50,6 +50,20 @@ describe('parseQuickRequest：page', () => {
   });
 });
 
+describe('parseQuickRequest：解释的窗口标题', () => {
+  it('解释收下窗口标题并去掉首尾空白，超长截断', () => {
+    assert.equal(parseQuickRequest({ action: 'explain', text: 'UPS', windowTitle: ' 接入指南 ' }).windowTitle, '接入指南');
+    assert.equal(parseQuickRequest({ action: 'explain', text: 'UPS', windowTitle: 't'.repeat(400) }).windowTitle?.length, 300);
+  });
+
+  it('没给或只有空白时不带；翻译和提问不收', () => {
+    assert.equal(parseQuickRequest({ action: 'explain', text: 'UPS' }).windowTitle, undefined);
+    assert.equal(parseQuickRequest({ action: 'explain', text: 'UPS', windowTitle: '  ' }).windowTitle, undefined);
+    assert.equal(parseQuickRequest({ action: 'translate', text: 'UPS', windowTitle: '窗口' }).windowTitle, undefined);
+    assert.equal(parseQuickRequest({ action: 'ask', text: 'UPS', question: 'q', windowTitle: '窗口' }).windowTitle, undefined);
+  });
+});
+
 describe('parseQuickRequest：原有动作不受影响', () => {
   it('ask 和 translate 仍然要求选中文字', () => {
     assert.throws(() => parseQuickRequest({ action: 'ask', question: 'q' }), /text/);

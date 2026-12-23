@@ -1,19 +1,29 @@
 // /api/files/*：文件预览。list 列目录，raw 按字节吐文件（支持 Range 和 ETag），
 // preview 把 HTML 当网页在沙箱里渲染，status 是这个仓库的未提交改动，head 吐 HEAD 里的版本（对比用）。
 // raw 和 preview 不带 workspaceId 时读仓库外的文件（path 是绝对路径）；locate 查回复里提到的路径哪些真的存在。
+import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { readFile } from 'node:fs/promises';
+import { readFile, realpath } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { homedir } from 'node:os';
+import path from 'node:path';
 import { pipeline } from 'node:stream';
 import type { CatalogStore } from './catalog.ts';
-import { DIFF_LIMIT, HTML_PREVIEW_CSP, TEXT_READ_LIMIT, classifyFile, rawMime } from './file-kinds.ts';
+import { DIFF_LIMIT, TEXT_READ_LIMIT, classifyFile, htmlPreviewCsp, previewAssetMime, rawMime } from './file-kinds.ts';
 import { decodeText } from './file-text.ts';
 import { LOCATE_LIMIT, etagOf, listDirectory, locatePaths, parseRange, statFile, statLocalFile, type RawFile } from './files.ts';
 import { blobStream, headEntry } from './git-blob.ts';
 import { readGitStatus } from './git-status.ts';
 import { HttpError, readJson, sendJson } from './http-utils.ts';
 import { basenameOf } from './preview-paths.ts';
+import { rewritePreviewHtml } from './preview-html.ts';
+
+export const PREVIEW_ASSET_PREFIX = '/api/files/asset/';
+
+// 预览静态资源专用的令牌：Host 进程启动时随机生成，重启即换。
+// 跟会话 Cookie 分开：沙箱 iframe 里的 <img> 请求不带 SameSite=Strict Cookie，用这个令牌认子资源请求。
+// 它只在 /api/files/asset/ 这条前缀上有效、只能读白名单静态类型，拿到它也调不了其它接口。
+const PREVIEW_TOKEN = randomBytes(18).toString('hex');
 
 type Catalog = Pick<CatalogStore, 'getWorkspace'>;
 
@@ -25,6 +35,11 @@ export async function routeFiles(
   catalog: Catalog,
   home: string = homedir(),
 ): Promise<void> {
+  if (url.pathname.startsWith(PREVIEW_ASSET_PREFIX)) {
+    if (req.method !== 'GET') throw new HttpError(405, '不支持这个请求方法');
+    await sendPreviewAsset(req, res, url, catalog);
+    return;
+  }
   if (url.pathname === '/api/files/locate') {
     if (req.method !== 'POST') throw new HttpError(405, '不支持这个请求方法');
     await sendLocate(req, res, catalog, home);
@@ -39,7 +54,8 @@ export async function routeFiles(
     return;
   }
   if (!workspaceId && url.pathname === '/api/files/preview') {
-    await sendPreview(req, res, await statLocalFile(relative), basenameOf(relative));
+    const file = await statLocalFile(relative);
+    await sendPreview(req, res, file, basenameOf(relative), { file: file.abs.replace(/^\/+/, '') });
     return;
   }
   const workspace = workspaceId ? await catalog.getWorkspace(workspaceId) : undefined;
@@ -54,7 +70,11 @@ export async function routeFiles(
     return;
   }
   if (url.pathname === '/api/files/preview') {
-    await sendPreview(req, res, await statFile(workspace.path, relative), basenameOf(relative));
+    const file = await statFile(workspace.path, relative);
+    const rootReal = await realpath(workspace.path);
+    // 用 realpath 后的位置算相对根的路径（解析 ../ 和软链后），HTML 里相对资源以它所在目录为准。
+    const scopeFile = path.relative(rootReal, file.abs).split(path.sep).join('/');
+    await sendPreview(req, res, file, basenameOf(relative), { workspaceId: workspaceId ?? undefined, file: scopeFile });
     return;
   }
   if (url.pathname === '/api/files/status') {
@@ -89,15 +109,21 @@ async function sendLocate(req: IncomingMessage, res: ServerResponse, catalog: Ca
   sendJson(res, 200, { results: await locatePaths(paths, root, home) });
 }
 
-async function sendRaw(req: IncomingMessage, res: ServerResponse, file: RawFile, name: string): Promise<void> {
+async function sendRaw(
+  req: IncomingMessage,
+  res: ServerResponse,
+  file: RawFile,
+  name: string,
+  mime: string = rawMime(name),
+): Promise<void> {
   const etag = etagOf(file);
-  const isPdf = classifyFile(name) === 'pdf';
+  const isPdf = mime === 'application/pdf';
 
   // 这里不用 securityHeaders：它带的 CSP（object-src 'none'、frame-ancestors 'none'）会让 PDF 查看器放不进 iframe。
   // 预览的文件（仓库里的、仓库外的都一样）和应用同源，能被当页面执行的类型（HTML、XML）已经在 rawMime 里降成 octet-stream，
-  // 剩下的 SVG 再加 CSP sandbox，直接打开也跑不了脚本。PDF 不能加：sandbox 会禁掉查看器。
+  // 剩下的 SVG 和预览资源都加 CSP sandbox，直接打开也跑不了脚本。PDF 不能加：sandbox 会禁掉查看器。
   const headers: Record<string, string> = {
-    'content-type': rawMime(name),
+    'content-type': mime,
     'x-content-type-options': 'nosniff',
     'referrer-policy': 'no-referrer',
     'cache-control': 'no-cache',
@@ -173,17 +199,25 @@ async function sendHead(req: IncomingMessage, res: ServerResponse, root: string,
 /**
  * 把 HTML 当网页吐给 iframe。只有 HTML 文件能走这里（其余类型 400）：
  * 响应的 CSP 用 sandbox allow-scripts 把它关进不透明源，脚本能跑但读不到应用的同源东西。
- * 小文件按和源码视图同一套识别转成 UTF-8（GBK 的中文 HTML 不乱码）；超过 TEXT_READ_LIMIT 的原样流式给浏览器自己按 <meta charset> 解。
+ * 小文件按和源码视图同一套识别转成 UTF-8（GBK 的中文 HTML 不乱码），并把里面的相对图片/CSS/字体/媒体
+ * 改写成带预览令牌的 /api/files/asset/ 地址；超过 TEXT_READ_LIMIT 的原样流式给浏览器自己按 <meta charset> 解。
  */
-async function sendPreview(req: IncomingMessage, res: ServerResponse, file: RawFile, name: string): Promise<void> {
+async function sendPreview(
+  req: IncomingMessage,
+  res: ServerResponse,
+  file: RawFile,
+  name: string,
+  scope: { workspaceId?: string; file: string },
+): Promise<void> {
   if (classifyFile(name) !== 'html') throw new HttpError(400, '只有 HTML 文件可以这样预览');
-  const etag = etagOf(file);
+  // ETag 混进预览令牌片段：Host 重启后令牌变了，不能让浏览器拿旧缓存（里面嵌着旧令牌）304 糊弄过去。
+  const etag = etagOf(file).replace(/"$/, `-${PREVIEW_TOKEN.slice(0, 12)}"`);
   const headers: Record<string, string> = {
     'content-type': 'text/html; charset=utf-8',
     'x-content-type-options': 'nosniff',
     'referrer-policy': 'no-referrer',
     'cache-control': 'no-cache',
-    'content-security-policy': HTML_PREVIEW_CSP,
+    'content-security-policy': htmlPreviewCsp(previewOrigin(req)),
     'x-file-size': String(file.size),
     etag,
   };
@@ -198,9 +232,76 @@ async function sendPreview(req: IncomingMessage, res: ServerResponse, file: RawF
     pipeline(createReadStream(file.abs), res, () => undefined);
     return;
   }
-  const body = Buffer.from(decodeText(await readFile(file.abs)).text, 'utf8');
+  const html = decodeText(await readFile(file.abs)).text;
+  const assetBase = `${PREVIEW_ASSET_PREFIX}${PREVIEW_TOKEN}/${scope.workspaceId ? `w/${encodeURIComponent(scope.workspaceId)}` : 'l'}/`;
+  const rewritten = rewritePreviewHtml(html, scope.file, (target) => {
+    if (!target) return null;
+    return assetBase + target.split('/').map(encodeURIComponent).join('/');
+  });
+  const body = Buffer.from(rewritten, 'utf8');
   res.writeHead(200, { ...headers, 'content-length': String(body.byteLength) });
   res.end(body);
+}
+
+/**
+ * /api/files/asset/<令牌>/<w|l>/...：沙箱 iframe 里的静态子资源（不带会话 Cookie，凭路径里的预览令牌）。
+ * 只吐 previewAssetMime 白名单里的类型（图片、CSS、字体、音视频），其他扩展名一律 403、连文件都不读。
+ */
+async function sendPreviewAsset(
+  req: IncomingMessage,
+  res: ServerResponse,
+  url: URL,
+  catalog: Catalog,
+): Promise<void> {
+  const rest = url.pathname.slice(PREVIEW_ASSET_PREFIX.length);
+  const slash = rest.indexOf('/');
+  const token = slash < 0 ? '' : rest.slice(0, slash);
+  const scope = slash < 0 ? '' : rest.slice(slash + 1);
+  const a = Buffer.from(token);
+  const b = Buffer.from(PREVIEW_TOKEN);
+  if (a.length !== b.length || !timingSafeEqual(a, b)) {
+    throw new HttpError(401, '预览令牌不对，重新打开这个 HTML 试试');
+  }
+
+  if (scope.startsWith('w/')) {
+    const tail = scope.slice(2);
+    const sep = tail.indexOf('/');
+    if (sep <= 0 || sep === tail.length - 1) throw new HttpError(400, '路径不对');
+    const workspaceId = tail.slice(0, sep);
+    const relative = decodeUrlPath(tail.slice(sep + 1));
+    const mime = previewAssetMime(relative);
+    if (!mime) throw new HttpError(403, '预览资源只支持图片、样式、字体和音视频');
+    const workspace = await catalog.getWorkspace(workspaceId);
+    if (!workspace) throw new HttpError(404, '仓库不存在');
+    // statFile → resolveInside：拦 ..、空字符、绝对路径和跳出仓库的软链。
+    await sendRaw(req, res, await statFile(workspace.path, relative), basenameOf(relative), mime);
+    return;
+  }
+
+  if (scope.startsWith('l/')) {
+    const relative = decodeUrlPath(scope.slice(2));
+    if (!relative || relative.includes('\0') || relative.split('/').includes('..')) throw new HttpError(400, '路径不对');
+    const mime = previewAssetMime(relative);
+    if (!mime) throw new HttpError(403, '预览资源只支持图片、样式、字体和音视频');
+    await sendRaw(req, res, await statLocalFile(`/${relative}`), basenameOf(relative), mime);
+    return;
+  }
+
+  throw new HttpError(404, '找不到这个地址');
+}
+
+function decodeUrlPath(encoded: string): string {
+  try {
+    return decodeURIComponent(encoded);
+  } catch {
+    throw new HttpError(400, '路径编码不对');
+  }
+}
+
+/** CSP 里写 origin 不能用 'self'（沙箱不透明源匹配不到），用 Host 头拼；只认环回地址字符，防拼进非法 CSP。 */
+function previewOrigin(req: IncomingMessage): string {
+  const host = req.headers.host ?? '';
+  return /^(127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/.test(host) ? `http://${host}` : 'http://127.0.0.1';
 }
 
 /** inline 展示，文件名带 ASCII 兜底和 RFC 5987 的 UTF-8 写法（中文文件名）。 */

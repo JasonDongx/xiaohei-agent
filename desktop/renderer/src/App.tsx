@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type {
   AppearancePrefs,
   ApprovalDecision,
@@ -28,6 +28,7 @@ import {
   forkSession,
   getApprovalMode,
   getLastModel,
+  getSidebarOpen,
   getMeta,
   getAppearance,
   listSessions,
@@ -41,6 +42,7 @@ import {
   revealInFinder,
   saveApprovalMode,
   saveLastModel,
+  saveSidebarOpen,
   saveAppearance,
   setSessionModel,
   steerRun,
@@ -70,7 +72,6 @@ import { SidebarToggle } from './SidebarToggle.tsx';
 import { useAvatarMood } from './use-avatar-mood.ts';
 import { XiaoheiAvatar } from './XiaoheiAvatar.tsx';
 import { useXiaoheiFlight } from './xiaohei-flight.tsx';
-import { showsInSidebar } from './schedule-view.ts';
 import { DEFAULT_APPEARANCE, applyBrowserPageZoom, applyBrowserZoom, applyTheme, applyTypography, codeThemeFor, watchSystemTheme, withMatchingCodeTheme } from './appearance.ts';
 import type { RunEventMeta, RunFollow } from './run-events.ts';
 import { isUnusedSession, SessionSidebar, type PageVisit, type RunMark } from './SessionSidebar.tsx';
@@ -174,39 +175,29 @@ export function App() {
   const [buildInfo, setBuildInfo] = useState<{ builtAt: string; startedAt: string } | null>(null);
   const [error, setError] = useState('');
   const [ready, setReady] = useState(false);
-  /** 划词卡片点「转到小黑」带过来的草稿；nonce 保证同样的文字再来一次也会填入。 */
-  const [draft, setDraft] = useState<{ text: string; nonce: number } | null>(null);
-  /** 划词「引用」待追加进输入框的文字。输入框取走就清掉，所以切页、重新挂载都不会重复追加。 */
+  /** 划词「引用」「追问」「转到小黑」待加进输入框的引用内容。输入框取走就清掉，所以切页、重新挂载都不会重复追加。 */
   const [quote, setQuote] = useState<{ text: string; nonce: number } | null>(null);
   /** 截图工具条点「发给小黑」带过来的图；nonce 保证同一张图来两次也会各加一次。 */
   const [incomingImage, setIncomingImage] = useState<{ image: ImageAttachment; nonce: number } | null>(null);
   const desktop = Boolean(window.xiaoheiDesktop);
   /**
-   * 侧边栏收不收起来。只存在内存里，默认展开；⌘B 切换。
+   * 侧边栏收不收起来：默认展开，用户点顶栏按钮或 ⌘B / Ctrl+B 切换后记进 Host 的 ui-prefs.json。
    * 收起后会话区顶到左边，macOS 的红绿灯会压到顶栏标题上，所以收起时按钮和留白都要算上它。
    */
   const [sidebarOpen, setSidebarOpen] = useState(true);
-  /** 上一次停在哪个页：判断是不是刚进 / 刚出浏览器、代码预览。 */
-  const previousViewRef = useRef(view);
-  /** 进浏览器 / 代码预览前侧栏是开还是收：出来时照原样恢复。 */
-  const sidebarBeforeImmersive = useRef(true);
-  /**
-   * 浏览器页和代码预览页要尽量多露网页和代码：进去时先收起侧栏，出来再恢复原来的开合。
-   * 用 layout effect，在页面画出来之前就收好，免得内容先窄一下再跳宽。
-   */
-  useLayoutEffect(() => {
-    const previous = previousViewRef.current;
-    if (previous === view) return;
-    previousViewRef.current = view;
-    const wasImmersive = previous === 'web' || previous === 'preview';
-    const isImmersive = view === 'web' || view === 'preview';
-    if (isImmersive) {
-      if (!wasImmersive) sidebarBeforeImmersive.current = sidebarOpen;
-      setSidebarOpen(false);
-    } else if (wasImmersive) {
-      setSidebarOpen(sidebarBeforeImmersive.current);
-    }
-  }, [view, sidebarOpen]);
+  /** 最新开合的同步副本：快捷键监听只挂一次，回调里读它才不会被渲染闭包拖住。 */
+  const sidebarOpenRef = useRef(sidebarOpen);
+  sidebarOpenRef.current = sidebarOpen;
+  /** 改侧栏开合并记住选择：界面立刻变，同时写进 Host 的 ui-prefs.json。 */
+  function changeSidebar(open: boolean): void {
+    if (sidebarOpenRef.current === open) return;
+    sidebarOpenRef.current = open;
+    setSidebarOpen(open);
+    void saveSidebarOpen(open).catch(() => undefined);
+  }
+  function toggleSidebar(): void {
+    changeSidebar(!sidebarOpenRef.current);
+  }
   /** 桌面端在 macOS 上：左上角有红绿灯，收起侧栏后要给它让位置。浏览器预览里没有。 */
   const macWindow = desktop && /Mac/i.test(navigator.userAgent);
   /** 打包好的应用为 true；开发时的预览（含浏览器预览）为 false。 */
@@ -277,8 +268,6 @@ export function App() {
     () => sessions.find((item) => item.id === sessionId),
     [sessionId, sessions],
   );
-  /** 侧栏里的会话：定时任务还在跑、没有结果的运行先不列，跑完才出现在「定时任务」组里。 */
-  const sidebarSessions = useMemo(() => sessions.filter(showsInSidebar), [sessions]);
   /** 现在停在哪一页的键：对话页是 null；仓库代码页带仓库 id。 */
   const pageKey =
     view === 'web'
@@ -340,7 +329,7 @@ export function App() {
       if (event.code !== 'KeyB' || event.shiftKey || !(event.metaKey || event.ctrlKey)) return;
       event.preventDefault();
       if (event.altKey) panel.toggle();
-      else setSidebarOpen((value) => !value);
+      else toggleSidebar();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
@@ -351,8 +340,13 @@ export function App() {
     for (const id of Object.keys(runs)) {
       marks[id] = pendingApprovals(timelines[id] ?? NO_ITEMS) > 0 ? 'waiting' : 'running';
     }
+    // 定时任务在后台跑起来、或者别的窗口发起的运行，这边还没接回来：先按会话上挂着的 activeRun 显示状态。
+    for (const item of sessions) {
+      if (marks[item.id]) continue;
+      if (item.activeRun) marks[item.id] = item.activeRun.waiting ? 'waiting' : 'running';
+    }
     return marks;
-  }, [runs, timelines]);
+  }, [runs, timelines, sessions]);
   /**
    * 该在浮层里冒出来的确认：别的会话在等你，正在看的那个不算——那份确认就在对话里。
    * 切到设置页时聊天区是隐藏的，所以当前会话也要浮出来。
@@ -396,10 +390,11 @@ export function App() {
   useEffect(
     () =>
       window.xiaoheiDesktop?.onSelectionHandoff((text) => {
-        // 草稿要填进会话输入框，停在设置页时先切回会话。
-        setView('chat');
-        setDraft({ text, nonce: performance.now() });
+        // 划词「转到小黑」「追问」开一个新的自由对话，不塞进正在看的会话。
+        handoffToNewChat(text);
       }),
+    // 订阅一次就够：回调里只用稳定的 setState。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [],
   );
 
@@ -486,7 +481,13 @@ export function App() {
     if (!ready) return;
     const pull = () => {
       if (Object.keys(runsRef.current).length > 0) return;
-      void listSessions().then(applySessions, () => undefined);
+      void listSessions().then(
+        (fetched) => {
+          applySessions(fetched);
+          adoptActiveRuns(fetched);
+        },
+        () => undefined,
+      );
     };
     const timer = window.setInterval(pull, 20_000);
     window.addEventListener('focus', pull);
@@ -565,18 +566,22 @@ export function App() {
 
   async function initialize() {
     try {
-      const [meta, nextWorkspaces, nextSessions, nextApprovalMode, nextLastModel, nextAppearance] = await Promise.all([
-        getMeta(),
-        listWorkspaces(),
-        listSessions(),
-        getApprovalMode(),
-        getLastModel(),
-        getAppearance(),
-      ]);
+      const [meta, nextWorkspaces, nextSessions, nextApprovalMode, nextLastModel, nextAppearance, nextSidebarOpen] =
+        await Promise.all([
+          getMeta(),
+          listWorkspaces(),
+          listSessions(),
+          getApprovalMode(),
+          getLastModel(),
+          getAppearance(),
+          getSidebarOpen(),
+        ]);
       window.xiaoheiDesktop?.markStartup('data');
       applyMeta(meta);
       setApprovalMode(nextApprovalMode);
       setLastModelId(nextLastModel);
+      sidebarOpenRef.current = nextSidebarOpen;
+      setSidebarOpen(nextSidebarOpen);
       // 界面是深色、代码配色还是没动过的默认浅色：换成深色那套，代码区不留一块白。
       const matched = withMatchingCodeTheme(nextAppearance);
       setAppearance(matched);
@@ -591,9 +596,7 @@ export function App() {
       setReady(true);
       window.xiaoheiDesktop?.markStartup('ready');
       // 刷新页面、重开窗口后，Host 上可能还有任务在跑：接回来，不让它在后台无人看着。
-      for (const session of nextSessions) {
-        if (session.activeRun) void adoptRun(session.id, session.activeRun.runId, session.activeRun.startedAt);
-      }
+      adoptActiveRuns(nextSessions);
     } catch (caught) {
       showError(caught);
     }
@@ -774,6 +777,15 @@ export function App() {
     setView('chat');
   }
 
+  /**
+   * 划词「追问」「转到小黑」：开一个新的自由对话草稿（不带仓库），把选中文字连同上下文作为引用放进输入框，
+   * 用户接着写问题就行。不放进正在看的会话：那边可能还在跑，或者是另一个仓库的上下文。
+   */
+  function handoffToNewChat(text: string) {
+    startDraft(null);
+    setQuote({ text, nonce: performance.now() });
+  }
+
   /** 输入框里换空间。旧版本留下的空会话已经绑了空间，换的话转成草稿，那个空会话不动。 */
   function selectScope(targetWorkspaceId: string | null) {
     if (targetWorkspaceId === workspaceId) return;
@@ -923,8 +935,7 @@ export function App() {
       const next = sessions.map((item) => (item.id === id ? updated : item));
       setSessions(next);
       if (archived && sessionId === id) {
-        // 只在侧栏看得到的会话里选：还在跑的定时会话不在侧栏，切过去用户会找不到它在哪。
-        const fallback = next.find((item) => !item.archivedAt && !isUnusedSession(item) && showsInSidebar(item));
+        const fallback = next.find((item) => !item.archivedAt && !isUnusedSession(item));
         // 归档的会话不能再当「上一屏」垫着。
         shownRef.current = NO_ITEMS;
         setSessionId(fallback?.id ?? null);
@@ -1046,6 +1057,17 @@ export function App() {
       compact ? streamCompact(runSessionId, onEvent) : streamChat(runSessionId, message, onEvent, undefined, images),
     );
     return true;
+  }
+
+  /**
+   * 把会话上挂着、这边还没在跟的运行接回来：启动时、定时任务在后台跑起来时。
+   */
+  function adoptActiveRuns(list: readonly SessionView[]) {
+    for (const session of list) {
+      if (session.activeRun && !runsRef.current[session.id]) {
+        void adoptRun(session.id, session.activeRun.runId, session.activeRun.startedAt);
+      }
+    }
   }
 
   /**
@@ -1520,12 +1542,12 @@ export function App() {
        * 剩下的设置、定时、记忆页没有顶栏框，收起后在左上角 fixed 留一个按钮才找得回来。
        */}
       {sidebarOpen || view === 'chat' || view === 'web' || view === 'preview' ? null : (
-        <SidebarToggle floated onToggle={() => setSidebarOpen(true)} />
+        <SidebarToggle floated onToggle={() => changeSidebar(true)} />
       )}
       {sidebarOpen ? (
         <SessionSidebar
           workspaces={workspaces}
-          sessions={sidebarSessions}
+          sessions={sessions}
           selectedSessionId={sessionId}
           selectedWorkspaceId={workspaceId}
           active={view === 'chat'}
@@ -1565,7 +1587,7 @@ export function App() {
           zoom={appearance.browserPageZoom}
           onZoom={(browserPageZoom) => updateAppearance({ browserPageZoom })}
           sidebarOpen={sidebarOpen}
-          onToggleSidebar={() => setSidebarOpen((value) => !value)}
+          onToggleSidebar={toggleSidebar}
           onClose={() => setView('chat')}
         />
       ) : null}
@@ -1581,7 +1603,7 @@ export function App() {
           appearance={appearance}
           onAppearance={updateAppearance}
           sidebarOpen={sidebarOpen}
-          onToggleSidebar={() => setSidebarOpen((value) => !value)}
+          onToggleSidebar={toggleSidebar}
           onClose={() => setView('chat')}
           onReveal={desktop ? (dir) => void revealInFinder(dir).catch(showError) : undefined}
         />
@@ -1632,7 +1654,7 @@ export function App() {
           rounds={viewedRun ? turnRounds : 0}
           startedAt={viewedRun?.startedAt ?? null}
           sidebarOpen={sidebarOpen}
-          onToggleSidebar={() => setSidebarOpen((value) => !value)}
+          onToggleSidebar={toggleSidebar}
           panelAvailable={Boolean(sessionId)}
           panelOpen={panel.open}
           onTogglePanel={panel.toggle}
@@ -1728,7 +1750,6 @@ export function App() {
                     }
                   : undefined
               }
-              prefill={draft}
               quote={quote}
               onQuoteTaken={() => setQuote(null)}
               incomingImage={incomingImage}
@@ -1811,10 +1832,7 @@ export function App() {
           setView('chat');
           setQuote({ text, nonce: performance.now() });
         }}
-        onHandoff={(draft) => {
-          setView('chat');
-          setDraft({ text: draft, nonce: performance.now() });
-        }}
+        onHandoff={(draft) => handoffToNewChat(draft)}
       />
     </div>
   );

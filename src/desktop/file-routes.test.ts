@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { routeFiles } from './file-routes.ts';
-import { HTML_PREVIEW_CSP } from './file-kinds.ts';
+import { htmlPreviewCsp } from './file-kinds.ts';
 import { HttpError } from './http-utils.ts';
 
 let base = '';
@@ -27,11 +27,25 @@ before(async () => {
     path.join(repo, 'gbk.html'),
     Buffer.concat([Buffer.from('<meta charset="gbk"><p>'), Buffer.from([0xd6, 0xd0, 0xce, 0xc4]), Buffer.from('</p>')]),
   );
-  await writeFile(path.join(home, 'local.html'), '<!doctype html><p>hi</p>');
+  await writeFile(path.join(home, 'local.html'), '<!doctype html><p>hi</p><img src="pic.png">');
+  await writeFile(path.join(home, 'pic.png'), Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64'));
+  await mkdir(path.join(repo, 'site', 'assets'), { recursive: true });
+  await writeFile(path.join(repo, 'site', 'assets', 'a.png'), Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64'));
+  await writeFile(path.join(repo, 'site', 'style.css'), 'body { color: red }');
+  await writeFile(path.join(repo, 'site', 'app.js'), 'window.pwned = 1;');
+  await writeFile(path.join(repo, 'site', 'data.json'), '{"secret":1}');
+  await writeFile(
+    path.join(repo, 'site', 'page.html'),
+    '<link rel="stylesheet" href="style.css"><img src="assets/a.png"><script src="app.js"></script><img src="data.json">',
+  );
   await writeFile(path.join(repo, 'logo.svg'), '<svg xmlns="http://www.w3.org/2000/svg"/>');
   await writeFile(path.join(repo, 'doc.pdf'), '%PDF-1.4\n');
   await writeFile(path.join(repo, '报告 "终稿".pdf'), '%PDF-1.4\n');
   await writeFile(path.join(base, 'secret.txt'), 'secret');
+  await writeFile(
+    path.join(base, 'outside.png'),
+    Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64'),
+  );
   await symlink(path.join(base, 'secret.txt'), path.join(repo, 'link.txt'));
 
   const catalog = {
@@ -143,7 +157,7 @@ describe('GET /api/files/preview', () => {
     assert.equal(response.headers.get('content-type'), 'text/html; charset=utf-8');
     assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
     assert.equal(response.headers.get('referrer-policy'), 'no-referrer');
-    assert.equal(response.headers.get('content-security-policy'), HTML_PREVIEW_CSP);
+    assert.equal(response.headers.get('content-security-policy'), htmlPreviewCsp(origin));
     assert.equal(await response.text(), '<script>alert(1)</script>');
     assert.match(response.headers.get('etag') ?? '', /^W\//);
   });
@@ -173,13 +187,85 @@ describe('GET /api/files/preview', () => {
     const response = await fetch(`${origin}/api/files/preview?path=${encodeURIComponent(path.join(home, 'local.html'))}`);
     assert.equal(response.status, 200);
     assert.equal(response.headers.get('content-type'), 'text/html; charset=utf-8');
-    assert.equal(response.headers.get('content-security-policy'), HTML_PREVIEW_CSP);
+    assert.equal(response.headers.get('content-security-policy'), htmlPreviewCsp(origin));
     assert.match(await response.text(), /hi/);
     assert.equal((await fetch(`${origin}/api/files/preview?path=local.html`)).status, 400);
     assert.equal(
       (await fetch(`${origin}/api/files/preview?path=${encodeURIComponent(path.join(home, 'Library', 'mcp-auth.json'))}`)).status,
       400,
     );
+  });
+});
+
+describe('HTML 预览的静态资源（/api/files/asset/...）', () => {
+  const previewHtml = async (url: string): Promise<string> => {
+    const response = await fetch(`${origin}${url}`);
+    assert.equal(response.status, 200);
+    return response.text();
+  };
+
+  it('相对图片和 CSS 被改写成带令牌的资源地址，不带 Cookie 也能加载到正确字节和 MIME', async () => {
+    const html = await previewHtml(`/api/files/preview?workspaceId=w1&path=${encodeURIComponent('site/page.html')}`);
+    const urls = [...html.matchAll(/(?:src|href)="([^"]+)"/g)].map((m) => m[1]!);
+    const imgUrl = urls.find((u) => u.endsWith('/site/assets/a.png')) ?? '';
+    const cssUrl = urls.find((u) => u.endsWith('/site/style.css')) ?? '';
+    assert.ok(imgUrl.startsWith('/api/files/asset/'), imgUrl);
+    assert.ok(cssUrl.startsWith('/api/files/asset/'), cssUrl);
+
+    const img = await fetch(`${origin}${imgUrl}`);
+    assert.equal(img.status, 200);
+    assert.equal(img.headers.get('content-type'), 'image/png');
+    assert.equal(img.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(img.headers.get('content-security-policy'), 'sandbox');
+    const { readFile } = await import('node:fs/promises');
+    assert.deepEqual(Buffer.from(await img.arrayBuffer()), await readFile(path.join(base, 'repo', 'site', 'assets', 'a.png')));
+
+    const css = await fetch(`${origin}${cssUrl}`);
+    assert.equal(css.status, 200);
+    assert.equal(css.headers.get('content-type'), 'text/css; charset=utf-8');
+    assert.equal(css.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(css.headers.get('content-security-policy'), 'sandbox');
+    assert.equal(await css.text(), 'body { color: red }');
+  });
+
+  it('外链 JS 不改写且 CSP 不放行；JS / JSON / HTML 拼上资源路由也只回 403 不吐内容', async () => {
+    const html = await previewHtml(`/api/files/preview?workspaceId=w1&path=${encodeURIComponent('site/page.html')}`);
+    assert.ok(html.includes('<script src="app.js"></script>'), html);
+    assert.ok(html.includes('/api/files/asset/'), 'data.json 也会被改写，但由资源路由拦下');
+
+    const jsonUrl = html.match(/src="([^"]+data\.json)"/)?.[1] ?? '';
+    assert.ok(jsonUrl);
+    const jsonRes = await fetch(`${origin}${jsonUrl}`);
+    assert.equal(jsonRes.status, 403);
+    assert.ok(!(await jsonRes.text()).includes('secret'));
+
+    const basePrefix = jsonUrl.slice(0, jsonUrl.lastIndexOf('/site/') + 1);
+    for (const name of ['site/app.js', 'page.html', 'hello.txt']) {
+      const res = await fetch(`${origin}${basePrefix}${name}`);
+      assert.equal(res.status, 403, name);
+      assert.ok(!(await res.text()).includes('pwned'));
+    }
+  });
+
+  it('令牌不对 401；POST 405；路径里藏 ..%2f 越界 400；仓库外的 ../ 也越不出去', async () => {
+    const html = await previewHtml(`/api/files/preview?workspaceId=w1&path=${encodeURIComponent('site/page.html')}`);
+    const imgUrl = html.match(/src="([^"]+assets\/a\.png)"/)?.[1] ?? '';
+    const wrongToken = imgUrl.replace('/api/files/asset/', '/api/files/asset/wrong-');
+    assert.equal((await fetch(`${origin}${wrongToken}`)).status, 401);
+    assert.equal((await fetch(`${origin}${imgUrl}`, { method: 'POST' })).status, 405);
+
+    const prefix = imgUrl.slice(0, imgUrl.indexOf('/site/assets/'));
+    // 非白名单扩展名先被 403 拦下；就算是图片后缀，路径里 decode 出的 .. 也会被 statFile 400 拦下。
+    assert.equal((await fetch(`${origin}${prefix}/site/..%2f..%2fhello.txt`)).status, 403);
+    assert.equal((await fetch(`${origin}${prefix}/site/..%2f..%2foutside.png`)).status, 400);
+
+    const localHtml = await previewHtml(`/api/files/preview?path=${encodeURIComponent(path.join(home, 'local.html'))}`);
+    const localImg = localHtml.match(/src="([^"]+pic\.png)"/)?.[1] ?? '';
+    assert.ok(localImg.startsWith('/api/files/asset/'));
+    const localRes = await fetch(`${origin}${localImg}`);
+    assert.equal(localRes.status, 200);
+    assert.equal(localRes.headers.get('content-type'), 'image/png');
+    await localRes.arrayBuffer();
   });
 });
 

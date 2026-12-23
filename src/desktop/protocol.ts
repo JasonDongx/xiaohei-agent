@@ -1065,6 +1065,8 @@ export type QuickRequest = {
   page?: { url: string; title: string };
   /** 选中文字所在的应用名，作为领域提示。 */
   source?: string;
+  /** 选中文字所在窗口的标题（文档名、网页标题），只在 action 为 explain 时用。 */
+  windowTitle?: string;
   /**
    * 选中文字所在的那块内容（整条消息、单个代码块），只在 action 为 ask 时用；
    * action 为 page 时是页面正文节选。
@@ -1098,6 +1100,14 @@ export type SelectionPayload = {
   source: string;
   /** 这次选词时「悬停翻译」开关的状态。 */
   hoverTranslate: boolean;
+  /** 选中文字所在窗口的标题，主进程稍后异步补上，拿不到就没有。 */
+  windowTitle?: string;
+};
+
+/** 主进程补发给划词窗口的上下文：选中文字所在窗口的标题。 */
+export type SelectionContext = {
+  id: number;
+  windowTitle: string;
 };
 
 export type SelectionStage = 'toolbar' | 'card';
@@ -1105,6 +1115,8 @@ export type SelectionStage = 'toolbar' | 'card';
 /** 划词窗口的 preload 暴露的能力。 */
 export type SelectionBridge = {
   onShow(listener: (payload: SelectionPayload) => void): () => void;
+  /** 选中文字所在窗口的标题异步拿到了。 */
+  onContext(listener: (context: SelectionContext) => void): () => void;
   /** 主进程因为外部点击等原因收起了窗口。 */
   onHidden(listener: () => void): () => void;
   /** 按内容大小调整窗口。 */

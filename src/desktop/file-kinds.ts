@@ -72,23 +72,53 @@ export function rawMime(name: string): string {
 }
 
 /**
+ * HTML 预览的静态资源路由（/api/files/asset/...）允许的 Content-Type。
+ * 这条路由不带会话 Cookie、凭预览令牌访问，所以只放行图片、样式、字体和音视频；
+ * 返回 null 的类型一律拒绝、不吐字节（HTML、JS、JSON、文本等走正常的带 Cookie 接口）。
+ */
+export function previewAssetMime(name: string): string | null {
+  const ext = extensionOf(name);
+  if (IMAGE.has(ext)) return IMAGE_MIME[ext] ?? null;
+  return (
+    {
+      css: 'text/css; charset=utf-8',
+      woff: 'font/woff',
+      woff2: 'font/woff2',
+      ttf: 'font/ttf',
+      otf: 'font/otf',
+      mp4: 'video/mp4',
+      webm: 'video/webm',
+      mov: 'video/quicktime',
+      mp3: 'audio/mpeg',
+      m4a: 'audio/mp4',
+      wav: 'audio/wav',
+      ogg: 'audio/ogg',
+    } as Record<string, string>
+  )[ext] ?? null;
+}
+
+/**
  * HTML 预览的 CSP。不给 allow-same-origin：文档落在不透明源里，脚本能跑、交互能做，
  * 但碰不到应用的接口、cookie、localStorage 和父窗口 DOM；也不给弹窗、跳顶层、表单提交。
- * 资源只放行内联和 data:，不加载网络（离线单文件 HTML 的预期）。
+ * 图片、外链 CSS、字体和音视频额外放行 origin（Host 自己的 http://127.0.0.1:端口 地址，
+ * 因为不透明源里写 'self' 匹配不到），配合 sendPreview 改写后的本机资源地址加载目录里的静态文件。
+ * 外链脚本仍不放行，也不允许 fetch/联网、插 <base>。origin 必须由调用方校验过后再传。
  */
-export const HTML_PREVIEW_CSP = [
-  'sandbox allow-scripts',
-  "default-src 'none'",
-  "script-src 'unsafe-inline'",
-  "style-src 'unsafe-inline'",
-  'img-src data: blob:',
-  'font-src data:',
-  'media-src data: blob:',
-  "connect-src 'none'",
-  "form-action 'none'",
-  "base-uri 'none'",
-  "frame-ancestors 'self'",
-].join('; ');
+export function htmlPreviewCsp(origin: string): string {
+  return [
+    'sandbox allow-scripts',
+    "default-src 'none'",
+    "script-src 'unsafe-inline'",
+    `style-src 'unsafe-inline' ${origin}`,
+    `img-src ${origin} data: blob:`,
+    `font-src ${origin} data:`,
+    `media-src ${origin} data: blob:`,
+    "connect-src 'none'",
+    "form-action 'none'",
+    "base-uri 'none'",
+    "frame-ancestors 'self'",
+  ].join('; ');
+}
 
 /** 1536 → "1.5 KB"。预览工具栏上显示文件大小用。 */
 export function formatBytes(bytes: number): string {

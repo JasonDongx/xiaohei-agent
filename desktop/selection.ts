@@ -26,6 +26,7 @@ import type {
   TextSelectionData,
 } from 'selection-hook';
 import { isHttpUrl } from '../src/desktop/app-links.ts';
+import { cleanWindowTitle } from '../src/desktop/window-title.ts';
 import type {
   SelectionPayload,
   SelectionSettings,
@@ -59,6 +60,10 @@ export const PANEL_PARTITION = 'xiaohei-selection';
 /** 渲染进程没及时回报尺寸时，最多等这么久就直接显示。 */
 const SHOW_FALLBACK_MS = 120;
 const TRUST_POLL_MS = 2000;
+/** 拿窗口标题的 osascript 最多等这么久；超时或没授权就当没有。 */
+const WINDOW_TITLE_TIMEOUT_MS = 1200;
+
+const run = promisify(execFile);
 
 type Anchor = { x: number; top: number; bottom: number };
 
@@ -307,8 +312,9 @@ export function startSelectionAssistant(options: SelectionAssistantOptions): Sel
       `[selection] ${data.programName} len=${text.length} method=${data.method} pos=${data.posLevel} anchor=${next.x},${next.top}-${next.bottom} cursor=${pointText(screen.getCursorScreenPoint())}`,
     );
 
+    const id = ++sequence;
     const payload: SelectionPayload = {
-      id: ++sequence,
+      id,
       text: text.slice(0, MAX_TEXT),
       source: typeof data.programName === 'string' ? data.programName : '',
       hoverTranslate: settings.hoverTranslate,
@@ -322,6 +328,11 @@ export function startSelectionAssistant(options: SelectionAssistantOptions): Sel
       if (pendingShow) reveal();
     }, SHOW_FALLBACK_MS);
     panel.webContents.send('selection:show', payload);
+    // 窗口标题要起一个 osascript 进程，慢一点；拿到了再补发，不拖工具栏显示。
+    void frontWindowTitle().then((windowTitle) => {
+      if (!windowTitle || id !== sequence || panel.isDestroyed()) return;
+      panel.webContents.send('selection:context', { id, windowTitle });
+    });
   }
 
   function onMouseDown(data: MouseEventData) {
@@ -405,6 +416,51 @@ async function loadHookClass(): Promise<SelectionHookConstructor> {
   return (await import('selection-hook')).default as unknown as SelectionHookConstructor;
 }
 
+/**
+ * 前台窗口的标题（文档名、网页标题），给划词解释补一点语境。
+ * 目前只在 macOS 取（osascript 走 System Events）：优先取主窗口（AXMain），
+ * 像飞书的 WatermarkWidget 这种辅助窗口排在前面，不能直接拿第一个。
+ * 需要「自动化」权限；Windows、没授权、超时或没有窗口都返回空串，静默降级。
+ */
+async function frontWindowTitle(): Promise<string> {
+  if (!IS_MAC) return '';
+  try {
+    const { stdout } = await run(
+      '/usr/bin/osascript',
+      [
+        '-e',
+        'tell application "System Events"',
+        '-e',
+        'set frontApp to first application process whose frontmost is true',
+        '-e',
+        'try',
+        '-e',
+        'return name of (first window of frontApp whose value of attribute "AXMain" is true)',
+        '-e',
+        'on error',
+        '-e',
+        'try',
+        '-e',
+        'return name of first window of frontApp',
+        '-e',
+        'on error',
+        '-e',
+        'return ""',
+        '-e',
+        'end try',
+        '-e',
+        'end try',
+        '-e',
+        'end tell',
+      ],
+      { timeout: WINDOW_TITLE_TIMEOUT_MS },
+    );
+    return cleanWindowTitle(stdout);
+  } catch {
+    return '';
+  }
+}
+
 function loadSettings(file: string): SelectionSettings {
   try {
     const value = JSON.parse(readFileSync(file, 'utf8')) as Partial<Record<keyof SelectionSettings, unknown>>;
@@ -444,7 +500,6 @@ async function findPermissionHolder(): Promise<PermissionHolder> {
   const fallback = { name: app.isPackaged ? app.getName() : path.basename(own ?? 'Electron', '.app'), bundlePath: own ?? '' };
   if (app.isPackaged) return fallback;
 
-  const run = promisify(execFile);
   let outermost: string | undefined;
   let pid = process.pid;
   try {

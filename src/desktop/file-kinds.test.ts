@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { HTML_PREVIEW_CSP, classifyFile, extensionOf, formatBytes, rawMime } from './file-kinds.ts';
+import { classifyFile, extensionOf, formatBytes, htmlPreviewCsp, previewAssetMime, rawMime } from './file-kinds.ts';
 
 describe('extensionOf', () => {
   it('取最后一个点后面的小写部分', () => {
@@ -45,16 +45,43 @@ describe('rawMime', () => {
   });
 });
 
-describe('HTML_PREVIEW_CSP', () => {
-  it('只放行脚本，不给同源、弹窗和联网', () => {
-    const csp = HTML_PREVIEW_CSP;
+describe('previewAssetMime', () => {
+  it('只放行图片、CSS、字体、音视频，其余一律 null', () => {
+    assert.equal(previewAssetMime('a.png'), 'image/png');
+    assert.equal(previewAssetMime('a.svg'), 'image/svg+xml');
+    assert.equal(previewAssetMime('style.CSS'), 'text/css; charset=utf-8');
+    assert.equal(previewAssetMime('f.woff2'), 'font/woff2');
+    assert.equal(previewAssetMime('v.mp4'), 'video/mp4');
+    assert.equal(previewAssetMime('a.mp3'), 'audio/mpeg');
+    for (const name of ['a.html', 'a.js', 'a.mjs', 'data.json', 'a.txt', 'secret.pem', 'a.pdf', 'noext']) {
+      assert.equal(previewAssetMime(name), null, name);
+    }
+  });
+});
+
+describe('htmlPreviewCsp', () => {
+  const origin = 'http://127.0.0.1:51234';
+  const csp = htmlPreviewCsp(origin);
+
+  it('只放行内联脚本，不给同源、弹窗和联网，不放行外链 JS', () => {
     assert.match(csp, /(?:^|; )sandbox allow-scripts(?:;|$)/);
     assert.doesNotMatch(csp, /allow-same-origin/);
     assert.doesNotMatch(csp, /allow-top-navigation|allow-popups/);
     assert.match(csp, /default-src 'none'/);
+    assert.match(csp, /script-src 'unsafe-inline'(?:;|$)/);
+    assert.doesNotMatch(csp, /script-src[^;]*127\.0\.0\.1/);
     assert.match(csp, /connect-src 'none'/);
     assert.match(csp, /form-action 'none'/);
+    assert.match(csp, /base-uri 'none'/);
     assert.match(csp, /frame-ancestors 'self'/);
+  });
+
+  it('图片、CSS、字体、媒体放行给定的本机 origin（不写 self，不透明源匹配不到）', () => {
+    assert.match(csp, new RegExp(`img-src ${origin.replace(/[.*]/g, '\\$&')} data: blob:`));
+    assert.match(csp, new RegExp(`style-src 'unsafe-inline' ${origin.replace(/[.*]/g, '\\$&')}`));
+    assert.match(csp, new RegExp(`font-src ${origin.replace(/[.*]/g, '\\$&')} data:`));
+    assert.match(csp, new RegExp(`media-src ${origin.replace(/[.*]/g, '\\$&')} data: blob:`));
+    assert.ok(!/img-src[^;]*'self'/.test(csp));
   });
 });
 

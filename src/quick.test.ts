@@ -37,6 +37,25 @@ describe('quickUserContent', () => {
     }
   });
 
+  it('解释带上窗口标题当上下文，翻译和提问不带', () => {
+    const explain = quickUserContent({
+      action: 'explain',
+      text: 'UPS',
+      source: 'Google Chrome',
+      windowTitle: '接入指南 | UPS调研场景配置',
+    });
+    assert.match(explain, /来源应用：Google Chrome\n窗口标题：接入指南 \| UPS调研场景配置\n选中文字：/);
+    for (const action of ['translate', 'ask'] as const) {
+      const content = quickUserContent({ action, text: 'UPS', source: 'Google Chrome', windowTitle: '窗口标题', question: 'q' });
+      assert.doesNotMatch(content, /窗口标题：/, action);
+    }
+  });
+
+  it('窗口标题只有空白时不算数', () => {
+    const content = quickUserContent({ action: 'explain', text: 'UPS', windowTitle: '  \n ' });
+    assert.doesNotMatch(content, /窗口标题：/);
+  });
+
   it('追问带上之前的问答', () => {
     const content = quickUserContent({
       action: 'ask',
@@ -106,5 +125,11 @@ describe('quickSystemPrompt', () => {
   it('翻译按目标语言选 prompt，和提问无关', () => {
     assert.match(quickSystemPrompt({ action: 'translate', text: 'hello' }), /翻译引擎/);
     assert.match(quickSystemPrompt({ action: 'translate', text: '你好' }), /translation engine/);
+  });
+
+  it('解释的 prompt 说明窗口标题只用来判断语境，回答里不提到', () => {
+    const prompt = quickSystemPrompt({ action: 'explain', text: 'UPS' });
+    assert.match(prompt, /窗口标题/);
+    assert.match(prompt, /回答里不要提到/);
   });
 });

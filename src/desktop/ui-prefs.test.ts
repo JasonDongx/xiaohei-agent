@@ -9,7 +9,7 @@ import { DEFAULT_TYPOGRAPHY } from './typography.ts';
 import { cleanUiPrefs, UiPrefsStore } from './ui-prefs.ts';
 
 /** 外观相关字段、手动缩放和开机启动的默认值，下面比较整份偏好时拼在后面。 */
-const LOOKS = { theme: 'system', darkStyle: 'gray', typography: DEFAULT_TYPOGRAPHY, codeTheme: DEFAULT_CODE_THEME, diffLayout: 'split', changesView: 'tree', browserZoom: DEFAULT_BROWSER_ZOOM, browserPageZoom: DEFAULT_BROWSER_PAGE_ZOOM, zoom: null, launchAtLogin: true } as const;
+const LOOKS = { sidebarOpen: true, theme: 'system', darkStyle: 'gray', typography: DEFAULT_TYPOGRAPHY, codeTheme: DEFAULT_CODE_THEME, diffLayout: 'split', changesView: 'tree', browserZoom: DEFAULT_BROWSER_ZOOM, browserPageZoom: DEFAULT_BROWSER_PAGE_ZOOM, zoom: null, launchAtLogin: true } as const;
 
 async function withDir(check: (dataDir: string) => Promise<void>): Promise<void> {
   const dataDir = await mkdtemp(path.join(tmpdir(), 'xiaohei-prefs-'));
@@ -63,6 +63,15 @@ describe('cleanUiPrefs', () => {
     assert.equal(cleanUiPrefs({ zoom: 9 }).zoom, 3);
     for (const zoom of ['1.2', NaN, Infinity, null, {}, []]) {
       assert.equal(cleanUiPrefs({ zoom }).zoom, null);
+    }
+  });
+
+  it('侧栏开合：默认展开，用户收起后记住，不像布尔值的当默认', () => {
+    assert.equal(cleanUiPrefs(undefined).sidebarOpen, true);
+    assert.equal(cleanUiPrefs({ sidebarOpen: false }).sidebarOpen, false);
+    assert.equal(cleanUiPrefs({ sidebarOpen: true }).sidebarOpen, true);
+    for (const sidebarOpen of ['false', 0, 1, null, {}, []]) {
+      assert.equal(cleanUiPrefs({ sidebarOpen }).sidebarOpen, true);
     }
   });
 

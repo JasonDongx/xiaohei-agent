@@ -10,16 +10,6 @@ export function isScheduledRun(session: SessionView): boolean {
   return Boolean(session.schedule);
 }
 
-/**
- * 会话要不要列在侧栏里。只有一种不列：定时任务还在跑、还没有结果的运行。
- * 那时没有结果可看，跑完才出现，和「定时」页的收件箱一致。
- */
-export function showsInSidebar(session: SessionView): boolean {
-  const meta = session.schedule;
-  if (!meta || meta.takenOver) return true;
-  return !session.activeRun || Boolean(meta.result);
-}
-
 /** 收件箱里的一行：还没归档、没被接管、有结果的定时会话。「无发现」自动归档了，不会在这里。 */
 export type InboxEntry = { session: SessionView; meta: ScheduledRunMeta; unread: boolean };
 

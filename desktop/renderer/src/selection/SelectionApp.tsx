@@ -1,4 +1,4 @@
-import { memo, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import Markdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { remarkAutolinkBoundary } from '../../../../src/desktop/markdown-autolinks.ts';
@@ -12,6 +12,7 @@ import type {
 import { SelIcon } from './icons.tsx';
 import logoUrl from './logo-128.png';
 import { streamQuick } from '../quick-api.ts';
+import { selectionQuote } from '../selection-quote.ts';
 
 declare global {
   interface Window {
@@ -20,8 +21,10 @@ declare global {
 }
 
 type DoneMeta = Extract<QuickEvent, { type: 'done' }>;
-type Tab = 'translate' | 'explain' | 'ask';
-type OneShot = Exclude<Tab, 'ask'>;
+type Tab = 'translate' | 'explain';
+
+/** 这次选词等窗口标题的承诺：主进程拿到就 resolve，超时或拿不到给 undefined。 */
+type TitleWait = { id: number; promise: Promise<string | undefined>; resolve: (title?: string) => void };
 
 type Answer = {
   text: string;
@@ -30,12 +33,9 @@ type Answer = {
   meta?: DoneMeta;
 };
 
-type Turn = { id: number; question: string; answer: Answer };
-
 const TABS: { id: Tab; label: string }[] = [
   { id: 'translate', label: '翻译' },
   { id: 'explain', label: '解释' },
-  { id: 'ask', label: '追问' },
 ];
 
 /** 只有图标工具栏时，停留多久没人理就收起。 */
@@ -44,10 +44,13 @@ const TOOLBAR_IDLE_MS = 5000;
 const HOVER_TRANSLATE_MS = 260;
 /** 工具栏上点了复制，给一眼「已复制」再收起。 */
 const COPY_HIDE_MS = 700;
+/** 解释时最多等这么久窗口标题，等不到就不带，不拖慢回答。 */
+const TITLE_WAIT_MS = 500;
 
 // 浏览器里直接打开 selection.html 调样式时没有 preload，用空实现兜底。
 const bridge: SelectionBridge = window.xiaoheiSelection ?? {
   onShow: () => () => undefined,
+  onContext: () => () => undefined,
   onHidden: () => () => undefined,
   resize: () => undefined,
   setInteractive: () => undefined,
@@ -62,51 +65,49 @@ export function SelectionApp() {
   const [selection, setSelection] = useState<SelectionPayload | null>(previewSelection);
   const [stage, setStage] = useState<'trigger' | 'card'>('trigger');
   const [tab, setTab] = useState<Tab>('translate');
-  const [answers, setAnswers] = useState<Partial<Record<OneShot, Answer>>>({});
-  const [thread, setThread] = useState<Turn[]>([]);
-  const [input, setInput] = useState('');
+  const [answers, setAnswers] = useState<Partial<Record<Tab, Answer>>>({});
   const [copied, setCopied] = useState(false);
   const shellRef = useRef<HTMLDivElement>(null);
-  const inputRef = useRef<HTMLTextAreaElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const controllers = useRef(new Map<string, AbortController>());
-  const turnSeq = useRef(0);
-  const wantsInput = useRef(false);
   const idleTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const hoverTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const titleWait = useRef<TitleWait | null>(null);
 
-  const current = tab === 'ask' ? thread.at(-1)?.answer : answers[tab];
-  const busy = tab === 'ask' ? thread.some((turn) => turn.answer.state === 'streaming') : current?.state === 'streaming';
+  const current = answers[tab];
+  const busy = current?.state === 'streaming';
 
   useEffect(() => {
     const offShow = bridge.onShow((payload) => {
       abortAll();
       clearTimeout(hoverTimer.current);
-      wantsInput.current = false;
       setSelection(payload);
       setStage('trigger');
       setAnswers({});
-      setThread([]);
-      setInput('');
       setCopied(false);
+      let resolve!: (title?: string) => void;
+      const promise = new Promise<string | undefined>((done) => {
+        resolve = done;
+      });
+      window.setTimeout(() => resolve(undefined), TITLE_WAIT_MS);
+      titleWait.current = { id: payload.id, promise, resolve };
+    });
+    const offContext = bridge.onContext((context) => {
+      setSelection((prev) => (prev && prev.id === context.id ? { ...prev, windowTitle: context.windowTitle } : prev));
+      if (titleWait.current?.id === context.id) titleWait.current.resolve(context.windowTitle);
     });
     const offHidden = bridge.onHidden(() => {
       abortAll();
-      wantsInput.current = false;
       clearTimeout(idleTimer.current);
     });
-    const onFocus = () => {
-      if (wantsInput.current) inputRef.current?.focus();
-    };
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.key === 'Escape') bridge.hide();
     };
-    window.addEventListener('focus', onFocus);
     window.addEventListener('keydown', onKeyDown);
     return () => {
       offShow();
+      offContext();
       offHidden();
-      window.removeEventListener('focus', onFocus);
       window.removeEventListener('keydown', onKeyDown);
     };
   }, []);
@@ -135,7 +136,7 @@ export function SelectionApp() {
   useEffect(() => {
     const body = bodyRef.current;
     if (body) body.scrollTop = body.scrollHeight;
-  }, [answers, thread, tab]);
+  }, [answers, tab]);
 
   function armIdle() {
     clearTimeout(idleTimer.current);
@@ -172,34 +173,37 @@ export function SelectionApp() {
       });
   }
 
-  function runOneShot(kind: OneShot, force = false) {
+  function runOneShot(kind: Tab, force = false) {
     if (!selection) return;
+    const picked = selection;
     setTab(kind);
     const existing = answers[kind];
     if (existing && existing.state !== 'error' && !force) return;
     setAnswers((prev) => ({ ...prev, [kind]: emptyAnswer() }));
-    stream(kind, { action: kind, text: selection.text, source: selection.source }, (fn) =>
-      setAnswers((prev) => ({ ...prev, [kind]: fn(prev[kind] ?? emptyAnswer()) })),
-    );
+    void send(kind);
+
+    async function send(action: Tab) {
+      const wait = titleWait.current;
+      const windowTitle =
+        action === 'explain'
+          ? picked.windowTitle ?? (wait?.id === picked.id ? await wait.promise : undefined)
+          : undefined;
+      // 等标题的时候换了新选词，旧请求就别发了。
+      if (titleWait.current && titleWait.current.id !== picked.id) return;
+      stream(
+        action,
+        { action, text: picked.text, source: picked.source, ...(windowTitle ? { windowTitle } : {}) },
+        (fn) => setAnswers((prev) => ({ ...prev, [action]: fn(prev[action] ?? emptyAnswer()) })),
+      );
+    }
   }
 
-  function ask(question: string) {
-    if (!selection) return;
-    const id = ++turnSeq.current;
-    const history = historyFor(answers, thread);
-    setTab('ask');
-    setThread((prev) => [...prev, { id, question, answer: emptyAnswer() }]);
-    stream(`ask-${id}`, { action: 'ask', text: selection.text, source: selection.source, question, history }, (fn) =>
-      setThread((prev) => prev.map((turn) => (turn.id === id ? { ...turn, answer: fn(turn.answer) } : turn))),
-    );
-  }
-
-  /** 工具栏上点了某个功能：展开成卡片并直接开始。 */
+  /** 工具栏上点了翻译或解释：展开成卡片并直接开始。 */
   function open(next: Tab) {
     if (!selection) return;
     clearTimeout(idleTimer.current);
     setStage('card');
-    selectTab(next);
+    runOneShot(next);
   }
 
   /** 鼠标停在「翻译」上一会儿就自动开始，不用点；移开就取消。可在划词设置里关掉。 */
@@ -222,48 +226,20 @@ export function SelectionApp() {
     idleTimer.current = setTimeout(() => bridge.hide(), COPY_HIDE_MS);
   }
 
-  function selectTab(next: Tab) {
-    if (next === 'ask') {
-      setTab('ask');
-      requestInput();
-    } else {
-      runOneShot(next);
-    }
-  }
-
-  function requestInput() {
-    wantsInput.current = true;
-    bridge.setInteractive(true);
-    // 窗口已经有焦点时 focus 事件不会再来，直接聚焦。
-    requestAnimationFrame(() => {
-      if (document.hasFocus()) inputRef.current?.focus();
-    });
-  }
-
-  function submit(event?: FormEvent) {
-    event?.preventDefault();
-    const question = input.trim();
-    if (!question || busy) return;
-    setInput('');
-    ask(question);
-  }
-
-  function onInputKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
-    if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
-      event.preventDefault();
-      submit();
-    }
+  /** 追问、转到小黑：进小黑开一个新的自由对话，选中文字连同上下文作为引用放进输入框。 */
+  function handoffToMain() {
+    if (!selection) return;
+    clearTimeout(idleTimer.current);
+    bridge.openInMain(handoffQuote(selection, answers));
   }
 
   function stop() {
-    const keys = tab === 'ask' ? [...controllers.current.keys()].filter((key) => key.startsWith('ask-')) : [tab];
-    for (const key of keys) {
-      controllers.current.get(key)?.abort();
-      controllers.current.delete(key);
-    }
-    const finish = (answer: Answer): Answer => (answer.state === 'streaming' ? { ...answer, state: 'done' } : answer);
-    if (tab === 'ask') setThread((prev) => prev.map((turn) => ({ ...turn, answer: finish(turn.answer) })));
-    else setAnswers((prev) => (prev[tab] ? { ...prev, [tab]: finish(prev[tab]!) } : prev));
+    controllers.current.get(tab)?.abort();
+    controllers.current.delete(tab);
+    setAnswers((prev) => {
+      const answer = prev[tab];
+      return answer?.state === 'streaming' ? { ...prev, [tab]: { ...answer, state: 'done' } } : prev;
+    });
   }
 
   function copy() {
@@ -305,6 +281,9 @@ export function SelectionApp() {
               <SelIcon name={item.id} />
             </button>
           ))}
+          <button type="button" className="sel-tool" title="追问（转到小黑）" aria-label="追问" onClick={handoffToMain}>
+            <SelIcon name="ask" />
+          </button>
           <button
             type="button"
             className={`sel-tool${copied ? ' is-done' : ''}`}
@@ -334,7 +313,7 @@ export function SelectionApp() {
                 role="tab"
                 aria-selected={tab === item.id}
                 className={tab === item.id ? 'is-active' : undefined}
-                onClick={() => selectTab(item.id)}
+                onClick={() => runOneShot(item.id)}
               >
                 <SelIcon name={item.id} />
                 {item.label}
@@ -349,34 +328,8 @@ export function SelectionApp() {
         <p className="sel-quote" title={selection.text}>{selection.text}</p>
 
         <div ref={bodyRef} className="sel-body" role="tabpanel">
-          {tab === 'ask' ? (
-            thread.length === 0 ? (
-              <p className="sel-hint">围绕选中的文字随便问，比如「这句话想表达什么」「换个更口语的说法」。</p>
-            ) : (
-              thread.map((turn) => (
-                <article key={turn.id} className="sel-turn">
-                  <p className="sel-question">{turn.question}</p>
-                  <AnswerView answer={turn.answer} />
-                </article>
-              ))
-            )
-          ) : current ? (
-            <AnswerView answer={current} onRetry={() => runOneShot(tab, true)} />
-          ) : null}
+          {current ? <AnswerView answer={current} onRetry={() => runOneShot(tab, true)} /> : null}
         </div>
-
-        <form className="sel-ask" onSubmit={submit}>
-          <textarea
-            ref={inputRef}
-            rows={1}
-            value={input}
-            placeholder={tab === 'ask' ? '问点什么…' : '继续问…'}
-            aria-label="基于选中文字提问"
-            onMouseDown={requestInput}
-            onChange={(event) => setInput(event.target.value)}
-            onKeyDown={onInputKeyDown}
-          />
-        </form>
 
         <footer className="sel-foot">
           <span className="sel-meta">{current?.meta ? metaText(current.meta) : ''}</span>
@@ -387,11 +340,7 @@ export function SelectionApp() {
               {copied ? '已复制' : '复制'}
             </button>
           )}
-          <button
-            type="button"
-            className="sel-handoff"
-            onClick={() => bridge.openInMain(handoffDraft(selection, answers, thread))}
-          >
+          <button type="button" className="sel-handoff" onClick={handoffToMain}>
             转到小黑
           </button>
         </footer>
@@ -449,26 +398,22 @@ function reportSize(shell: HTMLElement) {
   bridge.resize(Math.ceil(rect.width), Math.ceil(rect.height));
 }
 
-/** 追问时带上已经得到的译文和解释，模型才知道前文。 */
-function historyFor(answers: Partial<Record<OneShot, Answer>>, thread: Turn[]): QuickTurn[] {
+/** 追问时带上已经得到的译文和解释，小黑才知道前文。 */
+function historyFor(answers: Partial<Record<Tab, Answer>>): QuickTurn[] {
   const history: QuickTurn[] = [];
   if (answers.translate?.state === 'done') history.push({ question: '翻译这段文字', answer: answers.translate.text });
   if (answers.explain?.state === 'done') history.push({ question: '解释这段文字', answer: answers.explain.text });
-  for (const turn of thread) {
-    if (turn.answer.state === 'done' && turn.answer.text) history.push({ question: turn.question, answer: turn.answer.text });
-  }
   return history;
 }
 
-function handoffDraft(selection: SelectionPayload, answers: Partial<Record<OneShot, Answer>>, thread: Turn[]): string {
-  const lines = [`下面是我在「${selection.source || '其他应用'}」里选中的一段文字：`, '"""', selection.text, '"""'];
-  const history = historyFor(answers, thread);
-  if (history.length > 0) {
-    lines.push('', '我在划词窗口里已经问过：');
-    for (const turn of history) lines.push(`问：${turn.question}`, `答：${turn.answer}`);
-  }
-  lines.push('', '');
-  return lines.join('\n');
+/** 进小黑时带成引用：选中文字 + 来源应用、窗口标题 + 已经问过的问答。 */
+function handoffQuote(selection: SelectionPayload, answers: Partial<Record<Tab, Answer>>): string {
+  return selectionQuote({
+    text: selection.text,
+    app: selection.source || '其他应用',
+    windowTitle: selection.windowTitle,
+    history: historyFor(answers),
+  });
 }
 
 function metaText(meta: DoneMeta): string {
@@ -493,6 +438,7 @@ function previewSelection(): SelectionPayload | null {
         text,
         source: params.get('source') ?? '浏览器预览',
         hoverTranslate: params.get('hover') !== '0',
+        windowTitle: params.get('title') ?? undefined,
       }
     : null;
 }

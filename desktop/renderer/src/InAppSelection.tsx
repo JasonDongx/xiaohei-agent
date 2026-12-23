@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Icon } from './Icon.tsx';
 import { SelectionAsk, type AskMode, type AskTarget } from './SelectionAsk.tsx';
+import { selectionQuote } from './selection-quote.ts';
 
 type InAppSelectionProps = {
-  /** 「转到小黑」：把这段对话带回主会话，填进输入框。 */
+  /** 「转到小黑」：开一个新的自由对话，把这段对话填进输入框。 */
   onHandoff(draft: string): void;
   /** 「引用」：把选中的文字作为引用块追加到输入框，不发送。 */
   onQuote(text: string): void;
@@ -159,7 +160,8 @@ export function InAppSelection({ onHandoff, onQuote }: InAppSelectionProps) {
 
   function quote() {
     if (!pick) return;
-    onQuote(pick.text);
+    // 带上所在的那块内容，小黑才知道这句在说什么。
+    onQuote(selectionQuote({ text: pick.text, context: pick.context }));
     // 引用已经进了输入框，选区和浮条都没用了；输入框随后会拿到焦点。
     window.getSelection()?.removeAllRanges();
     setPick(null);
