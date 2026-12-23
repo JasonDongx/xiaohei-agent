@@ -1,0 +1,33 @@
+desktop/app-update.ts
+  s_5d676bc704f84c::t_2f9fc024c5aa3f 304-305,320,333,344,351,357-360,366-367,396,406,415,538,554-570,572-574,747-818
+desktop/renderer/src/styles/app-update.css
+  s_5d676bc704f84c::t_2b073c0b786c49 71-76
+desktop/renderer/src/ModelSettings.tsx
+  s_5d676bc704f84c::t_bc0eb82af86099 782
+scripts/build-desktop.ts
+  s_5d676bc704f84c::t_b67e04e51673af 1-2,4,7,49-77
+desktop/main.ts
+  s_5d676bc704f84c::t_87565ae92140d9 2,222,226,1651-1662
+src/desktop/app-update.test.ts
+  s_5d676bc704f84c::t_05351d634f02c7 555-644
+src/desktop/protocol.ts
+  s_5d676bc704f84c::t_0e7e0e594000e0 880-890,911-921
+desktop/renderer/src/UpdateSettings.tsx
+  s_5d676bc704f84c::t_c2ff01920268fa 1,4,14-15,51,58,64-66,69-80,83-84,86-101,104,107,109,126-136,138,144,161,165-167,179,200-203,253,269,289-302,305-306,346-347,356-386,404,406-407,412-443,445-449,451-455,458-483,488-498,500-503,505,508,510
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.56-trip",
+  "base_commit_sha": "b4dd373a716e14065bb74d145a559518b9076dd8",
+  "prompts": {},
+  "sessions": {
+    "s_5d676bc704f84c": {
+      "agent_id": {
+        "tool": "xiaohei",
+        "id": "01a2a20b-e0c9-77f7-bd09-0d961cd208e7",
+        "model": "gemini-4-hydrogen"
+      },
+      "human_author": "guodongzhang <guodongzhang@trip.com>"
+    }
+  }
+}
