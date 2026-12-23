@@ -1,0 +1,36 @@
+src/desktop/app-update.test.ts
+  s_60b19eb66f6557::t_bf5166b25503b4 106-159
+desktop/renderer/src/ModelSettings.tsx
+  s_60b19eb66f6557::t_a9dc85023c53e8 613
+desktop/main.ts
+  s_60b19eb66f6557::t_a351fc5447cf9d 223
+scripts/install-update.mjs
+  s_60b19eb66f6557::t_126e96b8191b9b 2-159
+src/image-support.ts
+  s_60b19eb66f6557::t_8ea8be5a5d814f 6-47
+src/image-support.test.ts
+  s_60b19eb66f6557::t_c01f9e11fc4357 17-60
+desktop/renderer/src/UpdateSettings.tsx
+  s_60b19eb66f6557::t_a2c7dae9b7484f 30
+scripts/pack-win.ts
+  s_60b19eb66f6557::t_c5ccd532ba5a88 2-60
+desktop/app-update.ts
+  s_60b19eb66f6557::t_cff8aa3628618a 118-119
+  s_60b19eb66f6557::t_2b8be4ae2905fe 1-116,122-551
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.56-trip",
+  "base_commit_sha": "f6242782719267ef0446a15444bff89f23e180b3",
+  "prompts": {},
+  "sessions": {
+    "s_60b19eb66f6557": {
+      "agent_id": {
+        "tool": "xiaohei",
+        "id": "01a29cb9-46be-71ab-96fd-4a7781e94123",
+        "model": "claude-deepseek-v4.1-flash"
+      },
+      "human_author": null
+    }
+  }
+}
