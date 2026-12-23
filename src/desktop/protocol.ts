@@ -877,6 +877,17 @@ export type AppUpdateView = {
   repoProblem?: string;
   branch?: string;
   head?: string;
+  /** 当前正在运行的小黑构建时对应的提交短号（读不到旧构建信息时为空）。 */
+  appCommit?: string;
+  /** 本地仓库 HEAD 领先当前运行版本的提交数（appCommit 是 HEAD 祖先时算出）。 */
+  appBehindLocal?: number;
+  /** 当前运行版本和本地 HEAD 不在同一提交线上（比如切了分支、amend 或 rebase 过）。 */
+  appDiverged?: boolean;
+  /** 本地 HEAD 领先当前运行版本的提交，新的在前，最多 20 条。 */
+  appCommits?: AppUpdateCommit[];
+  /** 本地工作区是否有未提交改动（只读本地 git，打开设置页立刻可见）。 */
+  dirty?: boolean;
+  dirtyFiles?: number;
   lastUpdate?: AppUpdateLastResult;
   /** 打包版会替换到这个位置。 */
   installPath: string;
@@ -897,7 +908,17 @@ export type AppUpdateCheck = {
   ahead: number;
   /** 远端新提交，新的在前，最多 20 条。 */
   commits: AppUpdateCommit[];
-  /** 仓库里有没有未提交的改动。有就不自动更新，免得把半成品打进去。 */
+  /** 当前正在运行的小黑构建时对应的提交短号。 */
+  appCommit?: string;
+  /** 本地仓库 HEAD 领先当前运行版本的提交数。 */
+  appBehindLocal?: number;
+  /** 远端 upstream 领先当前运行版本的提交数。 */
+  appBehindUpstream?: number;
+  /** 当前运行版本和本地 HEAD 不在同一提交线上。 */
+  appDiverged?: boolean;
+  /** 领先当前运行版本的提交，新的在前，最多 20 条。 */
+  appCommits?: AppUpdateCommit[];
+  /** 仓库里有没有未提交的改动；有也可以直接更新（自动暂存、恢复并一起打包）。 */
   dirty: boolean;
   dirtyFiles: number;
   checkedAt: string;

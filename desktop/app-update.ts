@@ -301,6 +301,8 @@ export type AppUpdateServiceOptions = {
   defaultRepoPath?: string;
   /** 要替换的应用路径，默认按平台取（macOS /Applications/小黑.app，Windows 当前 Xiaohei.exe 所在目录）。 */
   installPath?: string;
+  /** 当前正在运行的小黑构建时对应的提交号（短号或完整 sha），用来判断本地/远端是否领先运行版本。 */
+  runningCommit?: string;
   /** 当前进程 pid，安装脚本等它退出再替换。 */
   pid?: number;
   /** 跑外部命令，测试时可以换成假的。 */
@@ -315,6 +317,7 @@ export class AppUpdateService {
   private readonly packaged: boolean;
   private readonly fallbackRepoPath: string;
   readonly installPath: string;
+  private readonly runningCommit: string | undefined;
   private readonly pid: number;
   private readonly run: RunCommand;
   private readonly findTools: () => Promise<NodeTools>;
@@ -327,6 +330,7 @@ export class AppUpdateService {
     this.packaged = options.packaged;
     this.fallbackRepoPath = options.defaultRepoPath ?? defaultRepoPath();
     this.installPath = options.installPath ?? defaultInstallPath();
+    this.runningCommit = options.runningCommit?.trim() || undefined;
     this.pid = options.pid ?? process.pid;
     this.run = options.run ?? runProcess;
     this.findTools = options.nodeTools ?? (() => resolveNodeTools());
@@ -337,22 +341,30 @@ export class AppUpdateService {
     const stored = await this.loadStored();
     const repoPath = stored.repoPath ?? this.fallbackRepoPath;
     const inspected = await inspectRepo(repoPath);
+    const shortRunning = this.runningCommit ? this.runningCommit.slice(0, 7) : undefined;
     const base: AppUpdateView = {
       packaged: this.packaged,
       repoPath,
       defaultRepoPath: this.fallbackRepoPath,
       repoValid: !('error' in inspected),
       installPath: this.installPath,
+      ...(shortRunning ? { appCommit: shortRunning } : {}),
       ...(stored.lastUpdate ? { lastUpdate: stored.lastUpdate } : {}),
     };
     if ('error' in inspected) return { ...base, repoProblem: inspected.error };
     const branch = await this.gitOptional(inspected.repoPath, ['rev-parse', '--abbrev-ref', 'HEAD']);
     const head = await this.gitOptional(inspected.repoPath, ['rev-parse', '--short', 'HEAD']);
+    const fullHead = await this.gitOptional(inspected.repoPath, ['rev-parse', 'HEAD']);
+    const status = await this.gitOptional(inspected.repoPath, ['status', '--porcelain']);
+    const dirtyFiles = status ? status.split('\n').filter((line) => line.trim()).length : 0;
+    const appInfo = fullHead ? await this.inspectAppCommit(inspected.repoPath, fullHead) : {};
     return {
       ...base,
       repoPath: inspected.repoPath,
       ...(branch ? { branch } : {}),
       ...(head ? { head } : {}),
+      ...(status !== undefined ? { dirty: dirtyFiles > 0, dirtyFiles } : {}),
+      ...appInfo,
     };
   }
 
@@ -381,6 +393,7 @@ export class AppUpdateService {
       }
     }
     const head = (await this.git(repo, ['rev-parse', '--short', 'HEAD'])).trim();
+    const fullHead = (await this.git(repo, ['rev-parse', 'HEAD'])).trim();
     const { ahead, behind } = parseAheadBehind(
       await this.git(repo, ['rev-list', '--left-right', '--count', 'HEAD...@{u}']),
     );
@@ -390,6 +403,7 @@ export class AppUpdateService {
         : [];
     const status = await this.git(repo, ['status', '--porcelain']);
     const dirtyFiles = status.split('\n').filter((line) => line.trim()).length;
+    const appInfo = await this.inspectAppCommit(repo, fullHead, '@{u}');
     return {
       repoPath: repo,
       branch,
@@ -398,6 +412,7 @@ export class AppUpdateService {
       behind,
       ahead,
       commits,
+      ...appInfo,
       dirty: dirtyFiles > 0,
       dirtyFiles,
       checkedAt: this.now().toISOString(),
@@ -520,7 +535,7 @@ export class AppUpdateService {
             ? `拉取了 ${pulled} 个提交，本地 ${rebasedAhead} 个提交已变基`
             : pulled > 0
               ? `拉取了 ${pulled} 个提交`
-              : '已经是最新代码',
+              : '远端没有新提交',
       });
       const scripts = await packageScripts(path.join(repo, 'package.json'));
       if (!scripts.includes('desktop:build') || !scripts.includes('desktop:pack:app')) {
@@ -536,8 +551,27 @@ export class AppUpdateService {
         pulled > 0
           ? (await this.git(repo, ['diff', '--name-only', `${previousHead}..${fullCommit}`])).split('\n').filter(Boolean)
           : [];
+      // 如果当前运行的小黑落后于本地提交，也检查从运行版本到当前目标代码之间是否改过依赖文件。
+      let appDepsChanged = false;
+      if (!localDepsChanged && this.runningCommit) {
+        const resolvedRunning = await this.gitOptional(repo, ['rev-parse', '--verify', `${this.runningCommit}^{commit}`]);
+        if (resolvedRunning && resolvedRunning !== fullCommit) {
+          const appChanged = await this.gitOptional(repo, [
+            'diff',
+            '--name-only',
+            resolvedRunning,
+            fullCommit,
+            '--',
+            'package.json',
+            'package-lock.json',
+          ]);
+          appDepsChanged = Boolean(appChanged);
+        }
+      }
       const depsChanged =
-        localDepsChanged || changedFiles.some((file) => file === 'package.json' || file === 'package-lock.json');
+        localDepsChanged ||
+        appDepsChanged ||
+        changedFiles.some((file) => file === 'package.json' || file === 'package-lock.json');
       const hasModules = await stat(path.join(repo, 'node_modules')).then(
         (info) => info.isDirectory(),
         () => false,
@@ -708,6 +742,80 @@ export class AppUpdateService {
       // 下面统一给出更清楚的提示
     }
     throw new Error(`当前分支 ${branch} 没有关联远端分支，先在终端 git push -u 绑定一下`);
+  }
+
+  /**
+   * 对比当前运行的小黑版本（runningCommit）和本地 HEAD / upstream：
+   * 本地或远端领先小黑、或不在同一提交线上时，界面都应该明确提示可以更新。
+   */
+  private async inspectAppCommit(
+    repo: string,
+    fullHead: string,
+    upstreamRef?: string,
+  ): Promise<{
+    appCommit?: string;
+    appBehindLocal?: number;
+    appBehindUpstream?: number;
+    appDiverged?: boolean;
+    appCommits?: AppUpdateCommit[];
+  }> {
+    if (!this.runningCommit) return {};
+    const resolved = await this.gitOptional(repo, ['rev-parse', '--verify', `${this.runningCommit}^{commit}`]);
+    if (!resolved) {
+      return { appCommit: this.runningCommit.slice(0, 7) };
+    }
+    const appCommit = (await this.gitOptional(repo, ['rev-parse', '--short', resolved])) ?? resolved.slice(0, 7);
+    let appBehindLocal = 0;
+    let appDiverged = false;
+    let appCommits: AppUpdateCommit[] = [];
+    if (resolved !== fullHead) {
+      if (await this.isAncestor(repo, resolved, 'HEAD')) {
+        const count = await this.gitOptional(repo, ['rev-list', '--count', `${resolved}..HEAD`]);
+        appBehindLocal = Number.parseInt(count ?? '', 10) || 0;
+        if (appBehindLocal > 0) {
+          const logText = await this.gitOptional(repo, [
+            'log',
+            '--format=%h%x09%s',
+            '-n',
+            '20',
+            `${resolved}..HEAD`,
+          ]);
+          if (logText) appCommits = parseCommitLog(logText);
+        }
+      } else {
+        appDiverged = true;
+      }
+    }
+
+    let appBehindUpstream: number | undefined;
+    if (upstreamRef) {
+      const fullUpstream = await this.gitOptional(repo, ['rev-parse', upstreamRef]);
+      if (fullUpstream) {
+        if (resolved === fullUpstream) {
+          appBehindUpstream = 0;
+        } else if (await this.isAncestor(repo, resolved, upstreamRef)) {
+          const count = await this.gitOptional(repo, ['rev-list', '--count', `${resolved}..${upstreamRef}`]);
+          appBehindUpstream = Number.parseInt(count ?? '', 10) || 0;
+        }
+      }
+    }
+
+    return {
+      appCommit,
+      appBehindLocal,
+      ...(appBehindUpstream !== undefined ? { appBehindUpstream } : {}),
+      appDiverged,
+      ...(appCommits.length > 0 ? { appCommits } : {}),
+    };
+  }
+
+  private async isAncestor(repo: string, ancestor: string, descendant: string): Promise<boolean> {
+    try {
+      await this.git(repo, ['merge-base', '--is-ancestor', ancestor, descendant], 8000);
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   private async git(repo: string, args: string[], timeoutMs = 15_000): Promise<string> {

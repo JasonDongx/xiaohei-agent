@@ -1,7 +1,10 @@
-import { rm } from 'node:fs/promises';
+import { execFile } from 'node:child_process';
+import { rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { promisify } from 'node:util';
 import { build } from 'esbuild';
 
+const execFileAsync = promisify(execFile);
 const root = path.resolve(import.meta.dirname, '..');
 const outDir = path.join(root, 'dist', 'desktop');
 
@@ -43,3 +46,32 @@ for (const name of ['preload', 'selection-preload', 'capture-preload', 'pin-prel
 }
 
 console.log('桌面进程已构建');
+
+await writeBuildInfo();
+
+async function writeBuildInfo(): Promise<void> {
+  const builtAt = new Date().toISOString();
+  const git = async (args: string[]): Promise<string | undefined> => {
+    try {
+      const { stdout } = await execFileAsync('git', ['-C', root, ...args], {
+        timeout: 5000,
+        env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+      });
+      return stdout.trim() || undefined;
+    } catch {
+      return undefined;
+    }
+  };
+  const [commit, commitFull, status] = await Promise.all([
+    git(['rev-parse', '--short', 'HEAD']),
+    git(['rev-parse', 'HEAD']),
+    git(['status', '--porcelain']),
+  ]);
+  const info = {
+    builtAt,
+    ...(commit ? { commit } : {}),
+    ...(commitFull ? { commitFull } : {}),
+    ...(status !== undefined ? { dirty: status.length > 0 } : {}),
+  };
+  await writeFile(path.join(outDir, 'build-info.json'), `${JSON.stringify(info, null, 2)}\n`, 'utf8');
+}

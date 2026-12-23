@@ -68,6 +68,12 @@
   white-space: nowrap;
 }
 
+.app-update-commits .app-update-commits-title {
+  color: var(--ink-3);
+  font-size: 11px;
+  font-weight: 500;
+}
+
 .app-update-commits .app-update-more {
   color: var(--ink-3);
 }

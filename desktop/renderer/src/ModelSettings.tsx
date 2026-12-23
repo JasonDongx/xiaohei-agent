@@ -779,7 +779,7 @@ export function ModelSettings({ needsSetup, group, onGroupChange, appearance, on
                 <h2>关于</h2>
                 <p>小黑从本机仓库的代码构建而来。可以从这里拉最新代码、重新打包并安装，更新完应用会自己重启。</p>
               </header>
-              <UpdateSettings {...(buildInfo ? { buildInfo } : {})} />
+              <UpdateSettings active={group === 'about'} {...(buildInfo ? { buildInfo } : {})} />
             </section>
           </div>
         </div>

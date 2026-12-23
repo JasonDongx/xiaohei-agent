@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { appendFile, mkdir, stat } from 'node:fs/promises';
+import { appendFile, mkdir, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import tls from 'node:tls';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -219,9 +219,11 @@ void app
     nativeTheme.on('updated', syncWindowBackground);
     registerIpc();
     installPermissionGuards();
+    const runningCommit = await readBuiltCommit();
     appUpdate = new AppUpdateService({
       userDataDir: app.getPath('userData'),
       packaged: app.isPackaged,
+      ...(runningCommit ? { runningCommit } : {}),
       // 开发模式下仓库就是启动服务的当前目录；打包版用 ~/Code/testCode/xiaohei-agent2。
       ...(app.isPackaged ? {} : { defaultRepoPath: process.cwd() }),
     });
@@ -1645,4 +1647,17 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+/** 读构建时写入 dist/desktop/build-info.json 的提交号；老构建没有这文件就返回 undefined。 */
+async function readBuiltCommit(): Promise<string | undefined> {
+  try {
+    const parsed = JSON.parse(await readFile(path.join(distDir, 'build-info.json'), 'utf8')) as unknown;
+    if (!isRecord(parsed)) return undefined;
+    if (typeof parsed.commitFull === 'string' && parsed.commitFull.trim()) return parsed.commitFull.trim();
+    if (typeof parsed.commit === 'string' && parsed.commit.trim()) return parsed.commit.trim();
+  } catch {
+    // 没构建过或旧版打包没有 build-info.json
+  }
+  return undefined;
 }

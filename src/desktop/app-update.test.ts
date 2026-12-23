@@ -552,4 +552,94 @@ describe('AppUpdateService', () => {
       await cleanup(userData);
     }
   });
+
+  it('本地或 origin/main 领先当前运行版本时提示更新，并能检查跨运行版本的依赖变化', async () => {
+    const repos = await makeRepos();
+    const userData = await mkdtemp(path.join(tmpdir(), 'xiaohei-userdata-'));
+    const builtApp = await mkdtemp(path.join(tmpdir(), 'xiaohei-built-'));
+    try {
+      const runningCommit = (await git(repos.local, 'rev-parse', 'HEAD')).trim();
+      const npmCalls: string[][] = [];
+      const service = new AppUpdateService({
+        userDataDir: userData,
+        packaged: true,
+        defaultRepoPath: repos.local,
+        runningCommit,
+        run: fakeRunner(npmCalls, builtApp),
+        nodeTools: async () => FAKE_TOOLS,
+      });
+
+      await writeFile(
+        path.join(repos.local, 'package.json'),
+        `${JSON.stringify({ name: 'xiaohei-test', version: '0.0.3', scripts: { 'desktop:build': 'echo build', 'desktop:pack:app': 'echo pack' } })}\n`,
+      );
+      await git(repos.local, 'add', '.');
+      await git(repos.local, 'commit', '-m', '本地更新依赖并推送');
+      await git(repos.local, 'push', 'origin', 'main');
+
+      await writeFile(path.join(repos.local, 'wip.txt'), 'wip\n');
+      const view = await service.view();
+      assert.equal(view.appCommit, runningCommit.slice(0, 7));
+      assert.equal(view.appBehindLocal, 1);
+      assert.equal(view.appDiverged, false);
+      assert.equal(view.appCommits?.[0]?.subject, '本地更新依赖并推送');
+      assert.equal(view.dirty, true);
+      assert.equal(view.dirtyFiles, 1);
+
+      const checked = await service.check();
+      assert.equal(checked.behind, 0);
+      assert.equal(checked.ahead, 0);
+      assert.equal(checked.appCommit, runningCommit.slice(0, 7));
+      assert.equal(checked.appBehindLocal, 1);
+      assert.equal(checked.appBehindUpstream, 1);
+      assert.equal(checked.appDiverged, false);
+      assert.equal(checked.appCommits?.[0]?.subject, '本地更新依赖并推送');
+      assert.equal(checked.dirty, true);
+
+      const prepared = await service.prepare(() => undefined);
+      assert.equal(prepared.pulled, 0);
+      assert.deepEqual(npmCalls[0], ['install', '--no-audit', '--no-fund']);
+      assert.equal(await readFile(path.join(repos.local, 'wip.txt'), 'utf8'), 'wip\n');
+    } finally {
+      await cleanup(repos.root);
+      await cleanup(userData);
+      await cleanup(builtApp);
+    }
+  });
+
+  it('当前运行版本被 amend 改写或不在当前分支祖先链上时标记 appDiverged', async () => {
+    const repos = await makeRepos();
+    const userData = await mkdtemp(path.join(tmpdir(), 'xiaohei-userdata-'));
+    try {
+      await writeFile(path.join(repos.local, 'a.txt'), 'v1\n');
+      await git(repos.local, 'add', '.');
+      await git(repos.local, 'commit', '-m', '旧提交');
+      const runningCommit = (await git(repos.local, 'rev-parse', 'HEAD')).trim();
+
+      await writeFile(path.join(repos.local, 'a.txt'), 'v2\n');
+      await git(repos.local, 'add', '.');
+      await git(repos.local, 'commit', '--amend', '-m', '改写后的提交');
+
+      const service = new AppUpdateService({
+        userDataDir: userData,
+        packaged: true,
+        defaultRepoPath: repos.local,
+        runningCommit,
+        run: fakeRunner([], '/tmp/never'),
+        nodeTools: async () => FAKE_TOOLS,
+      });
+
+      const view = await service.view();
+      assert.equal(view.appCommit, runningCommit.slice(0, 7));
+      assert.equal(view.appDiverged, true);
+
+      const checked = await service.check();
+      assert.equal(checked.behind, 0);
+      assert.equal(checked.ahead, 1);
+      assert.equal(checked.appDiverged, true);
+    } finally {
+      await cleanup(repos.root);
+      await cleanup(userData);
+    }
+  });
 });
