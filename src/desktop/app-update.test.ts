@@ -9,6 +9,7 @@ import {
   AppUpdateService,
   candidateNodeBinDirs,
   compareNodeVersions,
+  detectGitProxy,
   nodeToolsEnv,
   parseAheadBehind,
   parseBuiltApp,
@@ -641,6 +642,32 @@ describe('AppUpdateService', () => {
       await cleanup(repos.root);
       await cleanup(userData);
     }
+  });
+});
+
+describe('detectGitProxy', () => {
+  it('跳过失效的环境变量代理，命中第一个可用通道', async () => {
+    const tried: string[] = [];
+    const run: RunCommand = async (_command, args) => {
+      tried.push(args[3]);
+      if (args[3] === 'http.proxy=http://127.0.0.1:9697') return { stdout: '', stderr: '' };
+      throw new Error('CONNECT tunnel failed, response 502');
+    };
+    const env = await detectGitProxy('D:/repo', run, { HTTPS_PROXY: 'http://127.0.0.1:4936' });
+    assert.equal(tried[0], 'http.proxy=http://127.0.0.1:4936');
+    assert.equal(tried[1], 'http.proxy=http://127.0.0.1:9697');
+    assert.equal(env.GIT_CONFIG_COUNT, '2');
+    assert.equal(env.GIT_CONFIG_VALUE_0, 'http://127.0.0.1:9697');
+    assert.equal(env.GIT_CONFIG_VALUE_1, 'http://127.0.0.1:9697');
+  });
+
+  it('全不通时以空代理覆盖环境变量，走直连', async () => {
+    const run: RunCommand = async () => {
+      throw new Error('timeout');
+    };
+    const env = await detectGitProxy('D:/repo', run, { HTTP_PROXY: 'http://127.0.0.1:4936' });
+    assert.equal(env.GIT_CONFIG_VALUE_0, '');
+    assert.equal(env.GIT_CONFIG_VALUE_1, '');
   });
 });
 

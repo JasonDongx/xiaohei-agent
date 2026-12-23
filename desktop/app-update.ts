@@ -25,6 +25,17 @@ export const BUNDLE_ID = 'local.xiaohei.desktop';
 /** 输出最多留这么多字符，超了只留尾部；报错时给用户看的也是这一段。 */
 const OUTPUT_LIMIT = 16_000;
 
+/** 本机代理端口经常变（端口实测顺序），都不通时退回直连。 */
+const COMMON_PROXIES = [
+  'http://127.0.0.1:9697',
+  'http://127.0.0.1:7897',
+  'http://127.0.0.1:4633',
+  'http://127.0.0.1:13878',
+  'http://127.0.0.1:7890',
+  'http://127.0.0.1:10809',
+];
+const PROBE_TIMEOUT_MS = 10_000;
+
 /** 要替换的安装位置：macOS 是 /Applications/小黑.app，Windows 是当前运行的 Xiaohei.exe 所在目录。 */
 export function defaultInstallPath(platform: NodeJS.Platform = process.platform): string {
   return platform === 'win32' ? path.dirname(process.execPath) : INSTALL_PATH;
@@ -324,6 +335,8 @@ export class AppUpdateService {
   private readonly now: () => Date;
   private preparing = false;
   private prepared: { builtApp: string; commit: string; repo: string } | undefined;
+  private networkEnv: Record<string, string> | undefined;
+  private networkPromise: Promise<Record<string, string>> | undefined;
 
   constructor(options: AppUpdateServiceOptions) {
     this.userDataDir = options.userDataDir;
@@ -381,6 +394,7 @@ export class AppUpdateService {
   /** 拉远处的最新提交，和本地比一比。只 fetch，不改工作区。 */
   async check(): Promise<AppUpdateCheck> {
     const { repo } = await this.repoOrThrow();
+    await this.ensureNetwork(repo);
     const branch = (await this.git(repo, ['rev-parse', '--abbrev-ref', 'HEAD'])).trim();
     if (!branch || branch === 'HEAD') throw new Error('仓库现在是游离 HEAD 状态，先切到一个分支再检查更新');
     const upstream = await this.upstreamOf(repo, branch);
@@ -435,6 +449,7 @@ export class AppUpdateService {
     };
     try {
       const { repo } = await this.repoOrThrow();
+      await this.ensureNetwork(repo);
       // npm run 会往上找最近一份 package.json，仓库不对的话连 pull 都不该动它。
       const scriptsBefore = await packageScripts(path.join(repo, 'package.json'));
       if (!scriptsBefore.includes('desktop:build')) {
@@ -818,9 +833,29 @@ export class AppUpdateService {
     }
   }
 
+  /** 联网前实测代理通道，结果通过 GIT_CONFIG_* 注入后续所有 git 命令。 */
+  private async ensureNetwork(repo: string): Promise<void> {
+    if (this.networkEnv) return;
+    if (!this.networkPromise) {
+      this.networkPromise = detectGitProxy(repo, this.run)
+        .then((env) => {
+          this.networkEnv = env;
+          return env;
+        })
+        .finally(() => {
+          this.networkPromise = undefined;
+        });
+    }
+    await this.networkPromise;
+  }
+
+  private gitEnv(): Record<string, string> {
+    return { ...definedEnv(), GIT_TERMINAL_PROMPT: '0', ...this.networkEnv };
+  }
+
   private async git(repo: string, args: string[], timeoutMs = 15_000): Promise<string> {
     const { stdout } = await this.run('git', ['-C', repo, ...args], {
-      env: { ...definedEnv(), GIT_TERMINAL_PROMPT: '0' },
+      env: this.gitEnv(),
       timeoutMs,
     });
     return stdout;
@@ -953,6 +988,48 @@ function definedEnv(env: NodeJS.ProcessEnv = process.env): Record<string, string
   return Object.fromEntries(
     Object.entries(env).filter((entry): entry is [string, string] => typeof entry[1] === 'string'),
   );
+}
+
+/** 实测代理通道：环境变量 → 常见端口 → 直连，返回注入 git 的 GIT_CONFIG_* 环境。 */
+export async function detectGitProxy(
+  repo: string,
+  run: RunCommand,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<Record<string, string>> {
+  const proxies = [
+    env.HTTPS_PROXY,
+    env.https_proxy,
+    env.HTTP_PROXY,
+    env.http_proxy,
+    ...COMMON_PROXIES,
+  ].filter((value): value is string => typeof value === 'string' && value.trim().length > 0);
+  const candidates = [...new Set(proxies.map((value) => value.trim()))];
+  candidates.push('');
+  const gitEnv = { ...definedEnv(env), GIT_TERMINAL_PROMPT: '0' };
+  for (const proxy of candidates) {
+    try {
+      await run(
+        'git',
+        ['-C', repo, '-c', `http.proxy=${proxy}`, '-c', `https.proxy=${proxy}`, 'ls-remote', 'origin'],
+        { env: gitEnv, timeoutMs: PROBE_TIMEOUT_MS },
+      );
+      return proxyEnv(proxy);
+    } catch {
+      // 这个通道不通，试下一个
+    }
+  }
+  return proxyEnv('');
+}
+
+/** 用 GIT_CONFIG_* 覆盖环境变量里的代理（空串代表强制直连）。 */
+function proxyEnv(proxy: string): Record<string, string> {
+  return {
+    GIT_CONFIG_COUNT: '2',
+    GIT_CONFIG_KEY_0: 'http.proxy',
+    GIT_CONFIG_VALUE_0: proxy,
+    GIT_CONFIG_KEY_1: 'https.proxy',
+    GIT_CONFIG_VALUE_1: proxy,
+  };
 }
 
 function tail(text: string, limit = OUTPUT_LIMIT): string {
