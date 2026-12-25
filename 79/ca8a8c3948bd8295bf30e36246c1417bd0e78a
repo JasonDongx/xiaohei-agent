@@ -1,0 +1,21 @@
+scripts/pack-win.ts
+  s_ba304c59dcfd85::t_fd5490ec93b30a 9,16,35
+scripts/pack-common.ts
+  s_ba304c59dcfd85::t_4c192a6ecef759 67-78
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.56-trip",
+  "base_commit_sha": "79ca8a8c3948bd8295bf30e36246c1417bd0e78a",
+  "prompts": {},
+  "sessions": {
+    "s_ba304c59dcfd85": {
+      "agent_id": {
+        "tool": "xiaohei",
+        "id": "01a2ac43-1dbe-7064-8a97-8b115cf5d132",
+        "model": "claude-deepseek-v4.1-flash"
+      },
+      "human_author": "JasonDongx <65858302+JasonDongx@users.noreply.github.com>"
+    }
+  }
+}

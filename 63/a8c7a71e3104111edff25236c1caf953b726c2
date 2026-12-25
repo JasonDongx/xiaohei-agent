@@ -1,0 +1,25 @@
+src/model-config.ts
+  s_579784010f32ae::t_3140c68df62e5b 58-72
+desktop/renderer/src/styles/selection-settings.css
+  s_579784010f32ae::t_ff162816df7049 265-270,358
+src/model-config.test.ts
+  s_579784010f32ae::t_1d5f4f9b601c03 4,129-149
+desktop/renderer/src/Composer.tsx
+  s_579784010f32ae::t_ad6ca7d98ee813 7,692-695,700-701
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.56-trip",
+  "base_commit_sha": "63a8c7a71e3104111edff25236c1caf953b726c2",
+  "prompts": {},
+  "sessions": {
+    "s_579784010f32ae": {
+      "agent_id": {
+        "tool": "xiaohei",
+        "id": "01a2abe1-a2c4-7064-8a97-8b09303818dc",
+        "model": "claude-kimi-k3.1-pro"
+      },
+      "human_author": "JasonDongx <65858302+JasonDongx@users.noreply.github.com>"
+    }
+  }
+}
