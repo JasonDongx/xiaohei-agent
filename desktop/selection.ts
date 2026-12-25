@@ -172,7 +172,7 @@ export function startSelectionAssistant(options: SelectionAssistantOptions): Sel
     if (interactive === true) {
       panel.setFocusable(true);
       panel.focus();
-    } else {
+    } else if (IS_MAC) {
       panel.setFocusable(false);
     }
   };
@@ -378,7 +378,9 @@ export function startSelectionAssistant(options: SelectionAssistantOptions): Sel
     anchor = next;
     lastSelectionText = text;
     lastSelectionAnchorKey = `${Math.round(next.x)},${Math.round(next.bottom)}`;
-    panel.setFocusable(false);
+    // Windows 上保持 focusable: true：WS_EX_NOACTIVATE 窗口的 WM_MOUSEACTIVATE 会返回
+    // MA_NOACTIVATEANDEAT 把真实鼠标点击吃掉（按钮点了没反应）；显示统一走 showInactive() 不抢焦点。
+    if (IS_MAC) panel.setFocusable(false);
     // 等渲染进程换成新的工具栏并回报尺寸再显示，避免闪一下上一次的卡片。
     pendingShow = true;
     clearTimeout(showTimer);
@@ -447,7 +449,7 @@ export function startSelectionAssistant(options: SelectionAssistantOptions): Sel
     revealedAt = 0;
     clearTimeout(showTimer);
     if (panel.isDestroyed() || !panel.isVisible()) return;
-    panel.setFocusable(false);
+    if (IS_MAC) panel.setFocusable(false);
     panel.hide();
     panel.webContents.send('selection:hidden');
   }
@@ -619,7 +621,9 @@ function createPanel(options: SelectionAssistantOptions): BrowserWindow {
     maximizable: false,
     fullscreenable: false,
     skipTaskbar: true,
-    focusable: false,
+    // Windows 必须可聚焦（配合 showInactive() 不主动抢焦点）：focusable: false 会带 WS_EX_NOACTIVATE，
+    // 导致真实点击被 WM_MOUSEACTIVATE -> MA_NOACTIVATEANDEAT 吞掉，按钮完全点不动。
+    focusable: IS_MAC ? false : true,
     alwaysOnTop: true,
     webPreferences: {
       preload: options.preload,
