@@ -574,7 +574,7 @@ async function createWindow(): Promise<void> {
     minHeight: 620,
     show: false,
     title: '小黑',
-    icon: applicationIcon(),
+    icon: windowIcon(),
     // macOS 留系统的红绿灯；Windows / Linux 整条顶栏自己画（右上角三个按钮在页面里），不要系统那一条。
     ...(process.platform === 'darwin'
       ? { titleBarStyle: 'hidden' as const, trafficLightPosition: trafficLightPosition(zoom) }
@@ -1644,6 +1644,16 @@ function delay(ms: number): Promise<void> {
 
 function applicationIcon(): string {
   return path.join(app.getAppPath(), 'public', 'logo-app.png');
+}
+
+/**
+ * 窗口图标。Windows 用构建时生成的多尺寸 .ico：直接把 1024 的 logo-app.png 传给 BrowserWindow，
+ * Electron 会造一个 1024×1024 的 HICON，任务栏认不了这么大的图标，会退回系统默认的白纸文档图标；
+ * 而且 logo-app.png 是给 macOS 留过边距的画布，放到 Windows 上也显小。
+ */
+function windowIcon(): string {
+  if (process.platform === 'win32') return path.join(app.getAppPath(), 'dist', 'desktop', 'xiaohei.ico');
+  return applicationIcon();
 }
 
 function definedEnvironment(environment: NodeJS.ProcessEnv): Record<string, string> {

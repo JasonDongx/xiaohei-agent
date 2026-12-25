@@ -284,7 +284,7 @@ export async function startDesktopServer(options: DesktopServerOptions): Promise
   };
   stateRef = state;
   const server = createServer((req, res) => {
-    void route(req, res, state).catch((error) => handleError(res, error));
+    void route(req, res, state).catch((error) => handleError(res, error, req.url));
   });
 
   // 上次退出时还在跑的任务：残留的运行标记转成会话上的中断提示，第一个 GET /api/sessions 就带得上。
@@ -1444,13 +1444,17 @@ function forwardEvent(event: AgentSessionEvent, emit: (event: HostEvent) => void
 
 /** 划词工具栏：一次性流式回答，不建会话。客户端断开就取消上游请求。 */
 async function streamQuick(req: IncomingMessage, res: ServerResponse, runs: Map<string, ActiveRun>): Promise<void> {
+  const startedAt = Date.now();
   const request = parseQuickRequest(await readJson(req));
   const runId = `quick-${randomUUID().replaceAll('-', '')}`;
+  const label = `${request.action} len=${request.text.length} run=${runId.slice(-6)}`;
+  console.log(`[quick] start ${label}`);
   const abort = new AbortController();
   runs.set(runId, { sessionId: runId, abort, startedAt: new Date().toISOString() });
   openEventStream(res);
 
   let responseFinished = false;
+  let errorSent = false;
   res.on('close', () => {
     if (!responseFinished) abort.abort();
   });
@@ -1459,8 +1463,11 @@ async function streamQuick(req: IncomingMessage, res: ServerResponse, runs: Map<
   try {
     await quickAnswer(request, send, abort.signal);
   } catch (error) {
+    errorSent = true;
+    console.error(`[quick] error ${label} ms=${Date.now() - startedAt} aborted=${abort.signal.aborted}: ${errorText(error)}`);
     if (!abort.signal.aborted) send({ type: 'error', error: errorText(error) });
   } finally {
+    if (!errorSent && abort.signal.aborted) console.log(`[quick] cancelled ${label} ms=${Date.now() - startedAt}`);
     responseFinished = true;
     runs.delete(runId);
     res.end();
@@ -1704,12 +1711,14 @@ function nullableStringField(body: Record<string, unknown>, name: string): strin
   return value;
 }
 
-function handleError(res: ServerResponse, error: unknown): void {
+function handleError(res: ServerResponse, error: unknown, url?: string): void {
   if (res.headersSent) {
+    if (url?.startsWith('/api/quick')) console.error(`[quick] http error after headers: ${errorText(error)}`);
     if (!res.writableEnded) res.end();
     return;
   }
   const status = error instanceof HttpError ? error.status : 500;
+  if (url?.startsWith('/api/quick')) console.error(`[quick] http ${status}: ${errorText(error)}`);
   sendJson(res, status, { error: errorText(error) });
 }
 

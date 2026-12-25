@@ -12,6 +12,7 @@ release/
 data/
 # 临时验证文件
 .tmp/
+.workbuddy/
 
 # 手机 App（android/）的构建产物和本机配置；签名密钥在仓库外（~/.config/xiaohei/）
 android/.gradle/

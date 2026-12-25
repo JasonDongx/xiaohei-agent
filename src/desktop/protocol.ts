@@ -1103,6 +1103,8 @@ export type QuickRequest = {
 };
 
 export type QuickEvent =
+  /** 模型开始思考（还没出正文），前端据此给出明确反馈。 */
+  | { type: 'thinking' }
   | { type: 'delta'; text: string }
   | {
       type: 'done';
@@ -1149,6 +1151,8 @@ export type SelectionBridge = {
   hide(): void;
   copy(text: string): void;
   openInMain(draft: string): void;
+  /** 前端关键动作/请求结果上报给主进程，写进 logs/selection.log。 */
+  log(message: string): void;
 };
 
 // ---- 截图 ----

@@ -3,6 +3,7 @@ import { rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { build } from 'esbuild';
+import { writeIcoFromPng } from './png-ico.ts';
 
 const execFileAsync = promisify(execFile);
 const root = path.resolve(import.meta.dirname, '..');
@@ -46,6 +47,10 @@ for (const name of ['preload', 'selection-preload', 'capture-preload', 'pin-prel
 }
 
 console.log('桌面进程已构建');
+
+// Windows 的图标：exe 资源和窗口/任务栏都用这张多尺寸 ico，跟着 dist 一起进安装包。
+// 源图用官网那份 256 的满版图标（logo-app.png 是 mac 的，四周留了透明边距，Windows 上会显小）。
+await writeIcoFromPng(path.join(root, 'public', 'site', 'icon.png'), path.join(outDir, 'xiaohei.ico'));
 
 await writeBuildInfo();
 

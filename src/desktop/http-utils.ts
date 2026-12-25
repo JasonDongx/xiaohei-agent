@@ -169,6 +169,8 @@ export function openEventStream(res: ServerResponse): void {
     connection: 'keep-alive',
     'x-accel-buffering': 'no',
   });
+  // 立即把响应头发给客户端：模型思考阶段还没有正文可写，不 flush 的话 fetch 会一直卡在等响应头。
+  res.flushHeaders();
 }
 
 /**

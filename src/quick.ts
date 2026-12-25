@@ -140,9 +140,14 @@ export async function quickAnswer(
     { maxTokens: QUICK_MAX_TOKENS, signal },
   );
 
+  let thinkingNotified = false;
   for await (const event of stream) {
-    if (event.type === 'thinking_start') {
+    if (event.type === 'thinking_start' || event.type === 'thinking_delta') {
       thinking = true;
+      if (!thinkingNotified) {
+        thinkingNotified = true;
+        onEvent({ type: 'thinking' });
+      }
     } else if (event.type === 'text_delta') {
       firstTokenMs ??= Date.now() - started;
       onEvent({ type: 'delta', text: event.delta });

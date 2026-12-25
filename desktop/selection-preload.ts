@@ -22,6 +22,7 @@ const bridge: SelectionBridge = {
   hide: () => ipcRenderer.send('selection:hide'),
   copy: (text) => ipcRenderer.send('selection:copy', text),
   openInMain: (draft) => ipcRenderer.send('selection:open-in-main', draft),
+  log: (message) => ipcRenderer.send('selection:log', message),
 };
 
 contextBridge.exposeInMainWorld('xiaoheiSelection', bridge);

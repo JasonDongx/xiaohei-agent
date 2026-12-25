@@ -2,7 +2,7 @@
 // 浮窗不抢焦点，只有用户要输入追问时才临时变成可聚焦。
 import { execFile } from 'node:child_process';
 import { readFileSync } from 'node:fs';
-import { writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import {
@@ -52,6 +52,8 @@ const DEFAULT_SETTINGS: SelectionSettings = {
 };
 const ACCESSIBILITY_SETTINGS_URL = 'x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility';
 const MAX_TEXT = 8000;
+/** 浮窗刚展开后忽略外部 mouse-down 的窗口期：选词拖拽起点的 mouse-down 可能经 TSFN 晚到，避免提前把浮窗收掉。 */
+const PANEL_SHOW_GRACE_MS = 400;
 const GAP = 6;
 /** 工具栏首次量出尺寸前用的估计值。 */
 const INITIAL_SIZE = { width: 160, height: 56 };
@@ -64,6 +66,27 @@ const TRUST_POLL_MS = 2000;
 const WINDOW_TITLE_TIMEOUT_MS = 1200;
 
 const run = promisify(execFile);
+
+let selectionLogDir: Promise<string> | undefined;
+let selectionLogQueue: Promise<unknown> = Promise.resolve();
+
+/**
+ * 划词链路日志落盘到 userData/logs/selection.log。
+ * 打包后的 Windows GUI 进程 console.log 看不到，主进程、浮窗渲染进程的关键节点都靠这份文件排查。
+ * 写不进去绝不影响划词本身。
+ */
+function logSelection(message: string): void {
+  if (!selectionLogDir) {
+    const dir = path.join(app.getPath('userData'), 'logs');
+    selectionLogDir = mkdir(dir, { recursive: true }).then(() => dir);
+  }
+  const line = `${new Date().toISOString()} ${message}\n`;
+  // 并发 appendFile 完成顺序不固定，串成队列保证日志按时间先后落盘。
+  selectionLogQueue = selectionLogQueue
+    .then(() => selectionLogDir)
+    .then((dir) => appendFile(path.join(dir as string, 'selection.log'), line, 'utf8'))
+    .catch(() => undefined);
+}
 
 type Anchor = { x: number; top: number; bottom: number };
 
@@ -125,6 +148,9 @@ export function startSelectionAssistant(options: SelectionAssistantOptions): Sel
   let anchor: Anchor | undefined;
   let size = { ...INITIAL_SIZE };
   let pendingShow = false;
+  let revealedAt = 0;
+  let lastSelectionText = '';
+  let lastSelectionAnchorKey = '';
   let sequence = 0;
 
   const fromPanel = (event: IpcMainEvent) => !panel.isDestroyed() && event.sender === panel.webContents;
@@ -151,15 +177,23 @@ export function startSelectionAssistant(options: SelectionAssistantOptions): Sel
     }
   };
   const onHide = (event: IpcMainEvent) => {
-    if (fromPanel(event)) hide();
+    if (!fromPanel(event)) return;
+    if (panel.isVisible()) logSelection('hide: renderer requested bridge.hide()');
+    hide();
   };
   const onCopy = (event: IpcMainEvent, text: unknown) => {
     if (fromPanel(event) && typeof text === 'string') clipboard.writeText(text);
   };
   const onOpenInMain = (event: IpcMainEvent, draft: unknown) => {
     if (!fromPanel(event) || typeof draft !== 'string') return;
+    logSelection('handoff to main window');
     hide();
     options.onHandoff(draft);
+  };
+  const onLog = (event: IpcMainEvent, message: unknown) => {
+    if (fromPanel(event) && typeof message === 'string' && message) {
+      logSelection(`ui: ${message.slice(0, 400)}`);
+    }
   };
 
   ipcMain.on('selection:resize', onResize);
@@ -167,6 +201,7 @@ export function startSelectionAssistant(options: SelectionAssistantOptions): Sel
   ipcMain.on('selection:hide', onHide);
   ipcMain.on('selection:copy', onCopy);
   ipcMain.on('selection:open-in-main', onOpenInMain);
+  ipcMain.on('selection:log', onLog);
 
   void apply();
 
@@ -237,7 +272,10 @@ export function startSelectionAssistant(options: SelectionAssistantOptions): Sel
         hook.on('text-selection', onSelection);
         hook.on('mouse-down', onMouseDown);
         hook.on('key-down', onKeyDown);
-        hook.on('error', (error) => console.error(`[selection] ${errorText(error)}`));
+        hook.on('error', (error) => {
+          console.error(`[selection] ${errorText(error)}`);
+          logSelection(`hook error: ${errorText(error)}`);
+        });
       }
       if (hook.start({ enableClipboard: settings.clipboardFallback })) setState('running');
       else setState('failed', 'selection-hook 启动失败');
@@ -258,7 +296,9 @@ export function startSelectionAssistant(options: SelectionAssistantOptions): Sel
     if (state === next && lastError === error) return;
     state = next;
     lastError = error;
-    console.log(`[selection] 状态：${next}${error ? `（${error}）` : ''}`);
+    const message = `状态：${next}${error ? `（${error}）` : ''}`;
+    console.log(`[selection] ${message}`);
+    logSelection(message);
     void getStatus().then(options.onStatus);
   }
 
@@ -307,9 +347,25 @@ export function startSelectionAssistant(options: SelectionAssistantOptions): Sel
     if (isOwnProgram(data.programName)) return;
     const next = anchorFor(data);
     if (panel.isVisible() && contains(panel.getBounds(), { x: next.x, y: next.bottom })) return;
+    // 在浮窗/卡片上双击或轻微拖动时，hook 会从底层前台窗口重读同一段选区再发一次 text-selection。
+    // 光标就在浮窗附近时不当作新划词处理，避免把已展开的卡片重置回工具栏、打断请求。
+    if (panel.isVisible()) {
+      const cursor = screen.getCursorScreenPoint();
+      const b = panel.getBounds();
+      const margin = 14;
+      if (cursor.x >= b.x - margin && cursor.x <= b.x + b.width + margin && cursor.y >= b.y - margin && cursor.y <= b.y + b.height + margin) {
+        logSelection(`text-selection ignored: cursor over panel cursor=${cursor.x},${cursor.y} bounds=${b.x},${b.y},${b.width}x${b.height}`);
+        return;
+      }
+      const anchorKey = `${Math.round(next.x)},${Math.round(next.bottom)}`;
+      if (text === lastSelectionText && anchorKey === lastSelectionAnchorKey && Date.now() - revealedAt < 1500) {
+        logSelection('text-selection ignored: duplicate selection shortly after show');
+        return;
+      }
+    }
 
-    console.log(
-      `[selection] ${data.programName} len=${text.length} method=${data.method} pos=${data.posLevel} anchor=${next.x},${next.top}-${next.bottom} cursor=${pointText(screen.getCursorScreenPoint())}`,
+    logSelection(
+      `text-selection ${data.programName} len=${text.length} method=${data.method} pos=${data.posLevel} anchor=${next.x},${next.top}-${next.bottom} cursor=${pointText(screen.getCursorScreenPoint())} panelVisible=${panel.isVisible()}`,
     );
 
     const id = ++sequence;
@@ -320,24 +376,45 @@ export function startSelectionAssistant(options: SelectionAssistantOptions): Sel
       hoverTranslate: settings.hoverTranslate,
     };
     anchor = next;
+    lastSelectionText = text;
+    lastSelectionAnchorKey = `${Math.round(next.x)},${Math.round(next.bottom)}`;
     panel.setFocusable(false);
     // 等渲染进程换成新的工具栏并回报尺寸再显示，避免闪一下上一次的卡片。
     pendingShow = true;
     clearTimeout(showTimer);
     showTimer = setTimeout(() => {
-      if (pendingShow) reveal();
+      if (pendingShow) {
+        logSelection(`reveal by ${SHOW_FALLBACK_MS}ms fallback (no resize yet)`);
+        reveal();
+      }
     }, SHOW_FALLBACK_MS);
     panel.webContents.send('selection:show', payload);
     // 窗口标题要起一个 osascript 进程，慢一点；拿到了再补发，不拖工具栏显示。
+    // Windows 取不到标题也立刻回空串，「解释」不用干等前端的超时兜底。
     void frontWindowTitle().then((windowTitle) => {
-      if (!windowTitle || id !== sequence || panel.isDestroyed()) return;
-      panel.webContents.send('selection:context', { id, windowTitle });
+      if (id !== sequence || panel.isDestroyed()) return;
+      if (windowTitle || IS_WINDOWS) panel.webContents.send('selection:context', { id, windowTitle });
     });
   }
 
   function onMouseDown(data: MouseEventData) {
     if (!panel.isVisible()) return;
-    if (contains(panel.getBounds(), toDip(data))) return;
+    const point = toDip(data);
+    const bounds = panel.getBounds();
+    if (contains(bounds, point)) {
+      logSelection(`panel mouse-down inside at ${Math.round(point.x)},${Math.round(point.y)} bounds=${bounds.x},${bounds.y},${bounds.width}x${bounds.height}`);
+      return;
+    }
+    const cursor = screen.getCursorScreenPoint();
+    if (Math.hypot(point.x - cursor.x, point.y - cursor.y) > 20) {
+      logSelection(`outside mouse-down ignored (stale event point) at ${Math.round(point.x)},${Math.round(point.y)} cursor=${Math.round(cursor.x)},${Math.round(cursor.y)} bounds=${bounds.x},${bounds.y},${bounds.width}x${bounds.height}`);
+      return;
+    }
+    if (Date.now() - revealedAt < PANEL_SHOW_GRACE_MS) {
+      logSelection(`outside mouse-down ignored (show grace) at ${Math.round(point.x)},${Math.round(point.y)} bounds=${bounds.x},${bounds.y},${bounds.width}x${bounds.height}`);
+      return;
+    }
+    logSelection(`hide: outside mouse-down at ${Math.round(point.x)},${Math.round(point.y)} cursor=${Math.round(cursor.x)},${Math.round(cursor.y)} bounds=${bounds.x},${bounds.y},${bounds.width}x${bounds.height}`);
     hide();
   }
 
@@ -355,6 +432,9 @@ export function startSelectionAssistant(options: SelectionAssistantOptions): Sel
     // Windows 上点浮窗不会把主窗口带出来，不用让位（藏起来反而让人找不到窗口）。
     if (IS_MAC && !panel.isVisible()) options.onPanelShow();
     panel.showInactive();
+    revealedAt = Date.now();
+    const bounds = panel.getBounds();
+    logSelection(`panel shown bounds=${bounds.x},${bounds.y},${bounds.width}x${bounds.height}`);
   }
 
   function place() {
@@ -364,6 +444,7 @@ export function startSelectionAssistant(options: SelectionAssistantOptions): Sel
 
   function hide() {
     pendingShow = false;
+    revealedAt = 0;
     clearTimeout(showTimer);
     if (panel.isDestroyed() || !panel.isVisible()) return;
     panel.setFocusable(false);
@@ -398,6 +479,7 @@ export function startSelectionAssistant(options: SelectionAssistantOptions): Sel
       ipcMain.off('selection:hide', onHide);
       ipcMain.off('selection:copy', onCopy);
       ipcMain.off('selection:open-in-main', onOpenInMain);
+      ipcMain.off('selection:log', onLog);
       try {
         hook?.stop();
         hook?.cleanup();
@@ -562,6 +644,12 @@ function createPanel(options: SelectionAssistantOptions): BrowserWindow {
     panel.setAlwaysOnTop(true, 'screen-saver');
   }
   panel.webContents.on('will-navigate', (event) => event.preventDefault());
+  panel.webContents.on('did-fail-load', (_event, code, description) => {
+    logSelection(`page did-fail-load code=${code} ${description}`);
+  });
+  panel.webContents.on('render-process-gone', (_event, details) => {
+    logSelection(`panel render-process-gone reason=${details.reason} exitCode=${details.exitCode}`);
+  });
   // 浮窗里回答的链接：浮窗放不下浏览器页，一律交给系统默认浏览器，只放行 http(s)。
   panel.webContents.setWindowOpenHandler(({ url: target }) => {
     if (isHttpUrl(target)) void shell.openExternal(target);
@@ -581,8 +669,12 @@ function createPanel(options: SelectionAssistantOptions): BrowserWindow {
       sameSite: 'strict',
     })
     .then(() => panel.loadURL(`${options.origin}/selection.html`))
+    .then(() => {
+      logSelection('panel page loaded');
+    })
     .catch((error: unknown) => {
       console.error(`[selection] 浮窗页面加载失败：${errorText(error)}`);
+      logSelection(`浮窗页面加载失败：${errorText(error)}`);
     });
   return panel;
 }

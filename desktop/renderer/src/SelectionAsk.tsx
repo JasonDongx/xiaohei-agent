@@ -186,7 +186,7 @@ export function SelectionAsk({ target, mode = 'ask', onClose, onHandoff }: Selec
       (event) => {
         if (event.type === 'delta') apply((answer) => ({ ...answer, text: answer.text + event.text }));
         else if (event.type === 'done') apply((answer) => ({ ...answer, state: 'done', meta: event }));
-        else apply((answer) => ({ ...answer, state: 'error', error: event.error }));
+        else if (event.type === 'error') apply((answer) => ({ ...answer, state: 'error', error: event.error }));
       },
       current.signal,
     )

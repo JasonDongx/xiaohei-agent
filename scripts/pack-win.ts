@@ -7,7 +7,6 @@ import { mkdir, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { packager } from '@electron/packager';
 import { APP_NAME, assertBuilt, electronVersion, ignoreFilter, releaseDir, root } from './pack-common.ts';
-import { writeIcoFromPng } from './png-ico.ts';
 
 // 默认打 x64（最常见的 Windows 机器）；npm run desktop:pack:win -- --arm64 或 arm64 的 Windows 上按 arm64 打。
 const arch = process.argv.includes('--arm64') || (process.platform === 'win32' && process.arch === 'arm64') ? 'arm64' : 'x64';
@@ -20,11 +19,9 @@ const outDir = path.join(outBase, `${APP_NAME}-win32-${arch}`);
 await rm(outDir, { recursive: true, force: true });
 
 const electron = await electronVersion();
-const icon = path.join(releaseDir, `${APP_NAME}.ico`);
-await mkdir(releaseDir, { recursive: true });
+// 构建时生成的多尺寸 ico，exe 和窗口图标共用一份。
+const icon = path.join(root, 'dist', 'desktop', 'xiaohei.ico');
 await mkdir(outBase, { recursive: true });
-// ICO 最大只能 256×256；public/logo-app.png 是 1024 的，用官网那份 256 的图标来转。
-await writeIcoFromPng(path.join(root, 'public', 'site', 'icon.png'), icon);
 
 const [appDir] = await packager({
   dir: root,

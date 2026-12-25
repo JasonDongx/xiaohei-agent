@@ -30,6 +30,8 @@ type Answer = {
   text: string;
   state: 'streaming' | 'done' | 'error';
   error?: string;
+  /** 模型正在思考（还没出正文），用来区分「没反应」和「在想」。 */
+  thinking?: boolean;
   meta?: DoneMeta;
 };
 
@@ -57,6 +59,7 @@ const bridge: SelectionBridge = window.xiaoheiSelection ?? {
   hide: () => undefined,
   copy: (text) => void navigator.clipboard?.writeText(text),
   openInMain: () => undefined,
+  log: () => undefined,
 };
 
 const emptyAnswer = (): Answer => ({ text: '', state: 'streaming' });
@@ -79,7 +82,7 @@ export function SelectionApp() {
 
   useEffect(() => {
     const offShow = bridge.onShow((payload) => {
-      abortAll();
+      abortAll(`new selection id=${payload.id} len=${payload.text.length}`);
       clearTimeout(hoverTimer.current);
       setSelection(payload);
       setStage('trigger');
@@ -97,7 +100,7 @@ export function SelectionApp() {
       if (titleWait.current?.id === context.id) titleWait.current.resolve(context.windowTitle);
     });
     const offHidden = bridge.onHidden(() => {
-      abortAll();
+      abortAll('panel hidden');
       clearTimeout(idleTimer.current);
     });
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
@@ -143,15 +146,23 @@ export function SelectionApp() {
     idleTimer.current = setTimeout(() => bridge.hide(), TOOLBAR_IDLE_MS);
   }
 
-  function abortAll() {
+  function abortAll(reason: string) {
+    if (controllers.current.size > 0) {
+      bridge.log(`abort ${controllers.current.size} request(s): ${reason}`);
+    }
     for (const controller of controllers.current.values()) controller.abort();
     controllers.current.clear();
   }
 
   function stream(key: string, request: QuickRequest, update: (fn: (answer: Answer) => Answer) => void) {
+    const startedAt = Date.now();
+    const label = `${request.action} len=${request.text.length}`;
+    bridge.log(`stream start ${label}`);
     controllers.current.get(key)?.abort();
     const controller = new AbortController();
     controllers.current.set(key, controller);
+    let firstEventLogged = false;
+    let settled = false;
     const apply = (fn: (answer: Answer) => Answer) => {
       if (!controller.signal.aborted) update(fn);
     };
@@ -159,26 +170,54 @@ export function SelectionApp() {
     void streamQuick(
       request,
       (event) => {
-        if (event.type === 'delta') apply((answer) => ({ ...answer, text: answer.text + event.text }));
-        else if (event.type === 'done') apply((answer) => ({ ...answer, state: 'done', meta: event }));
-        else apply((answer) => ({ ...answer, state: 'error', error: event.error }));
+        if (!firstEventLogged) {
+          firstEventLogged = true;
+          bridge.log(`stream first event ${label} type=${event.type} ms=${Date.now() - startedAt}`);
+        }
+        if (event.type === 'thinking') apply((answer) => ({ ...answer, thinking: true }));
+        else if (event.type === 'delta') apply((answer) => ({ ...answer, text: answer.text + event.text }));
+        else if (event.type === 'done') {
+          settled = true;
+          bridge.log(
+            `stream done ${label} total=${Date.now() - startedAt}ms firstToken=${event.firstTokenMs ?? '-'}ms thinking=${event.thinking} stop=${event.stopReason}`,
+          );
+          apply((answer) => ({ ...answer, state: 'done', meta: event }));
+        } else if (event.type === 'error') {
+          settled = true;
+          bridge.log(`stream error ${label} ms=${Date.now() - startedAt}: ${event.error}`);
+          apply((answer) => ({ ...answer, state: 'error', error: event.error }));
+        }
       },
       controller.signal,
     )
-      .catch((caught: unknown) => apply((answer) => ({ ...answer, state: 'error', error: errorText(caught) })))
+      .catch((caught: unknown) => {
+        settled = true;
+        bridge.log(`stream catch ${label} ms=${Date.now() - startedAt} aborted=${controller.signal.aborted}: ${errorText(caught)}`);
+        apply((answer) => ({ ...answer, state: 'error', error: errorText(caught) }));
+      })
       .finally(() => {
         // 流结束却没收到 done/error（比如连接中断），不要一直转圈。
-        apply((answer) => (answer.state === 'streaming' ? { ...answer, state: 'error', error: '连接中断，请重试' } : answer));
+        apply((answer) => {
+          if (answer.state !== 'streaming') return answer;
+          if (!settled) bridge.log(`stream ended without done/error ${label} ms=${Date.now() - startedAt}`);
+          return { ...answer, state: 'error', error: '连接中断，请重试' };
+        });
         if (controllers.current.get(key) === controller) controllers.current.delete(key);
       });
   }
 
   function runOneShot(kind: Tab, force = false) {
-    if (!selection) return;
+    if (!selection) {
+      bridge.log(`runOneShot ignored: no selection kind=${kind}`);
+      return;
+    }
     const picked = selection;
     setTab(kind);
     const existing = answers[kind];
-    if (existing && existing.state !== 'error' && !force) return;
+    if (existing && existing.state !== 'error' && !force) {
+      bridge.log(`runOneShot reuse existing tab=${kind} state=${existing.state} len=${existing.text.length}`);
+      return;
+    }
     setAnswers((prev) => ({ ...prev, [kind]: emptyAnswer() }));
     void send(kind);
 
@@ -189,7 +228,10 @@ export function SelectionApp() {
           ? picked.windowTitle ?? (wait?.id === picked.id ? await wait.promise : undefined)
           : undefined;
       // 等标题的时候换了新选词，旧请求就别发了。
-      if (titleWait.current && titleWait.current.id !== picked.id) return;
+      if (titleWait.current && titleWait.current.id !== picked.id) {
+        bridge.log(`send cancelled: titleWait id mismatch action=${action} picked=${picked.id} now=${titleWait.current.id}`);
+        return;
+      }
       stream(
         action,
         { action, text: picked.text, source: picked.source, ...(windowTitle ? { windowTitle } : {}) },
@@ -201,6 +243,7 @@ export function SelectionApp() {
   /** 工具栏上点了翻译或解释：展开成卡片并直接开始。 */
   function open(next: Tab) {
     if (!selection) return;
+    bridge.log(`click open ${next} selId=${selection.id} len=${selection.text.length} stage=${stage}`);
     clearTimeout(idleTimer.current);
     setStage('card');
     runOneShot(next);
@@ -259,6 +302,10 @@ export function SelectionApp() {
           className="sel-toolbar"
           role="toolbar"
           aria-label="小黑划词"
+          onPointerDown={(event) => {
+            const btn = (event.target as HTMLElement).closest('button');
+            bridge.log(`toolbar pointerdown target=${btn ? btn.title || btn.textContent?.trim() : 'non-button'}`);
+          }}
           onMouseEnter={() => clearTimeout(idleTimer.current)}
           onMouseLeave={() => {
             if (!copied) armIdle();
@@ -313,7 +360,10 @@ export function SelectionApp() {
                 role="tab"
                 aria-selected={tab === item.id}
                 className={tab === item.id ? 'is-active' : undefined}
-                onClick={() => runOneShot(item.id)}
+                onClick={() => {
+                  bridge.log(`click card tab ${item.id} selId=${selection.id}`);
+                  runOneShot(item.id);
+                }}
               >
                 <SelIcon name={item.id} />
                 {item.label}
@@ -362,9 +412,12 @@ function AnswerView({ answer, onRetry }: { answer: Answer; onRetry?: () => void 
   }
   if (!answer.text) {
     return (
-      <div className="sel-skeleton" aria-label="小黑正在想">
-        <i />
-        <i />
+      <div className="sel-loading" role="status" aria-label="小黑正在想">
+        <span className="sel-status">{answer.thinking ? '模型思考中…' : '正在请求…'}</span>
+        <div className="sel-skeleton" aria-hidden="true">
+          <i />
+          <i />
+        </div>
       </div>
     );
   }

@@ -56,7 +56,7 @@ export async function electronVersion(): Promise<string> {
 }
 
 export async function assertBuilt(): Promise<void> {
-  for (const file of ['dist/desktop/main.js', 'dist/desktop/host.js', 'dist/renderer/index.html']) {
+  for (const file of ['dist/desktop/main.js', 'dist/desktop/host.js', 'dist/desktop/xiaohei.ico', 'dist/renderer/index.html']) {
     try {
       await stat(path.join(root, file));
     } catch {

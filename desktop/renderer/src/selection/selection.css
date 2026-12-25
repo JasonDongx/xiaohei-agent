@@ -447,6 +447,13 @@ textarea:focus-visible {
   }
 }
 
+.sel-status {
+  display: block;
+  margin-bottom: 8px;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
 .sel-skeleton {
   display: grid;
   gap: 8px;
