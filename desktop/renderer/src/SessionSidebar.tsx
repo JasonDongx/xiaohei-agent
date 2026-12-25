@@ -514,6 +514,22 @@ export function SessionSidebar(props: SessionSidebarProps) {
                 if (event.key === 'Escape') closeSearch();
               }}
             />
+            {query ? (
+              <button
+                type="button"
+                className="session-search-clear"
+                title="清空搜索"
+                aria-label="清空搜索"
+                // 按下时别让输入框先失焦，清完还能接着打字。
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => {
+                  setQuery('');
+                  searchRef.current?.focus();
+                }}
+              >
+                <Icon name="close" />
+              </button>
+            ) : null}
           </label>
         </div>
       ) : null}

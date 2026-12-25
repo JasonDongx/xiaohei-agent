@@ -12,7 +12,7 @@ import { clipLongLines, decodeText, looksBinary, textStats, type TextEncoding } 
 import { basenameOf, type PathLead } from '../../../src/desktop/preview-paths.ts';
 import { SizeLru } from '../../../src/desktop/size-lru.ts';
 import { Icon } from './Icon.tsx';
-import { loadRawBytes, previewUrl, rawUrl } from './files-api.ts';
+import { createSitePreviewUrl, loadRawBytes, previewUrl, rawUrl } from './files-api.ts';
 import type { LineJump } from './CodeViewer.tsx';
 import { MarkdownViewer } from './MarkdownViewer.tsx';
 import { ThemeMenu } from './ThemeMenu.tsx';
@@ -77,6 +77,22 @@ type FileViewerProps = {
 export function FileViewer(props: FileViewerProps) {
   const { scope, path, jump, tick, initialScroll, onScroll, onOpenPath, onRevealDir } = props;
   const name = basenameOf(path);
+
+  /** 交给系统默认浏览器打开这个 HTML：用只读站点 URL，脚本/本地 fetch/PDF 都能正常跑。 */
+  async function openInComputerBrowser(): Promise<void> {
+    if (openSiteBusy) return;
+    setOpenSiteBusy(true);
+    setOpenSiteError(null);
+    try {
+      const url = await createSitePreviewUrl(scope, path);
+      if (window.xiaoheiDesktop) await window.xiaoheiDesktop.openExternalLink(url);
+      else window.open(url, '_blank', 'noopener');
+    } catch (error) {
+      setOpenSiteError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setOpenSiteBusy(false);
+    }
+  }
   const kind = classifyFile(name);
   const cacheKey = `${scope}\0${path}`;
   const [view, setView] = useState<ViewState>(() => {
@@ -88,6 +104,8 @@ export function FileViewer(props: FileViewerProps) {
   const [markdownMode, setMarkdownMode] = useState<'rendered' | 'source'>(jump ? 'source' : 'rendered');
   // HTML 默认先看网页效果；从对话里点行号来的才先看代码（行号只在源码里有）。
   const [htmlMode, setHtmlMode] = useState<'preview' | 'code'>(jump ? 'code' : 'preview');
+  const [openSiteBusy, setOpenSiteBusy] = useState(false);
+  const [openSiteError, setOpenSiteError] = useState<string | null>(null);
 
   // 已经开着的 Markdown / HTML 又从对话里点了某一行：行号只在源码里有。
   useEffect(() => {
@@ -171,6 +189,18 @@ export function FileViewer(props: FileViewerProps) {
             ]}
           />
         ) : null}
+        {kind === 'html' ? (
+          <button
+            type="button"
+            className="pv-icon"
+            disabled={openSiteBusy}
+            title={openSiteError ?? '用电脑浏览器打开：在非沙箱环境运行外链脚本、读取本地文件（适合你自己的项目站点）'}
+            aria-label="用电脑浏览器打开"
+            onClick={() => void openInComputerBrowser()}
+          >
+            <Icon name="external" />
+          </button>
+        ) : null}
         {showsSource ? <ThemeMenu value={props.codeTheme} onChange={props.onCodeTheme} /> : null}
         {showsSource ? (
           <button
@@ -191,6 +221,7 @@ export function FileViewer(props: FileViewerProps) {
         <p className="pv-note">文件有 {formatBytes(doc.size)}，这里只显示开头的 {formatBytes(TEXT_READ_LIMIT)}。</p>
       ) : null}
       {doc?.clipped ? <p className="pv-note">有超过 {LINE_CLIP.toLocaleString()} 字符的长行，每行只显示开头一段。</p> : null}
+      {openSiteError ? <p className="pv-note" role="alert">没能用电脑浏览器打开：{openSiteError}</p> : null}
 
       <div className="pv-viewer-body">
         {view.status === 'loading' ? <p className="pv-state">读取中…</p> : null}

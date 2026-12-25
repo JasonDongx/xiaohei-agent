@@ -9,7 +9,7 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 import { pipeline } from 'node:stream';
 import type { CatalogStore } from './catalog.ts';
-import { DIFF_LIMIT, TEXT_READ_LIMIT, classifyFile, htmlPreviewCsp, previewAssetMime, rawMime } from './file-kinds.ts';
+import { DIFF_LIMIT, TEXT_READ_LIMIT, classifyFile, htmlPreviewCsp, previewAssetMime, rawMime, siteFileMime } from './file-kinds.ts';
 import { decodeText } from './file-text.ts';
 import { LOCATE_LIMIT, etagOf, listDirectory, locatePaths, parseRange, statFile, statLocalFile, type RawFile } from './files.ts';
 import { blobStream, headEntry } from './git-blob.ts';
@@ -19,6 +19,7 @@ import { basenameOf } from './preview-paths.ts';
 import { rewritePreviewHtml } from './preview-html.ts';
 
 export const PREVIEW_ASSET_PREFIX = '/api/files/asset/';
+export const PREVIEW_SITE_PREFIX = '/api/files/site/';
 
 // 预览静态资源专用的令牌：Host 进程启动时随机生成，重启即换。
 // 跟会话 Cookie 分开：沙箱 iframe 里的 <img> 请求不带 SameSite=Strict Cookie，用这个令牌认子资源请求。
@@ -26,6 +27,13 @@ export const PREVIEW_ASSET_PREFIX = '/api/files/asset/';
 const PREVIEW_TOKEN = randomBytes(18).toString('hex');
 
 type Catalog = Pick<CatalogStore, 'getWorkspace'>;
+
+// 「用电脑浏览器打开」的只读站点令牌 → 允许访问的根目录。
+// 跟沙箱预览的 PREVIEW_TOKEN 分开：这里给系统浏览器用（非沙箱页面），令牌只授权它绑定的那一个根目录，
+// Host 重启全部失效，最多记住最近 32 个根目录（超出挤掉最久没用的）。
+const SITE_TOKEN_LIMIT = 32;
+const siteTokenRoots = new Map<string, string>();
+const siteRootTokens = new Map<string, string>();
 
 /** 处理 /api/files 开头的请求。home 是 ~ 展开成的目录，测试里换成临时目录。 */
 export async function routeFiles(
@@ -35,6 +43,17 @@ export async function routeFiles(
   catalog: Catalog,
   home: string = homedir(),
 ): Promise<void> {
+  // 注意：签发接口是 POST /api/files/site（不带尾斜杠），在 server.ts 里不匹配 PREVIEW_SITE_PREFIX，仍走会话 Cookie 鉴权。
+  if (url.pathname === '/api/files/site') {
+    if (req.method !== 'POST') throw new HttpError(405, '不支持这个请求方法');
+    await createPreviewSite(req, res, catalog);
+    return;
+  }
+  if (url.pathname.startsWith(PREVIEW_SITE_PREFIX)) {
+    if (req.method !== 'GET') throw new HttpError(405, '不支持这个请求方法');
+    await sendPreviewSite(req, res, url);
+    return;
+  }
   if (url.pathname.startsWith(PREVIEW_ASSET_PREFIX)) {
     if (req.method !== 'GET') throw new HttpError(405, '不支持这个请求方法');
     await sendPreviewAsset(req, res, url, catalog);
@@ -115,6 +134,7 @@ async function sendRaw(
   file: RawFile,
   name: string,
   mime: string = rawMime(name),
+  withSandboxCsp = true,
 ): Promise<void> {
   const etag = etagOf(file);
   const isPdf = mime === 'application/pdf';
@@ -122,6 +142,7 @@ async function sendRaw(
   // 这里不用 securityHeaders：它带的 CSP（object-src 'none'、frame-ancestors 'none'）会让 PDF 查看器放不进 iframe。
   // 预览的文件（仓库里的、仓库外的都一样）和应用同源，能被当页面执行的类型（HTML、XML）已经在 rawMime 里降成 octet-stream，
   // 剩下的 SVG 和预览资源都加 CSP sandbox，直接打开也跑不了脚本。PDF 不能加：sandbox 会禁掉查看器。
+  // withSandboxCsp=false 只给 /api/files/site/ 的静态子资源用（防 nosniff 已经保证不会以文档身份执行，系统浏览器非沙箱加载 JS/CSS 也不带 sandbox）。
   const headers: Record<string, string> = {
     'content-type': mime,
     'x-content-type-options': 'nosniff',
@@ -131,7 +152,7 @@ async function sendRaw(
     'x-file-size': String(file.size),
     etag,
   };
-  if (!isPdf) headers['content-security-policy'] = 'sandbox';
+  if (!isPdf && withSandboxCsp) headers['content-security-policy'] = 'sandbox';
   // PDF 查看器的标题取自这里；不给就显示 URL 的最后一段「raw」。
   else headers['content-disposition'] = inlineDisposition(name);
 
@@ -241,6 +262,102 @@ async function sendPreview(
   const body = Buffer.from(rewritten, 'utf8');
   res.writeHead(200, { ...headers, 'content-length': String(body.byteLength) });
   res.end(body);
+}
+
+/**
+ * POST /api/files/site（带会话 Cookie）：为「用电脑浏览器打开」签发一个只读站点 URL。
+ * 根目录规则：仓库内文件绑仓库根（支持 ../ 引用仓库内其它目录的资源），仓库外文件绑它所在目录。
+ * 返回给系统浏览器的地址形如 http://127.0.0.1:<port>/api/files/site/<令牌>/<相对路径>，免 Cookie、凭令牌访问。
+ */
+async function createPreviewSite(req: IncomingMessage, res: ServerResponse, catalog: Catalog): Promise<void> {
+  const body = await readJson(req, 64_000);
+  const rawPath = body.path;
+  if (typeof rawPath !== 'string' || !rawPath) throw new HttpError(400, '缺少文件路径');
+  if (classifyFile(basenameOf(rawPath)) !== 'html') throw new HttpError(400, '只能用 HTML 文件打开站点预览');
+
+  const workspaceId = typeof body.workspaceId === 'string' && body.workspaceId ? body.workspaceId : undefined;
+  let rootAbs: string;
+  let entryRelative: string;
+  if (workspaceId) {
+    const workspace = await catalog.getWorkspace(workspaceId);
+    if (!workspace) throw new HttpError(404, '仓库不存在');
+    const file = await statFile(workspace.path, rawPath);
+    rootAbs = await realpath(workspace.path);
+    entryRelative = path.relative(rootAbs, file.abs).split(path.sep).join('/');
+  } else {
+    const file = await statLocalFile(rawPath);
+    rootAbs = await realpath(path.dirname(file.abs));
+    entryRelative = path.basename(file.abs);
+  }
+
+  let token = siteRootTokens.get(rootAbs);
+  if (!token) {
+    token = randomBytes(24).toString('hex');
+    siteTokenRoots.set(token, rootAbs);
+    siteRootTokens.set(rootAbs, token);
+    while (siteRootTokens.size > SITE_TOKEN_LIMIT) {
+      const oldest = siteRootTokens.entries().next().value;
+      if (!oldest) break;
+      const [oldestRoot, oldestToken] = oldest;
+      siteRootTokens.delete(oldestRoot);
+      if (siteTokenRoots.get(oldestToken) === oldestRoot) siteTokenRoots.delete(oldestToken);
+    }
+  }
+  const encodedEntry = entryRelative.split('/').map(encodeURIComponent).join('/');
+  sendJson(res, 200, { url: `${previewOrigin(req)}${PREVIEW_SITE_PREFIX}${token}/${encodedEntry}` });
+}
+
+/**
+ * GET /api/files/site/<令牌>/<相对路径>：给系统默认浏览器用的只读静态站点路由（不带会话 Cookie，凭路径里的令牌）。
+ * 安全边界：令牌只绑定签发时的那一个根目录，statFile → resolveInside 拦 ..、绝对路径、空字符和跳出根目录的软链；
+ * 只吐 siteFileMime 白名单里的类型，HTML 带 frame-ancestors 'self' 且不加 sandbox，JS/CSS 等配 nosniff。
+ */
+async function sendPreviewSite(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
+  const rest = url.pathname.slice(PREVIEW_SITE_PREFIX.length);
+  const slash = rest.indexOf('/');
+  const token = slash < 0 ? rest : rest.slice(0, slash);
+  const encodedPath = slash < 0 ? '' : rest.slice(slash + 1);
+  const rootAbs = siteTokenRoots.get(token);
+  if (!rootAbs) throw new HttpError(401, '站点预览链接已失效，请回到小黑重新点「用电脑浏览器打开」');
+
+  const relative = decodeUrlPath(encodedPath);
+  if (!relative || relative.includes('\\')) throw new HttpError(400, '路径不对');
+  const name = basenameOf(relative);
+
+  // HTML：跟小黑内预览一样转成 UTF-8（GBK 中文页面不乱码），但不加沙箱 CSP（只在系统浏览器顶层打开）。
+  if (classifyFile(name) === 'html') {
+    const file = await statFile(rootAbs, relative);
+    const etag = etagOf(file);
+    const headers: Record<string, string> = {
+      'content-type': 'text/html; charset=utf-8',
+      'x-content-type-options': 'nosniff',
+      'referrer-policy': 'no-referrer',
+      'cache-control': 'no-cache',
+      'content-security-policy': "frame-ancestors 'self'",
+      'x-file-size': String(file.size),
+      etag,
+    };
+    if (req.headers['if-none-match'] === etag) {
+      res.writeHead(304, { etag, 'cache-control': 'no-cache' });
+      res.end();
+      return;
+    }
+    if (file.size > TEXT_READ_LIMIT) {
+      headers['content-type'] = 'text/html';
+      res.writeHead(200, { ...headers, 'content-length': String(file.size) });
+      pipeline(createReadStream(file.abs), res, () => undefined);
+      return;
+    }
+    const html = Buffer.from(decodeText(await readFile(file.abs)).text, 'utf8');
+    res.writeHead(200, { ...headers, 'content-length': String(html.byteLength) });
+    res.end(html);
+    return;
+  }
+
+  const mime = siteFileMime(name);
+  if (!mime) throw new HttpError(403, '站点预览只支持网页、脚本、样式、文档和静态资源类型');
+  // statFile → resolveInside：保证展开软链和 .. 之后仍然在令牌绑定的 rootAbs 目录内。
+  await sendRaw(req, res, await statFile(rootAbs, relative), name, mime, false);
 }
 
 /**

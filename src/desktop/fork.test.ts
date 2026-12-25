@@ -140,7 +140,7 @@ describe('forkSession', () => {
     schedule: { taskId: 'task-1', taskName: '每天巡检', plannedAt: '2026-01-02T00:00:00.000Z' },
   };
 
-  it('继承模型、仓库，标题按 (1) (2) (3) 往后编号，不带归档、置顶、中断和定时身份', () =>
+  it('继承模型、仓库，标题按 (1) (2) (3) 往前编号，不带归档、置顶、中断和定时身份', () =>
     withCatalog(async (catalog, workspaceId) => {
       const forked = await catalog.forkSession('session-target', { ...source, workspaceId }, {
         sessionId: source.id,
@@ -148,7 +148,7 @@ describe('forkSession', () => {
         title: source.title,
         at: '2026-01-03T00:00:00.000Z',
       });
-      assert.equal(forked.title, '改造埋点 (1)');
+      assert.equal(forked.title, '(1) 改造埋点');
       assert.equal(forked.titleSource, 'manual');
       assert.equal(forked.workspaceId, workspaceId);
       assert.equal(forked.modelId, source.modelId);
@@ -174,10 +174,10 @@ describe('forkSession', () => {
         title: source.title,
         at: '2026-01-03T00:00:00.000Z',
       });
-      assert.equal(second.title, '改造埋点 (2)');
+      assert.equal(second.title, '(2) 改造埋点');
     }));
 
-  it('从带编号的分叉再分叉，还落在同一个名字下，不叠成 x (1) (2)', () =>
+  it('从带编号的分叉再分叉，还落在同一个名字下，不叠成 (1) x (2)', () =>
     withCatalog(async (catalog, workspaceId) => {
       const first = await catalog.forkSession('session-target', { ...source, workspaceId }, {
         sessionId: source.id,
@@ -191,7 +191,20 @@ describe('forkSession', () => {
         title: first.title,
         at: '2026-01-03T00:00:00.000Z',
       });
-      assert.equal(again.title, '改造埋点 (2)');
+      assert.equal(again.title, '(2) 改造埋点');
+    }));
+
+  it('老数据里结尾编号的 x (1) 也认，新分叉接着往前提编号', () =>
+    withCatalog(async (catalog, workspaceId) => {
+      const legacy = await catalog.createSession(workspaceId);
+      await catalog.renameSession(legacy.id, '改造埋点 (1)');
+      const forked = await catalog.forkSession('session-target', { ...source, workspaceId }, {
+        sessionId: source.id,
+        entryId: 'u2',
+        title: source.title,
+        at: '2026-01-03T00:00:00.000Z',
+      });
+      assert.equal(forked.title, '(2) 改造埋点');
     }));
 
   it('源会话还没起名，就保持默认标题，留给模型照常起名', () =>

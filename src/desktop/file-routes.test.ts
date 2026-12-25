@@ -269,6 +269,87 @@ describe('HTML 预览的静态资源（/api/files/asset/...）', () => {
   });
 });
 
+describe('用电脑浏览器打开的站点预览（POST /api/files/site + GET /api/files/site/...）', () => {
+  before(async () => {
+    await writeFile(path.join(base, 'repo', 'site', 'notes.md'), '# 说明文档\n正文内容');
+    await writeFile(path.join(base, 'repo', 'site', 'data.yaml'), 'a: 1\n');
+    await writeFile(path.join(base, 'repo', 'site', 'secret.pem'), 'PRIVATE-KEY-DO-NOT-READ');
+    await writeFile(path.join(base, 'repo', 'site', '.env'), 'TOKEN=secret');
+  });
+
+  const issue = async (body: Record<string, unknown>) => {
+    const response = await fetch(`${origin}/api/files/site`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    return { status: response.status, body: (await response.json()) as { url?: string; error?: string } };
+  };
+
+  it('仓库内 HTML 签发后免 Cookie 打开，同根目录下的 md / yaml / mjs 也能读，文本一律 text/plain + nosniff', async () => {
+    const { status, body } = await issue({ workspaceId: 'w1', path: 'site/page.html' });
+    assert.equal(status, 200);
+    assert.match(body.url ?? '', new RegExp(`^${origin}/api/files/site/[0-9a-f]{48}/site/page\\.html$`));
+
+    const htmlRes = await fetch(body.url ?? '');
+    assert.equal(htmlRes.status, 200);
+    assert.equal(htmlRes.headers.get('content-type'), 'text/html; charset=utf-8');
+    assert.equal(htmlRes.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(htmlRes.headers.get('content-security-policy'), "frame-ancestors 'self'", '浏览器打开 HTML 不加 sandbox');
+    assert.equal(htmlRes.headers.get('access-control-allow-origin'), null, '同源 fetch 不需要跨源放行头');
+    assert.match(await htmlRes.text(), /style\.css/);
+
+    const prefix = (body.url ?? '').slice(0, (body.url ?? '').lastIndexOf('/site/page.html'));
+    const md = await fetch(`${prefix}/site/notes.md`);
+    assert.equal(md.status, 200);
+    assert.equal(md.headers.get('content-type'), 'text/plain; charset=utf-8');
+    assert.equal(md.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(md.headers.get('content-security-policy'), null, '子资源配 nosniff，不带 sandbox 也不带跨源头');
+    assert.equal(await md.text(), '# 说明文档\n正文内容');
+
+    assert.equal(await (await fetch(`${prefix}/site/data.yaml`)).text(), 'a: 1\n');
+  });
+
+  it('非白名单文件（.pem / .env）、跳出根目录的路径（..%2F）、软链越界和错令牌全部拒绝', async () => {
+    const { body } = await issue({ workspaceId: 'w1', path: 'site/page.html' });
+    const prefix = (body.url ?? '').slice(0, (body.url ?? '').lastIndexOf('/site/page.html'));
+
+    assert.equal((await fetch(`${prefix}/site/secret.pem`)).status, 403);
+    assert.equal((await fetch(`${prefix}/site/.env`)).status, 403);
+    assert.equal((await fetch(`${prefix}/site/..%2f..%2foutside.html`)).status, 400);
+    assert.equal((await fetch(`${prefix}/site/..%2f..%2fsecret.txt`)).status, 400, '.. 路径段直接被 400 拦下');
+
+    // 软链指向仓库根之外的普通文件（link.txt 指向 base/secret.txt，超出 token 绑定的仓库根）
+    const escaped = await fetch(`${prefix}/link.txt`);
+    assert.equal(escaped.status, 403);
+    assert.ok(!(await escaped.text()).includes('secret'));
+
+    assert.equal((await fetch(`${origin}/api/files/site/${'0'.repeat(48)}/site/page.html`)).status, 401);
+    assert.equal((await fetch(`${body.url}`, { method: 'POST' })).status, 405);
+  });
+
+  it('仓库外的 HTML 只授权它所在的目录，读不到上级目录文件', async () => {
+    await writeFile(path.join(home, 'note.md'), 'same-dir-note');
+    const { status, body } = await issue({ path: path.join(home, 'local.html') });
+    assert.equal(status, 200);
+    assert.match(body.url ?? '', /\/local\.html$/);
+
+    const res = await fetch(body.url ?? '');
+    assert.equal(res.status, 200);
+    assert.match(await res.text(), /<img src="pic\.png">/, '站点路由不改写 HTML 原文，图片原生加载走同目录');
+
+    const prefix = (body.url ?? '').slice(0, (body.url ?? '').lastIndexOf('/local.html'));
+    assert.equal(await (await fetch(`${prefix}/note.md`)).text(), 'same-dir-note');
+    assert.equal((await fetch(`${prefix}/..%2fsecret.txt`)).status, 400, '.. 跳不出 home');
+  });
+
+  it('非 HTML 文件签发 400；非 POST 方法 405', async () => {
+    assert.equal((await issue({ workspaceId: 'w1', path: 'hello.txt' })).status, 400);
+    assert.equal((await issue({ path: 'relative.html' })).status, 400, '不带仓库时只收绝对路径');
+    assert.equal((await fetch(`${origin}/api/files/site`)).status, 405);
+  });
+});
+
 describe('GET /api/files/list', () => {
   it('列根目录和子目录', async () => {
     const root = (await (await fetch(`${origin}/api/files/list?workspaceId=w1`)).json()) as {

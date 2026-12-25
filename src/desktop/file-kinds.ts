@@ -98,6 +98,28 @@ export function previewAssetMime(name: string): string | null {
 }
 
 /**
+ * 「用电脑浏览器打开」本地站点预览路由（/api/files/site/<token>/...）允许的 Content-Type（HTML 由路由单独处理）。
+ * 只放行静态网页需要的类型：JS 给 text/javascript（本来就是脚本文件），CSS/图片/字体/音视频按原类型，
+ * PDF 给 application/pdf；其余文本/代码/JSON 一律 text/plain（配 nosniff），绝不让浏览器当可执行脚本解析。
+ * 不认识的扩展名（如 .env、.pem、.sqlite）返回 null，路由直接拒绝。
+ */
+export function siteFileMime(name: string): string | null {
+  const ext = extensionOf(name);
+  if (ext === 'js' || ext === 'mjs') return 'text/javascript; charset=utf-8';
+  if (ext === 'pdf') return 'application/pdf';
+  if (SITE_PLAIN_TEXT_EXT.has(ext)) return 'text/plain; charset=utf-8';
+  return previewAssetMime(name);
+}
+
+const SITE_PLAIN_TEXT_EXT = new Set([
+  'md', 'markdown', 'mdown', 'mkd', 'txt', 'text', 'json', 'jsonc', 'log',
+  'yaml', 'yml', 'toml', 'ini', 'cfg', 'conf',
+  'py', 'pyi', 'sh', 'bash', 'zsh', 'fish', 'rb', 'go', 'rs', 'java', 'kt',
+  'c', 'h', 'cpp', 'cc', 'hpp', 'cs', 'swift', 'php', 'lua', 'sql',
+  'ts', 'tsx', 'vue', 'svelte', 'xml',
+]);
+
+/**
  * HTML 预览的 CSP。不给 allow-same-origin：文档落在不透明源里，脚本能跑、交互能做，
  * 但碰不到应用的接口、cookie、localStorage 和父窗口 DOM；也不给弹窗、跳顶层、表单提交。
  * 图片、外链 CSS、字体和音视频额外放行 origin（Host 自己的 http://127.0.0.1:端口 地址，

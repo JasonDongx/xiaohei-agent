@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { classifyFile, extensionOf, formatBytes, htmlPreviewCsp, previewAssetMime, rawMime } from './file-kinds.ts';
+import { classifyFile, extensionOf, formatBytes, htmlPreviewCsp, previewAssetMime, rawMime, siteFileMime } from './file-kinds.ts';
 
 describe('extensionOf', () => {
   it('取最后一个点后面的小写部分', () => {
@@ -55,6 +55,25 @@ describe('previewAssetMime', () => {
     assert.equal(previewAssetMime('a.mp3'), 'audio/mpeg');
     for (const name of ['a.html', 'a.js', 'a.mjs', 'data.json', 'a.txt', 'secret.pem', 'a.pdf', 'noext']) {
       assert.equal(previewAssetMime(name), null, name);
+    }
+  });
+});
+
+describe('siteFileMime', () => {
+  it('脚本、样式、图片、PDF 按对应类型返回，其余文本/JSON 一律 text/plain', () => {
+    assert.equal(siteFileMime('catalog.js'), 'text/javascript; charset=utf-8');
+    assert.equal(siteFileMime('check-html.mjs'), 'text/javascript; charset=utf-8');
+    assert.equal(siteFileMime('style.css'), 'text/css; charset=utf-8');
+    assert.equal(siteFileMime('a.png'), 'image/png');
+    assert.equal(siteFileMime('a.pdf'), 'application/pdf');
+    for (const name of ['SKILL.md', 'config.yaml', 'a.txt', 'data.json', 'script.py', 'run.sh']) {
+      assert.equal(siteFileMime(name), 'text/plain; charset=utf-8', name);
+    }
+  });
+
+  it('敏感与非白名单类型返回 null（HTML 由路由单独走编码转换分支）', () => {
+    for (const name of ['.env', 'secret.pem', 'data.sqlite', 'binary.zip', 'a.html', 'noext', 'id_rsa']) {
+      assert.equal(siteFileMime(name), null, name);
     }
   });
 });

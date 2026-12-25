@@ -36,6 +36,22 @@ export function previewUrl(scope: string, file: string, version = ''): string {
   return `/api/files/preview?${query(scope, file)}${version ? `&v=${encodeURIComponent(version)}` : ''}`;
 }
 
+/**
+ * 「用电脑浏览器打开」：向 Host 签一个只读站点地址（http://127.0.0.1:端口/...），交给系统默认浏览器打开。
+ * 系统浏览器非沙箱运行、没有会话 Cookie，所以能跑外链 JS、同源 fetch 本地 Markdown/脚本，完整看站点效果。
+ */
+export async function createSitePreviewUrl(scope: string, file: string): Promise<string> {
+  const body = scope ? { workspaceId: scope, path: file } : { path: `/${file}` };
+  const response = await fetch('/api/files/site', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+    cache: 'no-store',
+  });
+  if (!response.ok) throw new Error(await errorText(response));
+  return ((await response.json()) as { url: string }).url;
+}
+
 export type RawBytes =
   | { kind: 'bytes'; bytes: Uint8Array; size: number; truncated: boolean; etag: string }
   | { kind: 'unchanged' };

@@ -1,7 +1,7 @@
 // 各模型能选的思考档位：发不支持的档位会被上游 400，没有 off 的模型还要保证不会发 thinking: disabled。
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { CONTEXT_LIMIT_OPTIONS, DEFAULT_ENABLED_MODELS, capContextWindow, contextLimitForRef, contextLimitFromEnv, contextLimitFromTable, contextLimitLabel, defaultEffortFor, effortLevelsFor, isContextLimit, MAX_ENABLED_MODELS, normalizeModelRef, parseEnabledModels, parseModelRef, resolveEffort } from './model-config.ts';
+import { CONTEXT_LIMIT_OPTIONS, DEFAULT_ENABLED_MODELS, capContextWindow, contextLimitForRef, contextLimitFromEnv, contextLimitFromTable, contextLimitLabel, defaultEffortFor, effortLevelsFor, groupModelRefsByProvider, isContextLimit, MAX_ENABLED_MODELS, normalizeModelRef, parseEnabledModels, parseModelRef, resolveEffort } from './model-config.ts';
 
 const ADAPTIVE = ['off', 'low', 'medium', 'high', 'xhigh', 'max'];
 const GENERIC = ['off', 'low', 'medium', 'high'];
@@ -123,6 +123,30 @@ describe('resolveEffort', () => {
   it('qwen3 记成 high（它没有这档）时折回 xhigh', () => {
     assert.equal(resolveEffort('api/claude-qwen3.8-flash', 'high'), 'xhigh');
     assert.equal(resolveEffort('api/claude-qwen3.8-flash', 'medium'), 'medium');
+  });
+});
+
+describe('groupModelRefsByProvider', () => {
+  it('同一来源被隔开时仍只归成一组，保留来源和组内顺序', () => {
+    assert.deepEqual(
+      groupModelRefsByProvider([
+        'magpie/claude-deepseek-v4.1-flash',
+        'magpie/claude-gpt-6.2-sol',
+        'anthropic/claude-opus-5.5',
+        'magpie/claude-kimi-k3.1-pro',
+        'custom-1/gpt-6.2-sol',
+        'custom-2/gpt-6.2-sol',
+      ]),
+      [
+        {
+          provider: 'magpie',
+          refs: ['magpie/claude-deepseek-v4.1-flash', 'magpie/claude-gpt-6.2-sol', 'magpie/claude-kimi-k3.1-pro'],
+        },
+        { provider: 'anthropic', refs: ['anthropic/claude-opus-5.5'] },
+        { provider: 'custom-1', refs: ['custom-1/gpt-6.2-sol'] },
+        { provider: 'custom-2', refs: ['custom-2/gpt-6.2-sol'] },
+      ],
+    );
   });
 });
 

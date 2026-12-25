@@ -60,6 +60,44 @@ describe('HTML 预览鉴权边界（真 Host + 会话令牌）', () => {
     assert.ok(html.includes('/api/files/asset/'));
   });
 
+  it('用电脑浏览器打开的站点地址：签发接口必须带会话 Cookie，浏览器拿到链接后免 Cookie 读且拿不到别的接口', async () => {
+    const issueBody = JSON.stringify({ workspaceId, path: 'site/index.html' });
+    // 1) 外部网页或系统浏览器直接调签发接口 → 401（不带 Cookie 签不出链接）
+    assert.equal(
+      (await fetch(`${origin}/api/files/site`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: issueBody })).status,
+      401,
+      'POST 签发接口必须验会话 Cookie',
+    );
+    assert.equal((await fetch(`${origin}/api/files/site`)).status, 401, '尾斜杠边界：/api/files/site 不被 Cookie 豁免覆盖');
+
+    // 2) 宿主带 Cookie 签发成功
+    const issued = await fetch(`${origin}/api/files/site`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie: `xiaohei_session=${sessionToken}` },
+      body: issueBody,
+    });
+    assert.equal(issued.status, 200);
+    const { url } = (await issued.json()) as { url: string };
+    assert.ok(url.startsWith(`${origin}/api/files/site/`), url);
+
+    // 3) 系统浏览器（没有会话 Cookie）直接打开链接和同目录资源 → 200
+    const page = await fetch(url);
+    assert.equal(page.status, 200);
+    assert.equal(page.headers.get('access-control-allow-origin'), null);
+    assert.match(await page.text(), /logo\.png/);
+
+    const logoUrl = url.slice(0, url.lastIndexOf('/index.html')) + '/assets/logo.png';
+    const logo = await fetch(logoUrl);
+    assert.equal(logo.status, 200);
+    assert.equal(logo.headers.get('content-type'), 'image/png');
+    await logo.arrayBuffer();
+
+    // 4) 这个链接或路径变体拿去打小黑的其它接口一律 401
+    assert.equal((await fetch(`${origin}/api/meta`)).status, 401);
+    const assetPrefix = url.slice(url.indexOf('/api/files/site/'), url.lastIndexOf('/'));
+    assert.equal((await fetch(`${origin}/api/files/raw?workspaceId=${workspaceId}&path=site/index.html&v=${encodeURIComponent(assetPrefix)}`)).status, 401);
+  });
+
   it('沙箱 iframe 里的图片请求不带 Cookie 也能 200；但预览令牌不能当会话凭证去调别的接口', async () => {
     const previewUrl = `${origin}/api/files/preview?workspaceId=${encodeURIComponent(workspaceId)}&path=${encodeURIComponent('site/index.html')}`;
     const html = await (await fetch(previewUrl, { headers: { cookie: `xiaohei_session=${sessionToken}` } })).text();

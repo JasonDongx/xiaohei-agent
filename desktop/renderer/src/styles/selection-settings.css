@@ -262,6 +262,12 @@
   gap: 20px;
 }
 
+/* 右侧按钮不跟着左侧长说明一起被挤窄，避免文字折行溢出按钮高度。 */
+.settings-row-head > .settings-button,
+.settings-row-head > .permission-actions {
+  flex: none;
+}
+
 .settings-text {
   display: grid;
   min-width: 0;
@@ -349,6 +355,7 @@
   background: var(--accent);
   color: var(--accent-ink);
   font-size: 12px;
+  white-space: nowrap;
   cursor: pointer;
 }
 

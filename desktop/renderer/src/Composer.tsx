@@ -4,8 +4,8 @@ import {
   contextLimitLabel,
   effortLabel,
   effortLevelsFor,
+  groupModelRefsByProvider,
   modelOptionLabel,
-  parseModelRef,
   shortModelName,
   type EffortLevel,
 } from '../../../src/model-config.ts';
@@ -689,15 +689,16 @@ export function Composer(props: ComposerProps) {
               label="选择模型"
               title={props.modelId}
               value={props.modelId}
-              options={(props.models.includes(props.modelId) ? props.models : [props.modelId, ...props.models]).map((ref) => {
-                const provider = parseModelRef(ref)?.provider ?? 'magpie';
-                return {
+              options={groupModelRefsByProvider(
+                props.models.includes(props.modelId) ? props.models : [props.modelId, ...props.models],
+              ).flatMap(({ provider, refs }) =>
+                refs.map((ref) => ({
                   value: ref,
                   label: modelOptionLabel(ref, props.costRatios?.[ref]),
                   group: props.providerNames?.[provider] ?? provider,
                   title: ref,
-                };
-              })}
+                })),
+              )}
               disabled={props.running || locked}
               onChange={(ref) => props.onSelectModel?.(ref)}
             >

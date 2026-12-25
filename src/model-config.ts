@@ -55,6 +55,21 @@ export function normalizeModelRef(value: string): string {
   return parsed ? modelRef(parsed.provider, parsed.id) : '';
 }
 
+/**
+ * 模型菜单按来源归组：勾选列表可能把同一来源的模型隔开，不能只合并相邻的同名标题。
+ * 来源按第一次出现的顺序排，来源内保持勾选顺序；按 id 分组，同名自定义来源也不会混在一起。
+ */
+export function groupModelRefsByProvider(refs: readonly string[]): { provider: ProviderId; refs: string[] }[] {
+  const groups = new Map<ProviderId, string[]>();
+  for (const ref of refs) {
+    const provider = parseModelRef(ref)?.provider ?? 'magpie';
+    const group = groups.get(provider);
+    if (group) group.push(ref);
+    else groups.set(provider, [ref]);
+  }
+  return [...groups].map(([provider, groupedRefs]) => ({ provider, refs: groupedRefs }));
+}
+
 /** 输入框旁显示的短名：去掉来源和 claude- / claude-kr-claude- 前缀。 */
 export function shortModelName(ref: string): string {
   const parsed = parseModelRef(ref);

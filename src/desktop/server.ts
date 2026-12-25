@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import type { AgentSession, AgentSessionEvent, SessionManager, Skill } from '@earendil-works/pi-coding-agent';
 import type { ImageContent } from '@earendil-works/pi-ai';
 import { chatToolNames, listSkills, runChat, skillNames, TurnLimitError } from '../agent.ts';
-import { PREVIEW_ASSET_PREFIX, routeFiles } from './file-routes.ts';
+import { PREVIEW_ASSET_PREFIX, PREVIEW_SITE_PREFIX, routeFiles } from './file-routes.ts';
 import { McpAdmin } from './mcp-admin.ts';
 import { routeMcp } from './mcp-routes.ts';
 import { pipeStream, RunStream } from './run-stream.ts';
@@ -345,9 +345,15 @@ async function route(req: IncomingMessage, res: ServerResponse, state: ServerSta
   if (!hasSafeHost(req)) throw new HttpError(403, '拒绝未知来源');
 
   const url = new URL(req.url ?? '/', 'http://127.0.0.1');
-  // 预览 HTML 里的图片/CSS 等子资源来自无同源沙箱 iframe，不会带 SameSite=Strict 的会话 Cookie：
-  // 这个子路径放行 Cookie 检查，改由 routeFiles 校验独立的预览令牌且只吐白名单静态类型；其它接口照常要 Cookie。
-  if (!url.pathname.startsWith(PREVIEW_ASSET_PREFIX) && !isAuthorized(req, state.options.token)) {
+  // 本机口免 Cookie 的两类子路径：
+  // 1) /api/files/asset/：沙箱 iframe 里的图片/CSS 子资源（SameSite=Strict Cookie 带不上），走独立预览令牌；
+  // 2) /api/files/site/（注意带尾斜杠）：交给系统浏览器打开的站点页面，浏览器没有会话 Cookie，凭绑定根目录的令牌读取。
+  // 签发站点地址的 POST /api/files/site 不带尾斜杠，不在这里豁免，仍然要会话 Cookie；手机远程口也不走这里。
+  if (
+    !url.pathname.startsWith(PREVIEW_ASSET_PREFIX) &&
+    !url.pathname.startsWith(PREVIEW_SITE_PREFIX) &&
+    !isAuthorized(req, state.options.token)
+  ) {
     throw new HttpError(401, '桌面连接已失效，请重启应用');
   }
   if (url.pathname.startsWith('/api/')) {

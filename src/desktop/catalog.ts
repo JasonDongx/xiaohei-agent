@@ -101,7 +101,7 @@ export class CatalogStore {
   }
 
   /**
-   * 分叉出来的会话：标题按 (1) (2) (3) 往后编号，模型和绑的仓库沿用源会话，
+   * 分叉出来的会话：标题按 (1) (2) (3) 往前编号，模型和绑的仓库沿用源会话，
    * 其他状态（归档、置顶、运行、中断、定时身份）都不带。
    * 源会话绑的仓库已经被删了就当自由对话，不然点开会报「仓库不存在」。
    */
@@ -452,26 +452,39 @@ function parseCatalog(text: string): CatalogData {
   return { version: 1, workspaces: value.workspaces, sessions, running };
 }
 
-/** 标题结尾的分叉编号：(1) (2) …… 反复分叉叠成 `x (1) (2)` 的也一起剥掉。 */
+/** 标题开头的分叉编号：`(1) x`。 */
+const FORK_PREFIX = /^\((\d+)\)\s*/;
+/** 老数据留在标题结尾的分叉编号：`x (1)`，反复分叉叠成 `x (1) (2)` 的也一起剥掉。 */
 const FORK_SUFFIX = /( \(\d+\))+$/;
 
+/** 拆出标题的正文和分叉编号：前缀优先，没有前缀再看结尾的老格式。 */
+function splitForkTitle(title: string): { base: string; index: number } {
+  const trimmed = title.trim();
+  const prefix = trimmed.match(FORK_PREFIX);
+  const rest = prefix ? trimmed.slice(prefix[0].length) : trimmed;
+  const suffix = rest.match(FORK_SUFFIX);
+  const base = rest.slice(0, rest.length - (suffix?.[0].length ?? 0)).trim() || rest.trim() || trimmed;
+  const suffixLast = suffix?.[0].match(/\((\d+)\)$/);
+  const index = prefix ? Number(prefix[1]) : suffixLast ? Number(suffixLast[1]) : 0;
+  return { base, index };
+}
+
 /**
- * 分叉出来的标题：源标题后面按顺序挂 (1) (2) (3)，同一份对话反复分叉也排得下去。
- * 编号从现有标题里最大的往后接，顺带避开用户自己起的同名标题；源标题自己带编号时先剥掉再算，
- * 不会叠成「x (1) (2)」。默认的「新会话」不编号，交给 forkSession 那边决定。
+ * 分叉出来的标题：编号放最前面挂 (1) (2) (3)，侧栏截断时也看得见是第几个分叉，同一份对话反复分叉也排得下去。
+ * 编号从现有标题里最大的往后接（老数据的 `x (1)` 结尾格式也认），顺带避开用户自己起的同名标题；
+ * 源标题自己带编号时先剥掉再算，不会叠成「(1) x (2)」。默认的「新会话」不编号，交给 forkSession 那边决定。
  */
 function forkTitle(sourceTitle: string, sessions: readonly SessionView[]): string {
-  const source = sourceTitle.trim();
-  const base = source.replace(FORK_SUFFIX, '').trim() || source;
+  const own = splitForkTitle(sourceTitle);
+  const base = own.base || sourceTitle.trim();
   if (!base) return '新会话';
-  let next = 1;
+  let next = Math.max(1, own.index + 1);
   for (const session of sessions) {
-    const title = session.title.trim();
-    if (title.replace(FORK_SUFFIX, '').trim() !== base) continue;
-    const match = title.match(/\((\d+)\)$/);
-    next = Math.max(next, (match ? Number(match[1]) : 0) + 1);
+    const info = splitForkTitle(session.title);
+    if (info.base !== base) continue;
+    next = Math.max(next, info.index + 1);
   }
-  return `${base} (${next})`;
+  return `(${next}) ${base}`;
 }
 
 function compactTitle(text: string): string {
