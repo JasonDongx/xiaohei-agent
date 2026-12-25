@@ -1,9 +1,10 @@
 import { execFile } from 'node:child_process';
-import { rm, writeFile } from 'node:fs/promises';
+import { readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { build } from 'esbuild';
 import { writeIcoFromPng } from './png-ico.ts';
+import { automaticVersion } from '../src/desktop/app-version.ts';
 
 const execFileAsync = promisify(execFile);
 const root = path.resolve(import.meta.dirname, '..');
@@ -67,13 +68,21 @@ async function writeBuildInfo(): Promise<void> {
       return undefined;
     }
   };
-  const [commit, commitFull, status] = await Promise.all([
+  const [commit, commitFull, status, commitCountText] = await Promise.all([
     git(['rev-parse', '--short', 'HEAD']),
     git(['rev-parse', 'HEAD']),
     git(['status', '--porcelain']),
+    git(['rev-list', '--count', 'HEAD']),
   ]);
+  const pkg = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8')) as { version?: string };
+  const baseVersion = pkg.version?.trim() || '0.0.0';
+  const parsedCount = Number.parseInt(commitCountText ?? '', 10);
+  const commitCount = Number.isInteger(parsedCount) && parsedCount >= 0 ? parsedCount : undefined;
   const info = {
     builtAt,
+    version: automaticVersion(baseVersion, commitCount),
+    baseVersion,
+    ...(commitCount !== undefined ? { commitCount } : {}),
     ...(commit ? { commit } : {}),
     ...(commitFull ? { commitFull } : {}),
     ...(status !== undefined ? { dirty: status.length > 0 } : {}),

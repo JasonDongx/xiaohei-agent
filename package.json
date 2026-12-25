@@ -1,6 +1,6 @@
 {
   "name": "my-agent",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "private": true,
   "description": "小黑：基于 pi 的个人 agent 桌面客户端",
   "type": "module",

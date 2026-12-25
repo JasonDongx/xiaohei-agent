@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type {
   AppearancePrefs,
+  AppUpdateCheck,
   ModelSettingsPatch,
   ModelSettingsView,
   ProviderCatalogView,
@@ -68,6 +69,10 @@ type ModelSettingsProps = {
   onOpenArchived(id: string): void;
   /** 删除归档的会话。 */
   onDeleteArchived(id: string): void;
+  /** 左下角「更新并重启」的请求序号；UpdateSettings 收到新序号会自动开始。 */
+  appUpdateRequest?: number;
+  /** 本地或远端更新检查完成，同步给侧栏提示。 */
+  onAppUpdateCheck?: (check: AppUpdateCheck) => void;
   /** Host 的构建时刻和启动时刻，页尾用来判断跑的是不是最新构建。 */
   buildInfo?: { builtAt: string; startedAt: string };
 };
@@ -93,7 +98,7 @@ const SAVED_NOTICE = '已自动保存，下一次提问开始生效';
 /** 供应商卡片默认最多展示两行（3 列 × 2 个）。 */
 const MAX_VISIBLE_PROVIDERS = 6;
 
-export function ModelSettings({ needsSetup, group, onGroupChange, appearance, onAppearance, onSaved, archivedSessions, workspaces, onRestoreArchived, onOpenArchived, onDeleteArchived, buildInfo }: ModelSettingsProps) {
+export function ModelSettings({ needsSetup, group, onGroupChange, appearance, onAppearance, onSaved, archivedSessions, workspaces, onRestoreArchived, onOpenArchived, onDeleteArchived, appUpdateRequest, onAppUpdateCheck, buildInfo }: ModelSettingsProps) {
   const bridge = window.xiaoheiDesktop;
   const [view, setView] = useState<ModelSettingsView | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -779,7 +784,12 @@ export function ModelSettings({ needsSetup, group, onGroupChange, appearance, on
                 <h2>关于</h2>
                 <p>小黑从本机仓库的代码构建而来。可以从这里拉最新代码、重新打包并安装，更新完应用会自己重启。</p>
               </header>
-              <UpdateSettings active={group === 'about'} {...(buildInfo ? { buildInfo } : {})} />
+              <UpdateSettings
+                active={group === 'about'}
+                autoStart={appUpdateRequest}
+                onCheck={onAppUpdateCheck}
+                {...(buildInfo ? { buildInfo } : {})}
+              />
             </section>
           </div>
         </div>

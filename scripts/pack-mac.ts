@@ -7,7 +7,7 @@ import { mkdir, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { packager } from '@electron/packager';
-import { APP_NAME, assertBuilt, electronVersion as readElectronVersion, ignoreFilter, releaseDir, root } from './pack-common.ts';
+import { APP_NAME, assertBuilt, builtVersion, electronVersion as readElectronVersion, ignoreFilter, releaseDir, root } from './pack-common.ts';
 
 const exec = promisify(execFile);
 /** 只打包，不安装到 /Applications：应用内更新（desktop/app-update.ts）靠这个拿产物。 */
@@ -19,6 +19,7 @@ const SIGNING_NAME = 'Xiaohei Local Signing';
 
 if (process.platform !== 'darwin') throw new Error('只支持在 macOS 上打包');
 await assertBuilt();
+const appVersion = await builtVersion();
 
 const electronVersion = await readElectronVersion();
 const icon = await makeIcns(path.join(root, 'public', 'logo-app.png'));
@@ -33,6 +34,7 @@ const [appDir] = await packager({
   platform: 'darwin',
   arch: process.arch === 'arm64' ? 'arm64' : 'x64',
   electronVersion,
+  ...(appVersion ? { appVersion } : {}),
   icon,
   overwrite: true,
   // 不打 asar：Agent Host（UtilityProcess）直接从磁盘读页面文件和原生模块，少一层不确定性。

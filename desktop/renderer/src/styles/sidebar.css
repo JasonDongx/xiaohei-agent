@@ -529,14 +529,50 @@
 .no-results {
   margin: 14px 10px;
 }
-/* 底部：品牌 + 浏览器 / 记忆 / 定时 / 设置。 */
+/* 底部：更新入口（有才显示）+ 品牌 + 浏览器 / 记忆 / 定时 / 设置。 */
+.sidebar-bottom {
+  flex: none;
+  border-top: 1px solid var(--line);
+}
+.sidebar-update {
+  display: flex;
+  width: calc(100% - 20px);
+  min-height: 34px;
+  align-items: center;
+  gap: 7px;
+  margin: 10px 10px 0;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 9px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  cursor: pointer;
+  font-size: 12px;
+  text-align: left;
+}
+.sidebar-update:hover {
+  background: color-mix(in srgb, var(--accent-soft) 78%, var(--accent));
+}
+.sidebar-update .icon {
+  width: 15px;
+  height: 15px;
+  flex: none;
+}
+.sidebar-update strong {
+  font-weight: 600;
+  white-space: nowrap;
+}
+.sidebar-update span {
+  margin-left: auto;
+  color: var(--ink-2);
+  font-size: 10px;
+  white-space: nowrap;
+}
 .sidebar-footer {
   display: flex;
-  flex: none;
   align-items: center;
   gap: 2px;
   padding: 8px 10px 12px 18px;
-  border-top: 1px solid var(--line);
 }
 /* 左下角按钮上的小数字（记忆页里等着决定的提议）。 */
 .sidebar-badged {

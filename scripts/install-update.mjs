@@ -4,7 +4,7 @@
 // 由主进程以 detached 方式启动，所以不依赖 electron，只用 Node 标准库。
 // 用法：
 //   node scripts/install-update.mjs --new-app <path> --install-app <path> --pid <pid>
-//     --state-file <app-update.json> --log <app-update.log> --commit <sha> [--no-open]
+//     --state-file <app-update.json> --log <app-update.log> --commit <sha> [--version <x.y.z>] [--no-open]
 // 先在终端里跑 npm run desktop:pack 做的也是同一件事，只是那里在打包脚本里同步安装。
 import { execFile, spawn } from 'node:child_process';
 import { appendFile, cp, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
@@ -104,6 +104,7 @@ async function main() {
   const stateFile = args.stateFile;
   const logFile = args.log;
   const commit = args.commit;
+  const version = typeof args.version === 'string' && args.version.trim() ? args.version.trim() : undefined;
   const log = async (line) => {
     try {
       await mkdir(path.dirname(logFile), { recursive: true });
@@ -148,7 +149,12 @@ async function main() {
 
     const installed = await stat(installPath).catch(() => undefined);
     if (!installed?.isDirectory()) throw new Error(`复制后找不到 ${installPath}`);
-    await updateState(stateFile, { status: 'installed', commit, at: new Date().toISOString() });
+    await updateState(stateFile, {
+      status: 'installed',
+      commit,
+      ...(version ? { version } : {}),
+      at: new Date().toISOString(),
+    });
 
     if (args.open) {
       if (IS_WINDOWS) {
@@ -164,7 +170,13 @@ async function main() {
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     await log(`更新失败：${message}`);
-    await updateState(stateFile, { status: 'failed', message, commit, at: new Date().toISOString() }).catch(
+    await updateState(stateFile, {
+      status: 'failed',
+      message,
+      commit,
+      ...(version ? { version } : {}),
+      at: new Date().toISOString(),
+    }).catch(
       () => undefined,
     );
     process.exitCode = 1;

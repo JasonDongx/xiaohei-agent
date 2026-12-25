@@ -7,6 +7,7 @@ import { access, appendFile, mkdir, readFile, rename, stat, writeFile } from 'no
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import { automaticVersion } from '../src/desktop/app-version.ts';
 import type {
   AppUpdateCheck,
   AppUpdateCommit,
@@ -297,10 +298,18 @@ export function parseBuiltApp(output: string): string | undefined {
   return undefined;
 }
 
+type StoredRemoteCheck = {
+  repoPath: string;
+  upstream: string;
+  at: string;
+};
+
 type StoredAppUpdate = {
   version: 1;
   repoPath?: string;
   lastUpdate?: AppUpdateLastResult;
+  /** 最后一次成功 fetch 的仓库、上游和时间；按自然日限制自动检查，手动检查不受限。 */
+  lastRemoteCheck?: StoredRemoteCheck;
 };
 
 export type AppUpdateServiceOptions = {
@@ -314,6 +323,10 @@ export type AppUpdateServiceOptions = {
   installPath?: string;
   /** 当前正在运行的小黑构建时对应的提交号（短号或完整 sha），用来判断本地/远端是否领先运行版本。 */
   runningCommit?: string;
+  /** 当前运行构建的自动版本号（build-info.json 里的快照）。 */
+  runningVersion?: string;
+  /** 当前运行构建是否带未提交改动。 */
+  runningDirty?: boolean;
   /** 当前进程 pid，安装脚本等它退出再替换。 */
   pid?: number;
   /** 跑外部命令，测试时可以换成假的。 */
@@ -329,14 +342,20 @@ export class AppUpdateService {
   private readonly fallbackRepoPath: string;
   readonly installPath: string;
   private readonly runningCommit: string | undefined;
+  private readonly runningVersion: string | undefined;
+  private readonly runningDirty: boolean | undefined;
   private readonly pid: number;
   private readonly run: RunCommand;
   private readonly findTools: () => Promise<NodeTools>;
   private readonly now: () => Date;
   private preparing = false;
-  private prepared: { builtApp: string; commit: string; repo: string } | undefined;
+  private prepared: { builtApp: string; commit: string; repo: string; version?: string } | undefined;
   private networkEnv: Record<string, string> | undefined;
   private networkPromise: Promise<Record<string, string>> | undefined;
+  /** 同一个仓库的并发 fetch 共用一次，避免启动检查和手动检查撞在一起。 */
+  private remoteFetch: { key: string; promise: Promise<StoredRemoteCheck> } | undefined;
+  /** StrictMode 或窗口重建同时发起每日检查时，共用同一轮（包括最前面的本地 git 读取）。 */
+  private dailyCheck: Promise<AppUpdateCheck> | undefined;
 
   constructor(options: AppUpdateServiceOptions) {
     this.userDataDir = options.userDataDir;
@@ -344,6 +363,8 @@ export class AppUpdateService {
     this.fallbackRepoPath = options.defaultRepoPath ?? defaultRepoPath();
     this.installPath = options.installPath ?? defaultInstallPath();
     this.runningCommit = options.runningCommit?.trim() || undefined;
+    this.runningVersion = options.runningVersion?.trim() || undefined;
+    this.runningDirty = options.runningDirty;
     this.pid = options.pid ?? process.pid;
     this.run = options.run ?? runProcess;
     this.findTools = options.nodeTools ?? (() => resolveNodeTools());
@@ -362,6 +383,8 @@ export class AppUpdateService {
       repoValid: !('error' in inspected),
       installPath: this.installPath,
       ...(shortRunning ? { appCommit: shortRunning } : {}),
+      ...(this.runningVersion ? { appVersion: this.runningVersion } : {}),
+      ...(this.runningDirty !== undefined ? { appDirty: this.runningDirty } : {}),
       ...(stored.lastUpdate ? { lastUpdate: stored.lastUpdate } : {}),
     };
     if ('error' in inspected) return { ...base, repoProblem: inspected.error };
@@ -387,25 +410,50 @@ export class AppUpdateService {
     const inspected = await inspectRepo(trimmed);
     if ('error' in inspected) throw new Error(inspected.error);
     const stored = await this.loadStored();
-    await this.saveStored({ ...stored, repoPath: inspected.repoPath });
+    await this.saveStored({
+      ...stored,
+      repoPath: inspected.repoPath,
+      ...(stored.lastRemoteCheck?.repoPath === inspected.repoPath ? {} : { lastRemoteCheck: undefined }),
+    });
     return await this.view();
   }
 
-  /** 拉远处的最新提交，和本地比一比。只 fetch，不改工作区。 */
-  async check(): Promise<AppUpdateCheck> {
-    const { repo } = await this.repoOrThrow();
-    await this.ensureNetwork(repo);
+  /** 设置页进入时只重算本地与已有远端引用，不访问网络。 */
+  async checkLocal(): Promise<AppUpdateCheck> {
+    return await this.check({ remote: 'never' });
+  }
+
+  /** 每个自然日最多自动 fetch 一次；是否拉过看持久化的成功时间，重启不重复。 */
+  async checkDaily(): Promise<AppUpdateCheck> {
+    if (this.dailyCheck) return await this.dailyCheck;
+    const promise = this.check({ remote: 'daily' });
+    this.dailyCheck = promise;
+    try {
+      return await promise;
+    } finally {
+      if (this.dailyCheck === promise) this.dailyCheck = undefined;
+    }
+  }
+
+  /**
+   * 比对本地、已有远端引用和当前运行版本。默认强制 fetch（手动「检查更新」）；
+   * daily 只在今天还没成功拉过时联网，never 完全只读本地。
+   */
+  async check(options: { remote?: 'always' | 'daily' | 'never' } = {}): Promise<AppUpdateCheck> {
+    const remoteMode = options.remote ?? 'always';
+    const { repo, stored } = await this.repoOrThrow();
     const branch = (await this.git(repo, ['rev-parse', '--abbrev-ref', 'HEAD'])).trim();
     if (!branch || branch === 'HEAD') throw new Error('仓库现在是游离 HEAD 状态，先切到一个分支再检查更新');
     const upstream = await this.upstreamOf(repo, branch);
     const remote = upstream.split('/')[0];
-    if (remote) {
-      try {
-        await this.git(repo, ['fetch', '--prune', remote], 60_000);
-      } catch (error) {
-        throw new Error(`连不上远端仓库：${errorText(error)}`);
-      }
-    }
+    let remoteCheck =
+      stored.lastRemoteCheck?.repoPath === repo && stored.lastRemoteCheck.upstream === upstream
+        ? stored.lastRemoteCheck
+        : undefined;
+    const shouldFetch =
+      remoteMode === 'always' ||
+      (remoteMode === 'daily' && (!remoteCheck || localDay(new Date(remoteCheck.at)) !== localDay(this.now())));
+    if (remote && shouldFetch) remoteCheck = await this.fetchRemote(repo, upstream, remote);
     const head = (await this.git(repo, ['rev-parse', '--short', 'HEAD'])).trim();
     const fullHead = (await this.git(repo, ['rev-parse', 'HEAD'])).trim();
     const { ahead, behind } = parseAheadBehind(
@@ -418,6 +466,7 @@ export class AppUpdateService {
     const status = await this.git(repo, ['status', '--porcelain']);
     const dirtyFiles = status.split('\n').filter((line) => line.trim()).length;
     const appInfo = await this.inspectAppCommit(repo, fullHead, '@{u}');
+    const targetVersion = await this.targetVersion(repo, upstream, ahead, behind);
     return {
       repoPath: repo,
       branch,
@@ -427,10 +476,60 @@ export class AppUpdateService {
       ahead,
       commits,
       ...appInfo,
+      ...(targetVersion ? { targetVersion } : {}),
       dirty: dirtyFiles > 0,
       dirtyFiles,
       checkedAt: this.now().toISOString(),
+      ...(remoteCheck ? { remoteCheckedAt: remoteCheck.at } : {}),
     };
+  }
+
+  /** 按这次检查的目标估算自动版本：落后远端时按变基后的提交数，否则按本地 HEAD。 */
+  private async targetVersion(
+    repo: string,
+    upstream: string,
+    ahead: number,
+    behind: number,
+  ): Promise<string | undefined> {
+    const localBase = await packageVersion(path.join(repo, 'package.json'));
+    if (behind <= 0) {
+      const count = parseCommitCount(await this.gitOptional(repo, ['rev-list', '--count', 'HEAD']));
+      return localBase && count !== undefined ? automaticVersion(localBase, count) : undefined;
+    }
+    const upstreamText = await this.gitOptional(repo, ['show', `${upstream}:package.json`]);
+    const upstreamBase = parsePackageVersion(upstreamText) ?? localBase;
+    const upstreamCount = parseCommitCount(await this.gitOptional(repo, ['rev-list', '--count', upstream]));
+    return upstreamBase && upstreamCount !== undefined
+      ? automaticVersion(upstreamBase, upstreamCount + ahead)
+      : undefined;
+  }
+
+  /** 成功 fetch 后才记时间；写记录失败不影响这次展示，但下次启动还会补查。 */
+  private async fetchRemote(repo: string, upstream: string, remote: string): Promise<StoredRemoteCheck> {
+    const key = `${repo}\0${upstream}`;
+    if (this.remoteFetch?.key === key) return await this.remoteFetch.promise;
+    const promise = (async (): Promise<StoredRemoteCheck> => {
+      await this.ensureNetwork(repo);
+      try {
+        await this.git(repo, ['fetch', '--prune', remote], 60_000);
+      } catch (error) {
+        throw new Error(`连不上远端仓库：${errorText(error)}`);
+      }
+      const checked = { repoPath: repo, upstream, at: this.now().toISOString() };
+      try {
+        const stored = await this.loadStored();
+        await this.saveStored({ ...stored, lastRemoteCheck: checked });
+      } catch (error) {
+        await this.log(`记录远端检查时间失败：${errorText(error)}`);
+      }
+      return checked;
+    })();
+    this.remoteFetch = { key, promise };
+    try {
+      return await promise;
+    } finally {
+      if (this.remoteFetch?.promise === promise) this.remoteFetch = undefined;
+    }
   }
 
   /** 拉最新代码、构建、打包；不安装。安装交给 install()，由独立进程在应用退出后完成。 */
@@ -647,8 +746,12 @@ export class AppUpdateService {
       report({ phase: 'pack', state: 'done', detail: path.basename(builtApp) });
 
       const commit = fullCommit.slice(0, 7);
-      this.prepared = { builtApp, commit, repo };
-      return { commit, pulled, builtApp };
+      const versionBase = await packageVersion(path.join(repo, 'package.json'));
+      const versionCount = parseCommitCount(await this.gitOptional(repo, ['rev-list', '--count', 'HEAD']));
+      const version =
+        versionBase && versionCount !== undefined ? automaticVersion(versionBase, versionCount) : undefined;
+      this.prepared = { builtApp, commit, repo, ...(version ? { version } : {}) };
+      return { commit, pulled, builtApp, ...(version ? { version } : {}) };
     } catch (error) {
       await this.recordFailure(errorText(error));
       throw error;
@@ -682,6 +785,7 @@ export class AppUpdateService {
         this.logFile(),
         '--commit',
         prepared.commit,
+        ...(prepared.version ? ['--version', prepared.version] : []),
       ],
       { cwd: prepared.repo, env: nodeToolsEnv(tools), detached: true, stdio: 'ignore', windowsHide: true },
     );
@@ -773,11 +877,17 @@ export class AppUpdateService {
     appBehindUpstream?: number;
     appDiverged?: boolean;
     appCommits?: AppUpdateCommit[];
+    appVersion?: string;
+    appDirty?: boolean;
   }> {
-    if (!this.runningCommit) return {};
+    const runningMeta = {
+      ...(this.runningVersion ? { appVersion: this.runningVersion } : {}),
+      ...(this.runningDirty !== undefined ? { appDirty: this.runningDirty } : {}),
+    };
+    if (!this.runningCommit) return runningMeta;
     const resolved = await this.gitOptional(repo, ['rev-parse', '--verify', `${this.runningCommit}^{commit}`]);
     if (!resolved) {
-      return { appCommit: this.runningCommit.slice(0, 7) };
+      return { ...runningMeta, appCommit: this.runningCommit.slice(0, 7) };
     }
     const appCommit = (await this.gitOptional(repo, ['rev-parse', '--short', resolved])) ?? resolved.slice(0, 7);
     let appBehindLocal = 0;
@@ -816,6 +926,7 @@ export class AppUpdateService {
     }
 
     return {
+      ...runningMeta,
       appCommit,
       appBehindLocal,
       ...(appBehindUpstream !== undefined ? { appBehindUpstream } : {}),
@@ -898,6 +1009,24 @@ export class AppUpdateService {
         const record = parsed as Record<string, unknown>;
         const stored: StoredAppUpdate = { version: 1 };
         if (typeof record.repoPath === 'string' && record.repoPath.trim()) stored.repoPath = record.repoPath.trim();
+        const remote = record.lastRemoteCheck;
+        if (remote && typeof remote === 'object' && !Array.isArray(remote)) {
+          const item = remote as Record<string, unknown>;
+          if (
+            typeof item.repoPath === 'string' &&
+            item.repoPath.trim() &&
+            typeof item.upstream === 'string' &&
+            item.upstream.trim() &&
+            typeof item.at === 'string' &&
+            !Number.isNaN(Date.parse(item.at))
+          ) {
+            stored.lastRemoteCheck = {
+              repoPath: item.repoPath.trim(),
+              upstream: item.upstream.trim(),
+              at: item.at,
+            };
+          }
+        }
         const last = record.lastUpdate;
         if (last && typeof last === 'object' && !Array.isArray(last)) {
           const item = last as Record<string, unknown>;
@@ -906,6 +1035,7 @@ export class AppUpdateService {
               status: item.status,
               at: item.at,
               ...(typeof item.commit === 'string' ? { commit: item.commit } : {}),
+              ...(typeof item.version === 'string' && item.version.trim() ? { version: item.version.trim() } : {}),
               ...(typeof item.message === 'string' ? { message: item.message } : {}),
             };
           }
@@ -945,6 +1075,32 @@ export class AppUpdateService {
 
 type RepoInspection = { repoPath: string } | { error: string };
 
+async function packageVersion(file: string): Promise<string | undefined> {
+  try {
+    return parsePackageVersion(await readFile(file, 'utf8'));
+  } catch {
+    return undefined;
+  }
+}
+
+function parsePackageVersion(text: string | undefined): string | undefined {
+  if (!text) return undefined;
+  try {
+    const parsed = JSON.parse(text) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return undefined;
+    const version = (parsed as Record<string, unknown>).version;
+    return typeof version === 'string' && version.trim() ? version.trim() : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function parseCommitCount(text: string | undefined): number | undefined {
+  if (!text) return undefined;
+  const value = Number.parseInt(text.trim(), 10);
+  return Number.isInteger(value) && value >= 0 ? value : undefined;
+}
+
 /** package.json 里 scripts 的名字；读不到、不是对象就当空。 */
 async function packageScripts(file: string): Promise<string[]> {
   try {
@@ -982,6 +1138,13 @@ function expandHome(input: string): string {
   if (trimmed === '~') return os.homedir();
   if (trimmed.startsWith('~/')) return path.join(os.homedir(), trimmed.slice(2));
   return trimmed;
+}
+
+/** 用本机时区的自然日判断每日检查，避免 UTC 在午夜前后把两天算反。 */
+function localDay(date: Date): string {
+  if (Number.isNaN(date.getTime())) return '';
+  const pad = (value: number) => String(value).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
 
 function definedEnv(env: NodeJS.ProcessEnv = process.env): Record<string, string> {

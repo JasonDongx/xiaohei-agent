@@ -64,3 +64,15 @@ export async function assertBuilt(): Promise<void> {
     }
   }
 }
+
+/** 构建脚本已经自动算好 0.1.<提交数>，写进应用包元数据，app.getVersion() 和访达里看到的都是它。 */
+export async function builtVersion(): Promise<string | undefined> {
+  try {
+    const parsed = JSON.parse(await readFile(path.join(root, 'dist', 'desktop', 'build-info.json'), 'utf8')) as {
+      version?: unknown;
+    };
+    return typeof parsed.version === 'string' && parsed.version.trim() ? parsed.version.trim() : undefined;
+  } catch {
+    return undefined;
+  }
+}

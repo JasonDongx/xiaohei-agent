@@ -48,7 +48,7 @@ async function makeRepos(): Promise<{ root: string; remote: string; seed: string
   await writeFile(path.join(seed, '.gitignore'), 'node_modules/\ndist/\nrelease/\n');
   await writeFile(
     path.join(seed, 'package.json'),
-    `${JSON.stringify({ name: 'xiaohei-test', version: '0.0.0', scripts: { 'desktop:build': 'echo build', 'desktop:pack:app': 'echo pack' } })}\n`,
+    `${JSON.stringify({ name: 'xiaohei-test', version: '0.1.0', scripts: { 'desktop:build': 'echo build', 'desktop:pack:app': 'echo pack' } })}\n`,
   );
   await mkdir(path.join(seed, 'scripts'));
   await writeFile(path.join(seed, 'scripts', 'install-update.mjs'), '// test\n');
@@ -184,6 +184,63 @@ describe('app-update 解析', () => {
 });
 
 describe('AppUpdateService', () => {
+  it('远端每个自然日只自动 fetch 一次，本地检查不联网，手动检查可强制刷新', async () => {
+    const repos = await makeRepos();
+    const userData = await mkdtemp(path.join(tmpdir(), 'xiaohei-userdata-'));
+    try {
+      let now = new Date(2026, 11, 25, 10, 0, 0);
+      const fetches: string[][] = [];
+      const run: RunCommand = async (command, args, options) => {
+        if (command === 'git' && args.includes('fetch')) fetches.push(args);
+        return await runProcess(command, args, options);
+      };
+      const options = {
+        userDataDir: userData,
+        packaged: true,
+        defaultRepoPath: repos.local,
+        run,
+        nodeTools: async () => FAKE_TOOLS,
+        now: () => now,
+      };
+      const service = new AppUpdateService(options);
+
+      // 并发的启动检查也只跑一轮；成功日期落盘，换服务实例仍不重复。
+      const [first] = await Promise.all([service.checkDaily(), service.checkDaily()]);
+      assert.equal(fetches.length, 1);
+      assert.equal(first.remoteCheckedAt, now.toISOString());
+      const restarted = new AppUpdateService(options);
+      await restarted.checkDaily();
+      assert.equal(fetches.length, 1);
+
+      // 本地改动实时可见，但不访问网络。
+      await writeFile(path.join(repos.local, 'scratch.txt'), 'wip\n');
+      const local = await restarted.checkLocal();
+      assert.equal(local.dirty, true);
+      assert.equal(local.remoteCheckedAt, first.remoteCheckedAt);
+      assert.equal(fetches.length, 1);
+
+      // 远端的新提交不会被本地检查假装看见；手动按钮强制 fetch 后才出现。
+      await writeFile(path.join(repos.seed, 'remote.txt'), 'new\n');
+      await git(repos.seed, 'add', '.');
+      await git(repos.seed, 'commit', '-m', '远端新提交');
+      await git(repos.seed, 'push', 'origin', 'main');
+      assert.equal((await restarted.checkLocal()).behind, 0);
+      assert.equal(fetches.length, 1);
+      assert.equal((await restarted.check()).behind, 1);
+      assert.equal(fetches.length, 2);
+
+      // 手动检查也算今天的成功检查；跨自然日后自动检查才再次联网。
+      await restarted.checkDaily();
+      assert.equal(fetches.length, 2);
+      now = new Date(2026, 11, 26, 9, 0, 0);
+      await restarted.checkDaily();
+      assert.equal(fetches.length, 3);
+    } finally {
+      await cleanup(repos.root);
+      await cleanup(userData);
+    }
+  });
+
   it('检查落后提交，脏工作区自动 stash 后拉取构建并恢复', async () => {
     const repos = await makeRepos();
     const userData = await mkdtemp(path.join(tmpdir(), 'xiaohei-userdata-'));
@@ -211,6 +268,7 @@ describe('AppUpdateService', () => {
       assert.equal(clean.ahead, 0);
       assert.equal(clean.dirty, false);
       assert.equal(clean.upstream, 'origin/main');
+      assert.equal(clean.targetVersion, '0.1.1');
 
       // 远端来了一个新提交
       await writeFile(path.join(repos.seed, 'feature.txt'), 'new\n');
@@ -222,6 +280,7 @@ describe('AppUpdateService', () => {
       assert.equal(checked.behind, 1);
       assert.equal(checked.commits.length, 1);
       assert.equal(checked.commits[0]?.subject, '加一个新功能');
+      assert.equal(checked.targetVersion, '0.1.2');
       assert.equal(checked.dirty, false);
 
       // 工作区有没提交的文件：检查能看出来，更新不拦住，先自动 stash、拉完再恢复
@@ -235,6 +294,7 @@ describe('AppUpdateService', () => {
       assert.equal(prepared.pulled, 1);
       assert.equal(prepared.builtApp, builtApp);
       assert.equal(prepared.commit.length, 7);
+      assert.equal(prepared.version, '0.1.2');
       assert.deepEqual(
         progress.map((event) => `${event.phase}:${event.state}`),
         [
@@ -566,6 +626,8 @@ describe('AppUpdateService', () => {
         packaged: true,
         defaultRepoPath: repos.local,
         runningCommit,
+        runningVersion: '0.1.1',
+        runningDirty: true,
         run: fakeRunner(npmCalls, builtApp),
         nodeTools: async () => FAKE_TOOLS,
       });
@@ -581,6 +643,8 @@ describe('AppUpdateService', () => {
       await writeFile(path.join(repos.local, 'wip.txt'), 'wip\n');
       const view = await service.view();
       assert.equal(view.appCommit, runningCommit.slice(0, 7));
+      assert.equal(view.appVersion, '0.1.1');
+      assert.equal(view.appDirty, true);
       assert.equal(view.appBehindLocal, 1);
       assert.equal(view.appDiverged, false);
       assert.equal(view.appCommits?.[0]?.subject, '本地更新依赖并推送');

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type {
   AppearancePrefs,
+  AppUpdateCheck,
   ApprovalDecision,
   ApprovalMode,
   ContextPartKey,
@@ -13,6 +14,7 @@ import type {
   WorkspaceView,
 } from '../../../src/desktop/protocol.ts';
 import { linkHttpUrl } from '../../../src/desktop/app-links.ts';
+import { hasAppUpdate } from '../../../src/desktop/app-update-state.ts';
 import { parseModelRef, resolveEffort, type EffortLevel } from '../../../src/model-config.ts';
 import {
   answerApproval,
@@ -149,6 +151,10 @@ export function App() {
   const [previewRequest, setPreviewRequest] = useState<PreviewRequest | null>(null);
   /** 设置页上次停在哪个分组：切走再回来还在那一组。只记在这次运行里。 */
   const [settingsGroup, setSettingsGroup] = useState<SettingsGroupId>('model');
+  /** 最近一次更新检查；有更新时左下角显示一键更新入口。 */
+  const [appUpdateCheck, setAppUpdateCheck] = useState<AppUpdateCheck | null>(null);
+  /** 点左下角更新就自增，关于页据此自动开始打包。 */
+  const [appUpdateRequest, setAppUpdateRequest] = useState(0);
   /**
    * 侧栏导航用：最近打开过的应用内页面，key → 最近一次进入的时间。
    * 只在这次运行里记：浏览器页、预览页、记忆页、定时页本身也常驻，回来时上次的东西都还在。
@@ -386,6 +392,46 @@ export function App() {
   useEffect(() => {
     void window.xiaoheiDesktop?.isPackaged().then(setPackaged, () => undefined);
   }, []);
+
+  /**
+   * 打包版启动时补一次每日检查，之后约在下一个本地午夜再查。checkDaily 持久化成功日期，
+   * 所以窗口重建、React 重挂载或重启应用都不会在同一天反复 fetch。
+   */
+  useEffect(() => {
+    const bridge = window.xiaoheiDesktop;
+    if (!bridge || !packaged) return;
+    let mounted = true;
+    let timer: number | undefined;
+    const check = async () => {
+      try {
+        const checked = await bridge.checkDailyAppUpdate();
+        if (mounted) setAppUpdateCheck(checked);
+      } catch (caught) {
+        // 自动检查不弹错误打断工作；远端不可用时仍刷新本地状态，下次启动或明天再补。
+        console.warn(`[app-update] 每日远端检查失败：${errorText(caught)}`);
+        try {
+          const local = await bridge.checkLocalAppUpdate();
+          if (mounted) setAppUpdateCheck(local);
+        } catch {
+          // 仓库也不可读时不显示更新入口，关于页会给出具体原因。
+        }
+      }
+    };
+    function scheduleNextDay() {
+      const now = new Date();
+      const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 5);
+      timer = window.setTimeout(() => {
+        void check();
+        scheduleNextDay();
+      }, Math.max(1000, tomorrow.getTime() - now.getTime()));
+    }
+    void check();
+    scheduleNextDay();
+    return () => {
+      mounted = false;
+      if (timer !== undefined) window.clearTimeout(timer);
+    };
+  }, [packaged]);
 
   useEffect(
     () =>
@@ -1203,6 +1249,20 @@ export function App() {
     setView('web');
   }
 
+  /** 左下角的一键更新：任务还在跑时先明确确认；空闲时进入关于页直接开始。 */
+  function openAppUpdate() {
+    const running = Object.keys(runMarks).length;
+    if (
+      running > 0 &&
+      !window.confirm(`还有 ${running} 个会话正在运行，更新会中断它们，并在打包后重启小黑。现在更新吗？`)
+    ) {
+      return;
+    }
+    setSettingsGroup('about');
+    setAppUpdateRequest((current) => current + 1);
+    setView('settings');
+  }
+
   /** 应用里的 http(s) 链接：切到浏览器页，在新标签里打开；第一次点开时顺手把浏览器页建起来。 */
   function openWebUrl(url: string): void {
     const href = linkHttpUrl(url);
@@ -1566,6 +1626,11 @@ export function App() {
           webActive={view === 'web'}
           onOpenSettings={() => setView('settings')}
           settingsActive={view === 'settings'}
+          appUpdateAvailable={Boolean(packaged && appUpdateCheck && hasAppUpdate(appUpdateCheck))}
+          {...(appUpdateCheck?.targetVersion && appUpdateCheck.targetVersion !== appUpdateCheck.appVersion
+            ? { appUpdateVersion: appUpdateCheck.targetVersion }
+            : {})}
+          onAppUpdate={openAppUpdate}
           onOpenSchedule={() => setView('schedule')}
           scheduleActive={view === 'schedule'}
           onOpenMemory={() => setView('memory')}
@@ -1635,6 +1700,8 @@ export function App() {
           workspaces={workspaces}
           onRestoreArchived={(id) => void setSessionArchived(id, false)}
           onDeleteArchived={(id) => void removeSession(id)}
+          appUpdateRequest={appUpdateRequest}
+          onAppUpdateCheck={setAppUpdateCheck}
           onOpenArchived={(id) => {
             // 先恢复再切过去，免得打开着一个侧栏里找不到的会话。
             void setSessionArchived(id, false);

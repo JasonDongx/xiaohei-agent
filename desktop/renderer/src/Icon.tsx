@@ -16,6 +16,7 @@ import {
   CodeXml,
   Columns2,
   Copy,
+  Download,
   Ellipsis,
   ExternalLink,
   File,
@@ -118,6 +119,8 @@ const shapes = {
   queue: ListEnd,
   clock: Clock,
   reload: RotateCw,
+  /** 左下角发现新版本：进入关于页更新并重启。 */
+  update: Download,
   /** 记忆页：夜里整理的更新记录、性格心情和长期记忆。 */
   memory: MoonStar,
   /** 设置页「外观模式」：跟随系统 / 亮色 / 暗色。 */

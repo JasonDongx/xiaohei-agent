@@ -219,11 +219,13 @@ void app
     nativeTheme.on('updated', syncWindowBackground);
     registerIpc();
     installPermissionGuards();
-    const runningCommit = await readBuiltCommit();
+    const builtInfo = await readBuildInfo();
     appUpdate = new AppUpdateService({
       userDataDir: app.getPath('userData'),
       packaged: app.isPackaged,
-      ...(runningCommit ? { runningCommit } : {}),
+      ...(builtInfo.commit ? { runningCommit: builtInfo.commit } : {}),
+      ...(builtInfo.version ? { runningVersion: builtInfo.version } : {}),
+      ...(builtInfo.dirty !== undefined ? { runningDirty: builtInfo.dirty } : {}),
       // 开发模式下仓库就是启动服务的当前目录；打包版默认留空，由用户在设置里手动选。
       ...(app.isPackaged ? {} : { defaultRepoPath: process.cwd() }),
     });
@@ -1024,6 +1026,16 @@ function registerIpc(): void {
     return await requireAppUpdate().check();
   });
 
+  ipcMain.handle('app-update:check-local', async (event) => {
+    assertOwnedEvent(event);
+    return await requireAppUpdate().checkLocal();
+  });
+
+  ipcMain.handle('app-update:check-daily', async (event) => {
+    assertOwnedEvent(event);
+    return await requireAppUpdate().checkDaily();
+  });
+
   // 拉代码、构建、打包：进度按阶段推给设置页。真正替换 .app 在 install 里。
   ipcMain.handle('app-update:prepare', async (event) => {
     assertOwnedEvent(event);
@@ -1670,15 +1682,26 @@ function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-/** 读构建时写入 dist/desktop/build-info.json 的提交号；老构建没有这文件就返回 undefined。 */
-async function readBuiltCommit(): Promise<string | undefined> {
+/** 读构建时写入 dist/desktop/build-info.json 的快照；老构建没有这文件或字段时缺省。 */
+async function readBuildInfo(): Promise<{ commit?: string; version?: string; dirty?: boolean }> {
   try {
     const parsed = JSON.parse(await readFile(path.join(distDir, 'build-info.json'), 'utf8')) as unknown;
-    if (!isRecord(parsed)) return undefined;
-    if (typeof parsed.commitFull === 'string' && parsed.commitFull.trim()) return parsed.commitFull.trim();
-    if (typeof parsed.commit === 'string' && parsed.commit.trim()) return parsed.commit.trim();
+    if (!isRecord(parsed)) return {};
+    const commit =
+      typeof parsed.commitFull === 'string' && parsed.commitFull.trim()
+        ? parsed.commitFull.trim()
+        : typeof parsed.commit === 'string' && parsed.commit.trim()
+          ? parsed.commit.trim()
+          : undefined;
+    const version = typeof parsed.version === 'string' && parsed.version.trim() ? parsed.version.trim() : undefined;
+    const dirty = typeof parsed.dirty === 'boolean' ? parsed.dirty : undefined;
+    return {
+      ...(commit ? { commit } : {}),
+      ...(version ? { version } : {}),
+      ...(dirty !== undefined ? { dirty } : {}),
+    };
   } catch {
     // 没构建过或旧版打包没有 build-info.json
   }
-  return undefined;
+  return {};
 }

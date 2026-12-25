@@ -7,12 +7,18 @@ import type {
   AppUpdateProgress,
   AppUpdateView,
 } from '../../../src/desktop/protocol.ts';
+import { hasAppUpdate } from '../../../src/desktop/app-update-state.ts';
+import { appVersionLabel } from '../../../src/desktop/app-version.ts';
 import { Icon, type IconName } from './Icon.tsx';
 import { SettingsBlock } from './SettingsBlock.tsx';
 
 type UpdateSettingsProps = {
-  /** 当前是不是正停在「关于」标签页；切进来时自动刷新并检查远端与本地状态。 */
+  /** 当前是不是正停在「关于」标签页；切进来时自动刷新本地与已有远端引用，不联网。 */
   active?: boolean;
+  /** 左下角更新入口带过来的自增序号：进入本页并完成本地检查后，自动开始更新。 */
+  autoStart?: number;
+  /** 每次本地或远端检查完成都同步给 App，刷新左下角提示。 */
+  onCheck?: (check: AppUpdateCheck) => void;
   /** Host 的构建时刻和启动时刻，和版本信息一起显示在「关于」里。 */
   buildInfo?: { builtAt: string; startedAt: string };
 };
@@ -48,14 +54,14 @@ const COMMITS_SHOWN = 5;
  * 设置页「关于」里的应用更新：检查本地仓库落后远端多少、一键拉代码构建打包，退出后替换安装包再重启。
  * 准备阶段的进度由主进程按阶段推过来（app-update:progress），步骤列表跟着亮。
  */
-export function UpdateSettings({ active = true, buildInfo }: UpdateSettingsProps) {
+export function UpdateSettings({ active = true, autoStart = 0, onCheck, buildInfo }: UpdateSettingsProps) {
   const bridge = window.xiaoheiDesktop;
   const [view, setView] = useState<AppUpdateView | null>(null);
   const [repoDraft, setRepoDraft] = useState('');
   const [savingRepo, setSavingRepo] = useState(false);
   const [checking, setChecking] = useState(false);
+  const [remoteChecking, setRemoteChecking] = useState(false);
   const [check, setCheck] = useState<AppUpdateCheck | null>(null);
-  const [remoteWarning, setRemoteWarning] = useState('');
   const [preparing, setPreparing] = useState(false);
   const [installing, setInstalling] = useState(false);
   const [steps, setSteps] = useState<Step[]>([]);
@@ -63,6 +69,9 @@ export function UpdateSettings({ active = true, buildInfo }: UpdateSettingsProps
 
   const stateRef = useRef({ checking, preparing, installing, savingRepo, repoDraft, view });
   stateRef.current = { checking, preparing, installing, savingRepo, repoDraft, view };
+  const onCheckRef = useRef(onCheck);
+  onCheckRef.current = onCheck;
+  const handledAutoStart = useRef(0);
 
   useEffect(() => {
     if (!bridge) return;
@@ -86,16 +95,16 @@ export function UpdateSettings({ active = true, buildInfo }: UpdateSettingsProps
         if (!repoEdited) setRepoDraft(value.repoPath);
         if (!value.repoValid || repoEdited) return;
         setChecking(true);
-        setRemoteWarning('');
+        setRemoteChecking(false);
         try {
-          const checked = await bridge.checkAppUpdate();
+          const checked = await bridge.checkLocalAppUpdate();
           if (mounted) {
             setCheck(checked);
+            onCheckRef.current?.(checked);
             setError('');
           }
         } catch (caught) {
-          // 刚打开页面自动联网失败不抛大红错，保留本地仓库的领先/改动比对并温和提示。
-          if (mounted) setRemoteWarning(`远端暂时连不上（${errorText(caught)}），以下仅按本地仓库比对。`);
+          if (mounted) setError(errorText(caught));
         } finally {
           if (mounted) setChecking(false);
         }
@@ -107,6 +116,14 @@ export function UpdateSettings({ active = true, buildInfo }: UpdateSettingsProps
       mounted = false;
     };
   }, [bridge, active]);
+
+  useEffect(() => {
+    if (!bridge || !active || autoStart <= handledAutoStart.current || !view) return;
+    if (checking || preparing || installing || savingRepo) return;
+    handledAutoStart.current = autoStart;
+    const repoEdited = repoDraft.trim() !== view.repoPath;
+    if (view.packaged && view.repoValid && !repoEdited) void updateAndRestart();
+  }, [bridge, active, autoStart, view, checking, preparing, installing, savingRepo, repoDraft]);
 
   if (!bridge) {
     return (
@@ -130,9 +147,13 @@ export function UpdateSettings({ active = true, buildInfo }: UpdateSettingsProps
   const appDiverged = check ? Boolean(check.appDiverged) : Boolean(view?.appDiverged);
   const dirty = check ? check.dirty : Boolean(view?.dirty);
   const dirtyFiles = check ? check.dirtyFiles : (view?.dirtyFiles ?? 0);
-  const hasUpdate = Boolean(
-    behind > 0 || appBehindLocal > 0 || appBehindUpstream > 0 || appDiverged || dirty,
-  );
+  const hasUpdate = hasAppUpdate({
+    behind,
+    appBehindLocal,
+    appBehindUpstream,
+    appDiverged,
+    dirty,
+  });
   const diverged = Boolean(ahead > 0 && behind > 0);
   // 已是最新也可以重新打包；本地未提交的改动会自动 stash、分叉的提交会自动变基，都不拦。
   const canBuild = Boolean(view?.packaged && view.repoValid && !repoChanged && !busy);
@@ -142,12 +163,13 @@ export function UpdateSettings({ active = true, buildInfo }: UpdateSettingsProps
     const valueToSave = nextPath ?? repoDraft;
     setSavingRepo(true);
     setError('');
-    setRemoteWarning('');
     try {
       const value = await bridge.setAppUpdateRepo(valueToSave);
       setView(value);
       setRepoDraft(value.repoPath);
-      setCheck(null);
+      const checked = await bridge.checkLocalAppUpdate();
+      setCheck(checked);
+      onCheckRef.current?.(checked);
     } catch (caught) {
       if (nextPath !== undefined) setRepoDraft(nextPath);
       setError(errorText(caught));
@@ -170,18 +192,20 @@ export function UpdateSettings({ active = true, buildInfo }: UpdateSettingsProps
   async function runCheck() {
     if (!bridge) return;
     setChecking(true);
+    setRemoteChecking(true);
     setError('');
-    setRemoteWarning('');
     setSteps([]);
     setCheck(null);
     try {
       const [latestView, checked] = await Promise.all([bridge.getAppUpdate(), bridge.checkAppUpdate()]);
       setView(latestView);
       setCheck(checked);
+      onCheckRef.current?.(checked);
     } catch (caught) {
       setError(errorText(caught));
     } finally {
       setChecking(false);
+      setRemoteChecking(false);
     }
   }
 
@@ -189,7 +213,6 @@ export function UpdateSettings({ active = true, buildInfo }: UpdateSettingsProps
     if (!bridge) return;
     setPreparing(true);
     setError('');
-    setRemoteWarning('');
     setSteps([]);
     try {
       await bridge.prepareAppUpdate();
@@ -210,7 +233,7 @@ export function UpdateSettings({ active = true, buildInfo }: UpdateSettingsProps
     }
   }
 
-  const status = statusText({ checking, preparing, installing, view, check, hasUpdate });
+  const status = statusText({ checking, remoteChecking, preparing, installing, view, check, hasUpdate });
   const blockReason = stuckReason({ view, check, dirty, dirtyFiles, ahead, behind });
   const remoteCommits = check && check.behind > 0 ? check.commits : [];
   const localCommits = appBehindLocal > 0 ? (check?.appCommits ?? view?.appCommits ?? []) : [];
@@ -219,7 +242,7 @@ export function UpdateSettings({ active = true, buildInfo }: UpdateSettingsProps
     <>
       <SettingsBlock
         title="应用更新"
-        hint="从本地仓库拉最新代码，重新构建并打包；替换安装包后自动重启。本地未提交的改动会先暂存、拉完再恢复，已提交没推送的提交会自动变基到远端后面，都不会丢。更新会打断正在跑的任务。"
+        hint="进入本页只检查本地改动；远端每天自动检查一次，也可以手动立即检查。更新时会拉最新代码、重新构建并打包；替换安装包后自动重启。本地未提交的改动会先暂存、拉完再恢复，已提交没推送的提交会自动变基到远端后面，都不会丢。更新会打断正在跑的任务。"
         aside={
           <button
             type="button"
@@ -286,6 +309,13 @@ export function UpdateSettings({ active = true, buildInfo }: UpdateSettingsProps
               <div className="settings-text">
                 <strong>更新状态</strong>
                 <span>{status}</span>
+                {check?.targetVersion && hasUpdate ? (
+                  <span>
+                    目标版本：v{check.targetVersion}
+                    {view?.appVersion && check.targetVersion === view.appVersion ? '（同一版本的新构建）' : ''}
+                  </span>
+                ) : null}
+                {check ? <span>{remoteSummary(check)}</span> : null}
               </div>
               {view?.packaged && (check || view.repoValid) ? (
                 <button
@@ -322,8 +352,6 @@ export function UpdateSettings({ active = true, buildInfo }: UpdateSettingsProps
                 title={remoteCommits.length > 0 ? '本地待更新提交' : undefined}
               />
             ) : null}
-
-            {remoteWarning ? <p className="app-update-warn">{remoteWarning}</p> : null}
 
             {blockReason ? <p className="app-update-warn">{blockReason}</p> : null}
 
@@ -392,14 +420,20 @@ function CommitList({ commits, total, title }: { commits: AppUpdateCommit[]; tot
 function versionSummary(view: AppUpdateView | null): string {
   if (!view) return '正在读取仓库状态…';
   const devSuffix = !view.packaged ? '（开发模式）' : '';
-  if (view.appCommit) {
+  const running =
+    appVersionLabel({
+      ...(view.appVersion ? { version: view.appVersion } : {}),
+      ...(view.appCommit ? { commit: view.appCommit } : {}),
+      ...(view.appDirty ? { dirty: true } : {}),
+    }) ?? view.appCommit;
+  if (running) {
     if (view.branch && view.head) {
-      if (view.appCommit === view.head) {
-        return `运行版本 ${view.appCommit}（与仓库 ${view.branch} 一致）${devSuffix}`;
+      if (view.appCommit && view.appCommit === view.head) {
+        return `运行版本 ${running}（与仓库 ${view.branch} 一致）${devSuffix}`;
       }
-      return `运行版本 ${view.appCommit} · 本地仓库 ${view.branch} · ${view.head}${devSuffix}`;
+      return `运行版本 ${running} · 本地仓库 ${view.branch} · ${view.head}${devSuffix}`;
     }
-    return `运行版本 ${view.appCommit}${devSuffix}`;
+    return `运行版本 ${running}${devSuffix}`;
   }
   if (view.branch && view.head) return `${view.branch} · ${view.head}${devSuffix}`;
   return `还没有可用的仓库${devSuffix}`;
@@ -418,14 +452,15 @@ function upsertStep(current: Step[], progress: AppUpdateProgress): Step[] {
 
 function statusText(input: {
   checking: boolean;
+  remoteChecking: boolean;
   preparing: boolean;
   installing: boolean;
   view: AppUpdateView | null;
   check: AppUpdateCheck | null;
   hasUpdate: boolean;
 }): string {
-  const { checking, preparing, installing, view, check, hasUpdate } = input;
-  if (checking && !hasUpdate) return '正在连远端查最新提交…';
+  const { checking, remoteChecking, preparing, installing, view, check, hasUpdate } = input;
+  if (checking && !hasUpdate) return remoteChecking ? '正在连远端查最新提交…' : '正在检查本地改动…';
   if (preparing) return '正在准备新版本…';
   if (installing) return '打包完成，正在退出并重启小黑…';
   if (!view) return '正在读取仓库状态…';
@@ -449,17 +484,17 @@ function statusText(input: {
       );
     }
     if (parts.length > 0) {
-      if (checking) parts.push('正在顺便检查远端…');
+      if (checking) parts.push(remoteChecking ? '正在顺便检查远端…' : '正在检查本地…');
       return parts.join('');
     }
-    return '点「检查更新」看看远端有没有新提交。';
+    return '每天自动检查一次远端；也可以点「检查更新」立即检查。';
   }
 
   if (!hasUpdate) {
     if (check.ahead > 0) {
       return `当前运行的小黑已是最新本地代码（${check.head}，比 ${check.upstream} 多 ${check.ahead} 个未推送提交）。`;
     }
-    return `已经是最新代码（${check.upstream} · ${check.head}）。`;
+    return `本地与 ${check.upstream} 的现有记录一致（${check.head}）。`;
   }
 
   const parts: string[] = [];
@@ -506,6 +541,12 @@ function statusText(input: {
   return parts.join('');
 }
 
+function remoteSummary(check: AppUpdateCheck): string {
+  return check.remoteCheckedAt
+    ? `远端最后成功检查：${stamp(check.remoteCheckedAt)}`
+    : '今天还没有成功检查远端；可点右上角「检查更新」。';
+}
+
 /** 补充说明自动 stash / rebase 的处理方式；无特殊情况时返回空字符串。 */
 function stuckReason(input: {
   view: AppUpdateView | null;
@@ -536,7 +577,11 @@ function stuckReason(input: {
 
 function lastUpdateText(last: AppUpdateLastResult): string {
   if (last.status === 'installed') {
-    return `已于 ${stamp(last.at)} 更新并重启${last.commit ? `（${last.commit}）` : ''}。`;
+    const label = appVersionLabel({
+      ...(last.version ? { version: last.version } : {}),
+      ...(last.commit ? { commit: last.commit } : {}),
+    });
+    return `已于 ${stamp(last.at)} 更新并重启${label ? `（${label}）` : last.commit ? `（${last.commit}）` : ''}。`;
   }
   return `上次更新没成功：${last.message ?? '未知原因'}（${stamp(last.at)}）`;
 }

@@ -6,13 +6,14 @@
 import { mkdir, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { packager } from '@electron/packager';
-import { APP_NAME, assertBuilt, electronVersion, ignoreFilter, releaseDir, root } from './pack-common.ts';
+import { APP_NAME, assertBuilt, builtVersion, electronVersion, ignoreFilter, releaseDir, root } from './pack-common.ts';
 
 // 默认打 x64（最常见的 Windows 机器）；npm run desktop:pack:win -- --arm64 或 arm64 的 Windows 上按 arm64 打。
 const arch = process.argv.includes('--arm64') || (process.platform === 'win32' && process.arch === 'arm64') ? 'arm64' : 'x64';
 const noInstall = process.argv.includes('--no-install');
 
 await assertBuilt();
+const appVersion = await builtVersion();
 // 应用内更新（--no-install）输出到独立目录：不覆盖 release/小黑-win32-<arch>，避免正在运行时的文件锁。
 const outBase = noInstall ? path.join(releaseDir, 'update-app') : releaseDir;
 const outDir = path.join(outBase, `${APP_NAME}-win32-${arch}`);
@@ -31,6 +32,7 @@ const [appDir] = await packager({
   platform: 'win32',
   arch,
   electronVersion: electron,
+  ...(appVersion ? { appVersion } : {}),
   icon,
   overwrite: true,
   // 不打 asar：Agent Host（UtilityProcess）直接从磁盘读页面文件和原生模块，少一层不确定性。

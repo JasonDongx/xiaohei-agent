@@ -152,6 +152,11 @@ type SessionSidebarProps = {
   /** 打开模型与 API 设置页。 */
   onOpenSettings(): void;
   settingsActive: boolean;
+  /** 有可用更新时在左下角显示入口，点击进入关于页并自动更新。 */
+  appUpdateAvailable: boolean;
+  /** 可更新到的自动版本号；算不出来时按钮只写「发现新版本」。 */
+  appUpdateVersion?: string;
+  onAppUpdate(): void;
   /** 打开「定时」页：定时任务的收件箱和任务列表。 */
   onOpenSchedule(): void;
   scheduleActive: boolean;
@@ -682,59 +687,73 @@ export function SessionSidebar(props: SessionSidebarProps) {
           <p className="no-results">没有匹配的会话</p>
         ) : null}
       </div>
-      <div className="sidebar-footer">
-        <div className="sidebar-brand">
-          <img src={logoUrl} alt="" />
-          <strong>小黑</strong>
-          {props.packaged ? null : (
-            <span className="sidebar-preview" title="开发时的预览，不是打包好的应用">
-              预览
-            </span>
-          )}
-        </div>
-        {props.onOpenWeb ? (
+      <div className="sidebar-bottom">
+        {props.appUpdateAvailable ? (
           <button
             type="button"
-            className={`icon-button${props.webActive ? ' is-on' : ''}`}
-            title="浏览器"
-            aria-label="打开浏览器"
-            aria-current={props.webActive ? 'page' : undefined}
-            onClick={props.onOpenWeb}
+            className="sidebar-update"
+            title={`发现${props.appUpdateVersion ? ` v${props.appUpdateVersion}` : '新版本'}，点击进入关于页并自动打包更新；更新后会重启小黑`}
+            onClick={props.onAppUpdate}
           >
-            <Icon name="globe" />
+            <Icon name="update" />
+            <strong>{props.appUpdateVersion ? `发现 v${props.appUpdateVersion}` : '发现新版本'}</strong>
+            <span>更新并重启</span>
           </button>
         ) : null}
-        <button
-          type="button"
-          className={`icon-button sidebar-badged${props.memoryActive ? ' is-on' : ''}`}
-          title={props.memoryPending > 0 ? `记忆 · 有 ${props.memoryPending} 条更新等你看` : '记忆'}
-          aria-label={props.memoryPending > 0 ? `记忆，${props.memoryPending} 条等你看` : '记忆'}
-          aria-current={props.memoryActive ? 'page' : undefined}
-          onClick={props.onOpenMemory}
-        >
-          <Icon name="memory" />
-          {props.memoryPending > 0 ? <span className="sidebar-badge">{props.memoryPending > 9 ? '9+' : props.memoryPending}</span> : null}
-        </button>
-        <button
-          type="button"
-          className={`icon-button${props.scheduleActive ? ' is-on' : ''}`}
-          title="定时"
-          aria-label="定时"
-          aria-current={props.scheduleActive ? 'page' : undefined}
-          onClick={props.onOpenSchedule}
-        >
-          <Icon name="clock" />
-        </button>
-        <button
-          type="button"
-          className={`icon-button${props.settingsActive ? ' is-on' : ''}`}
-          title="设置"
-          aria-label="设置"
-          aria-current={props.settingsActive ? 'page' : undefined}
-          onClick={props.onOpenSettings}
-        >
-          <Icon name="settings" />
-        </button>
+        <div className="sidebar-footer">
+          <div className="sidebar-brand">
+            <img src={logoUrl} alt="" />
+            <strong>小黑</strong>
+            {props.packaged ? null : (
+              <span className="sidebar-preview" title="开发时的预览，不是打包好的应用">
+                预览
+              </span>
+            )}
+          </div>
+          {props.onOpenWeb ? (
+            <button
+              type="button"
+              className={`icon-button${props.webActive ? ' is-on' : ''}`}
+              title="浏览器"
+              aria-label="打开浏览器"
+              aria-current={props.webActive ? 'page' : undefined}
+              onClick={props.onOpenWeb}
+            >
+              <Icon name="globe" />
+            </button>
+          ) : null}
+          <button
+            type="button"
+            className={`icon-button sidebar-badged${props.memoryActive ? ' is-on' : ''}`}
+            title={props.memoryPending > 0 ? `记忆 · 有 ${props.memoryPending} 条更新等你看` : '记忆'}
+            aria-label={props.memoryPending > 0 ? `记忆，${props.memoryPending} 条等你看` : '记忆'}
+            aria-current={props.memoryActive ? 'page' : undefined}
+            onClick={props.onOpenMemory}
+          >
+            <Icon name="memory" />
+            {props.memoryPending > 0 ? <span className="sidebar-badge">{props.memoryPending > 9 ? '9+' : props.memoryPending}</span> : null}
+          </button>
+          <button
+            type="button"
+            className={`icon-button${props.scheduleActive ? ' is-on' : ''}`}
+            title="定时"
+            aria-label="定时"
+            aria-current={props.scheduleActive ? 'page' : undefined}
+            onClick={props.onOpenSchedule}
+          >
+            <Icon name="clock" />
+          </button>
+          <button
+            type="button"
+            className={`icon-button${props.settingsActive ? ' is-on' : ''}`}
+            title="设置"
+            aria-label="设置"
+            aria-current={props.settingsActive ? 'page' : undefined}
+            onClick={props.onOpenSettings}
+          >
+            <Icon name="settings" />
+          </button>
+        </div>
       </div>
       {/* 菜单挂到 body 上：会话列表是滚动容器，放在行里会被裁掉。 */}
       {menu && menuSession ? (

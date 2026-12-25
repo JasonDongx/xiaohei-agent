@@ -826,8 +826,12 @@ export type DesktopBridge = {
   pickAppUpdateRepo(): Promise<string | null>;
   /** 改仓库路径：校验是 git 仓库后保存，返回新的状态。 */
   setAppUpdateRepo(repoPath: string): Promise<AppUpdateView>;
-  /** 拉远端看看落后多少个提交，不修改代码。 */
+  /** 强制访问远端检查更新，不修改工作区；手动「检查更新」走这里。 */
   checkAppUpdate(): Promise<AppUpdateCheck>;
+  /** 只重算本地与已有远端引用，进入「关于」时用，不访问网络。 */
+  checkLocalAppUpdate(): Promise<AppUpdateCheck>;
+  /** 每个自然日最多自动 fetch 一次；今天已查过就只重算本地。 */
+  checkDailyAppUpdate(): Promise<AppUpdateCheck>;
   /** 拉最新代码、构建并打包，准备安装。过程中用 onAppUpdateProgress 推阶段。 */
   prepareAppUpdate(): Promise<AppUpdatePrepareResult>;
   /** 启动独立安装进程并退出应用；新版本装好后会自动重启。 */
@@ -862,6 +866,8 @@ export type AppUpdateLastResult = {
   status: 'installed' | 'failed';
   /** 安装成功后所在的提交短号。 */
   commit?: string;
+  /** 安装成功后的自动版本号（如 0.1.132）。 */
+  version?: string;
   message?: string;
   at: string;
 };
@@ -881,6 +887,10 @@ export type AppUpdateView = {
   head?: string;
   /** 当前正在运行的小黑构建时对应的提交短号（读不到旧构建信息时为空）。 */
   appCommit?: string;
+  /** 当前运行构建的自动版本号；老构建的 build-info.json 没有 version 时为空。 */
+  appVersion?: string;
+  /** 当前运行构建是不是在带未提交改动时打的包。 */
+  appDirty?: boolean;
   /** 本地仓库 HEAD 领先当前运行版本的提交数（appCommit 是 HEAD 祖先时算出）。 */
   appBehindLocal?: number;
   /** 当前运行版本和本地 HEAD 不在同一提交线上（比如切了分支、amend 或 rebase 过）。 */
@@ -912,6 +922,12 @@ export type AppUpdateCheck = {
   commits: AppUpdateCommit[];
   /** 当前正在运行的小黑构建时对应的提交短号。 */
   appCommit?: string;
+  /** 当前运行构建的自动版本号。 */
+  appVersion?: string;
+  /** 当前运行构建是否包含未提交改动。 */
+  appDirty?: boolean;
+  /** 按这次检查的目标算出的自动版本号；有远端更新时按变基后的提交数估算。 */
+  targetVersion?: string;
   /** 本地仓库 HEAD 领先当前运行版本的提交数。 */
   appBehindLocal?: number;
   /** 远端 upstream 领先当前运行版本的提交数。 */
@@ -923,7 +939,10 @@ export type AppUpdateCheck = {
   /** 仓库里有没有未提交的改动；有也可以直接更新（自动暂存、恢复并一起打包）。 */
   dirty: boolean;
   dirtyFiles: number;
+  /** 本地状态本次重算的时间。 */
   checkedAt: string;
+  /** 当前仓库和上游最后一次成功 fetch 的时间；今天还没查过时可能更早或为空。 */
+  remoteCheckedAt?: string;
 };
 
 export type AppUpdatePhase = 'stash' | 'pull' | 'restore' | 'deps' | 'build' | 'pack' | 'install';
@@ -946,6 +965,8 @@ export type AppUpdatePrepareResult = {
   pulled: number;
   /** 打包出来的 .app 路径，安装时替换到 installPath。 */
   builtApp: string;
+  /** 这次打出来的自动版本号（从新代码的 package.json 和提交数算）。 */
+  version?: string;
 };
 
 // ---- 模型设置 ----
