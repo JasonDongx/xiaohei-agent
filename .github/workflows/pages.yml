@@ -1,0 +1,46 @@
+name: Deploy site to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'public/site/**'
+      - 'public/xiaohei-avatar/**'
+      - '.github/workflows/pages.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Assemble site
+        run: |
+          mkdir -p _site
+          cp -r public/site/. _site/
+          cp -r public/xiaohei-avatar _site/xiaohei-avatar
+          # 本地预览时 index.html 在 public/site 下，素材在 ../xiaohei-avatar；
+          # 发布到 Pages 根目录后素材与 index.html 同级，这里改一下引用路径
+          sed -i 's#\.\./xiaohei-avatar/#xiaohei-avatar/#g' _site/index.html _site/intro-card.html
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+      - id: deployment
+        uses: actions/deploy-pages@v4
