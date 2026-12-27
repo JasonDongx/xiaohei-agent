@@ -645,7 +645,7 @@ describe('RemoteGate', () => {
       const exploding = await openGate(
         {
           handleApi: async () => {
-            throw new Error('ENOENT: no such file /Users/zhangguodong/secret/path');
+            throw new Error('ENOENT: no such file /Users/me/secret/path');
           },
         },
         await mkdtemp(path.join(tmpdir(), 'xh-remote-gate6-')),

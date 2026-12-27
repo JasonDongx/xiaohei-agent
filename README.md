@@ -381,3 +381,9 @@ npm run typecheck                 # 主进程 / Host 和渲染进程两套 tscon
 | Chrome 登录态导入 | 纯苦工（钥匙串 AES、DPAPI、leveldb 旁路），Windows v20 Cookie 还解不了。内置浏览器用独立分区实现了，但只保留应用自己的登录态 |
 | computer-use、多语言、后台自动检查更新、Sentry | 自用，用不上；更新改由设置 → 关于里手动触发 |
 | 自己实现搜索算法 | 现在是抓 Bing 的 RSS 结果，够用；再做一套搜索后端不值 |
+
+---
+
+## 许可证
+
+[MIT](./LICENSE) © 2026 JasonDongx

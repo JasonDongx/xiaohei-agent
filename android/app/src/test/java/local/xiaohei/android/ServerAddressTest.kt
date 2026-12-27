@@ -53,7 +53,7 @@ class ServerAddressTest {
     fun `域名不收，https 不收`() {
         bad("example.com")
         bad("example.com:8788")
-        bad("lpt031797.tail20dcad.ts.net")
+        bad("host.tailxxxx.ts.net")
         bad("https://100.64.1.2:8788")
         bad("localhost")
     }
