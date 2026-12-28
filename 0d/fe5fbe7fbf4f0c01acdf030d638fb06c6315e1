@@ -1,0 +1,21 @@
+README.md
+  s_043bc2c78c642f::t_1836afa3f1f1e1 101,192,195-198,200,203-204
+desktop/renderer/src/mobile/Timeline.tsx
+  s_043bc2c78c642f::t_61b1d973c9a566 6,110
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.56-trip",
+  "base_commit_sha": "0dfe5fbe7fbf4f0c01acdf030d638fb06c6315e1",
+  "prompts": {},
+  "sessions": {
+    "s_043bc2c78c642f": {
+      "agent_id": {
+        "tool": "xiaohei",
+        "id": "01a2ba95-782e-7064-8a97-8b2b53885654",
+        "model": "claude-gpt-6.2-sol"
+      },
+      "human_author": "JasonDongx <65858302+JasonDongx@users.noreply.github.com>"
+    }
+  }
+}
