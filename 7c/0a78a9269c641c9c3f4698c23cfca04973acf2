@@ -1,0 +1,21 @@
+scripts/build-desktop.ts
+  s_8e21160f38e6db::t_100fde0f7a099b 8,72-78,85-88,101
+desktop/main.ts
+  s_8e21160f38e6db::t_36b854dcd7defd 229,1040-1045,1693,1705-1706,1711
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.56-trip",
+  "base_commit_sha": "7c0a78a9269c641c9c3f4698c23cfca04973acf2",
+  "prompts": {},
+  "sessions": {
+    "s_8e21160f38e6db": {
+      "agent_id": {
+        "tool": "xiaohei",
+        "id": "01a2bb4a-6807-726e-9924-e86074424457",
+        "model": "claude-deepseek-v4.1-flash"
+      },
+      "human_author": "JasonDongx <65858302+JasonDongx@users.noreply.github.com>"
+    }
+  }
+}
