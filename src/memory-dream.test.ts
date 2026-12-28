@@ -5,7 +5,7 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import type { DreamMemoryItemView } from './desktop/protocol.ts';
 import { DREAM_LIMITS, DreamStore, autoAcceptReport, decideDreamItem, dreamInput, mergePersonaItem, parseDream, undoDreamItem, type DreamContext, type DreamInputArgs, type DreamSession } from './memory-dream.ts';
-import { MEMORY_LIMITS, MemoryStore, formatMemoryFile, projectKey, summaryCharsOf, type MemoryAction } from './memory.ts';
+import { MEMORY_LIMITS, MemoryStore, formatMemoryFile, projectKey, alwaysCharsOf, memoryRevision, type MemoryAction, type MemoryEntry } from './memory.ts';
 import { SelfStore } from './memory-self.ts';
 
 const REPO = '/Users/someone/Code/my-agent';
@@ -29,19 +29,22 @@ function save(name: string, content = `${name} 的内容`, extra: Partial<Extrac
 async function fillSummary(root: string, prefix = 'fill'): Promise<void> {
   const dir = path.join(root, 'global');
   await mkdir(dir, { recursive: true });
-  const limit = MEMORY_LIMITS.buckets.global.summaryChars;
+  const limit = MEMORY_LIMITS.alwaysChars;
   let used = 0;
   for (let index = 0; used <= limit; index++) {
     const description = `${prefix} ${index} 条的说明`.padEnd(MEMORY_LIMITS.descriptionChars, '。');
-    const entry = { type: 'feedback' as const, description, content: '正文', updated: '2026-12-15' };
-    await writeFile(path.join(dir, `${prefix}-${index}.md`), formatMemoryFile(entry));
-    used += summaryCharsOf([{ name: `${prefix}-${index}`, ...entry }]);
+    const entry = { type: 'feedback' as const, description, content: '正文', updated: '2026-12-15', mode: 'always' as const, rule: `规则 ${index}：`.padEnd(255, '约') };
+    const name = `${prefix}-${index}`;
+    await writeFile(path.join(dir, `${name}.md`), formatMemoryFile(entry));
+    used += alwaysCharsOf([{ name, bucket: 'global', ...entry }]);
   }
 }
 
 async function countFiles(root: string): Promise<number> {
   return (await readdir(path.join(root, 'global'))).filter((file) => file.endsWith('.md')).length;
 }
+
+const versionOf = ({ description, content, ...entry }: MemoryEntry) => ({ description, content, revision: memoryRevision({ ...entry, description, content }) });
 
 async function contextOf(memory: MemoryStore, self: SelfStore): Promise<DreamContext> {
   return {
@@ -223,12 +226,12 @@ describe('整理完自动采用', () => {
     withDeps(async (deps) => {
       await fillSummary(deps.memory.root);
       const report = await reportWith(deps, [
-        { kind: 'memory', op: 'save', bucket: 'global', projectKey: null, projectName: null, name: 'more', type: 'feedback', description: '长'.repeat(MEMORY_LIMITS.descriptionChars), content: '正文', before: null, reason: '', evidence: [] },
+        { kind: 'memory', op: 'save', bucket: 'global', projectKey: null, projectName: null, name: 'more', type: 'feedback', mode: 'always', rule: '不能擅自交付'.repeat(40), description: '长'.repeat(MEMORY_LIMITS.descriptionChars), content: '正文', before: null, reason: '', evidence: [] },
         { kind: 'mood', day: '2026-12-15', text: '还行', reason: '', evidence: [] },
       ]);
       const applied = await autoAcceptReport(deps, report.id, NOW);
       assert.equal(applied.items[0].state, 'pending');
-      assert.match(applied.items[0].autoError ?? '', /摘要已经到上限/);
+      assert.match(applied.items[0].autoError ?? '', /常驻规则将超过上下文预算/);
       assert.equal(applied.items[1].state, 'accepted');
       assert.equal(applied.items[1].auto, true);
       assert.deepEqual((await deps.dreams.pending(NOW)).map((item) => item.id), ['i1']);
@@ -271,10 +274,11 @@ describe('采用和撤回', () => {
   it('合并：一起写进去、一起撤回', () =>
     withDeps(async (deps) => {
       await deps.memory.apply('s', REPO, [save('x', 'x 的内容', { bucket: 'project' }), save('y', 'y 的内容', { bucket: 'project' })], NOW);
+      const [x, y] = await deps.memory.listAt('project', KEY);
       const report = await reportWith(deps, [
         {
           kind: 'memory', op: 'merge', bucket: 'project', projectKey: KEY, projectName: 'my-agent', name: 'x', type: 'project', description: '合并后', content: 'x 和 y',
-          before: { description: '关于 x', content: 'x 的内容' }, remove: [{ name: 'y', description: '关于 y', content: 'y 的内容' }], reason: '', evidence: [],
+          before: versionOf(x), remove: [{ name: 'y', ...versionOf(y) }], reason: '', evidence: [],
         },
       ]);
       await decideDreamItem(deps, report.id, 'i1', 'accept', NOW);
@@ -283,13 +287,77 @@ describe('采用和撤回', () => {
       assert.deepEqual((await deps.memory.listAt('project', KEY)).map((entry) => entry.name), ['x', 'y']);
     }));
 
-  it('摘要装满：新建写不进去，也不会删掉别的', () =>
+  it('常驻规则并到按需条目：仍常驻，原规则完整保留，撤回恢复两条', () =>
+    withDeps(async (deps) => {
+      const rule = '没有明确许可，不替换正在使用的 App。';
+      await deps.memory.apply('s', REPO, [
+        save('app-update', '需要重新打包', { bucket: 'project' }),
+        save('app-consent', '许可说明', { bucket: 'project', mode: 'always', rule }),
+      ], NOW);
+      const context = await contextOf(deps.memory, deps.self);
+      const raw = JSON.stringify({ memory: [{ op: 'merge', bucket: 'project', project: 'my-agent', name: 'app-update', type: 'project',
+        description: '更新 App', content: '更新 App 的打包方式和权限约定', mode: 'on-demand', remove: ['app-consent'] }] });
+      const parsed = parseDream(raw, context)!;
+      assert.equal(parsed.items[0].kind === 'memory' && parsed.items[0].rule, rule);
+      const report = await reportWith(deps, parsed.items);
+      assert.equal((await autoAcceptReport(deps, report.id, NOW)).items[0].state, 'accepted');
+      const live = await deps.memory.turnContext(REPO, '你好');
+      assert.match(live, /app-update\.md：没有明确许可，不替换正在使用的 App。/);
+      await undoDreamItem(deps, report.id, 'i1', NOW);
+      assert.match(await deps.memory.turnContext(REPO, ''), /app-consent\.md：没有明确许可/);
+    }));
+
+  it('合并不能完整容纳两条常驻规则时，保留原条目', () =>
+    withDeps(async (deps) => {
+      await deps.memory.apply('s', null, [save('a', '甲', { mode: 'always', rule: `甲${'约'.repeat(200)}` }), save('b', '乙', { mode: 'always', rule: `乙${'定'.repeat(200)}` })], NOW);
+      const context = await contextOf(deps.memory, deps.self);
+      const parsed = parseDream(JSON.stringify({ memory: [{ op: 'merge', bucket: 'global', name: 'a', type: 'feedback', description: '合并', content: '合并', remove: ['b'] }] }), context)!;
+      assert.equal(parsed.items.length, 0);
+      assert.match(parsed.dropped[0], /无法完整保留常驻规则/);
+      assert.equal((await deps.memory.list('global', null)).length, 2);
+    }));
+
+  it('旧删除和合并没有版本记录：正文相同但后来升为常驻，不得采用', () =>
+    withDeps(async (deps) => {
+      await deps.memory.apply('s', null, [save('a'), save('b')], NOW);
+      const [a, b] = await deps.memory.list('global', null);
+      const base = { kind: 'memory', bucket: 'global', projectKey: null, projectName: null, name: 'a',
+        before: { description: a.description, content: a.content }, reason: '', evidence: [] } as const;
+      const report = await reportWith(deps, [
+        { ...base, evidence: [], op: 'delete' },
+        { ...base, evidence: [], op: 'merge', type: 'feedback', description: '合并', content: '说明', remove: [{ name: 'b', description: b.description, content: b.content }] },
+      ]);
+      await deps.memory.apply('later', null, [save('a', a.content, { mode: 'always', rule: '先确认，不自行提交。' })], NOW);
+      for (const item of report.items) await assert.rejects(decideDreamItem(deps, report.id, item.id, 'accept', NOW), /缺少原条目的版本记录/);
+      const kept = await deps.memory.list('global', null);
+      assert.deepEqual(kept.map(({ name }) => name), ['a', 'b']);
+      assert.equal(kept[0].rule, '先确认，不自行提交。');
+    }));
+
+  it('复核后的旧提议能重新采用；不能用撤回绕过最新版本检查', () =>
+    withDeps(async (deps) => {
+      const item: Omit<DreamMemoryItemView, 'id' | 'state'> = { kind: 'memory', op: 'save', bucket: 'global', projectKey: null, projectName: null,
+        name: 'rule', type: 'feedback', description: '运行前检查', content: '先检查后运行。', before: null, reason: '', evidence: [] };
+      const old = await reportWith(deps, [item]);
+      await deps.dreams.update(old.id, async (report) => { report.items[0].autoError = '摘要已经到上限'; });
+      const retry = await reportWith(deps, [{ ...item, retryRef: `${old.id}/i1`, needsReview: true }]);
+      const decide = () => decideDreamItem(deps, retry.id, 'i1', 'accept', NOW);
+      assert.equal((await decide()).items[0].state, 'accepted');
+      assert.equal((await undoDreamItem(deps, retry.id, 'i1', NOW)).items[0].state, 'pending');
+      assert.equal((await decide()).items[0].state, 'accepted');
+      await undoDreamItem(deps, retry.id, 'i1', NOW);
+      await deps.memory.apply('later', null, [save('rule', '主人后来加的新规则。')], NOW);
+      await assert.rejects(decide(), /在提议之后又改过/);
+      assert.equal((await deps.memory.list('global', null))[0].content, '主人后来加的新规则。');
+    }));
+
+  it('常驻预算装满：新建写不进去，也不会删掉别的', () =>
     withDeps(async (deps) => {
       await fillSummary(deps.memory.root);
       const report = await reportWith(deps, [
-        { kind: 'memory', op: 'save', bucket: 'global', projectKey: null, projectName: null, name: 'more', type: 'feedback', description: '长'.repeat(MEMORY_LIMITS.descriptionChars), content: '正文不进上下文，多长都没关系', before: null, reason: '', evidence: [] },
+        { kind: 'memory', op: 'save', bucket: 'global', projectKey: null, projectName: null, name: 'more', type: 'feedback', mode: 'always', rule: '不能擅自交付'.repeat(40), description: '长'.repeat(MEMORY_LIMITS.descriptionChars), content: '说明不进常驻规则', before: null, reason: '', evidence: [] },
       ]);
-      await assert.rejects(decideDreamItem(deps, report.id, 'i1', 'accept', NOW), /摘要已经到上限/);
+      await assert.rejects(decideDreamItem(deps, report.id, 'i1', 'accept', NOW), /常驻规则将超过上下文预算/);
       assert.equal((await deps.memory.listAt('global', null)).length, await countFiles(deps.memory.root));
       assert.equal((await deps.dreams.pending(NOW)).length, 1);
     }));
@@ -301,7 +369,7 @@ describe('采用和撤回', () => {
       const report = await reportWith(deps, [
         {
           kind: 'memory', op: 'merge', bucket: 'global', projectKey: null, projectName: null, name: 'a', type: 'feedback', description: '合并后', content: 'a 和 b',
-          before: { description: a.description, content: a.content }, remove: [{ name: b.name, description: b.description, content: b.content }], reason: '', evidence: [],
+          before: versionOf(a), remove: [{ name: b.name, ...versionOf(b) }], reason: '', evidence: [],
         },
       ]);
       // 提议之后 b 又被改过：照着旧内容合并会把新内容盖掉，所以整条不写。

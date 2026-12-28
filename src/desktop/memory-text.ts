@@ -18,8 +18,8 @@ export function memoryScopes(changes: readonly MemoryChangeView[]): MemoryScope[
 
 /** 小标记的文字：短短两个字塞进胶囊里，含义靠悬停说明。 */
 export const MEMORY_SCOPE_LABELS: Record<MemoryScope, { text: string; title: string }> = {
-  global: { text: '全局', title: '全局记忆：所有仓库的会话都带上' },
-  project: { text: '仓库', title: '仓库记忆：只在这个仓库的会话里带上' },
+  global: { text: '全局', title: '全局记忆：可在所有会话使用' },
+  project: { text: '仓库', title: '仓库记忆：只在这个仓库的会话自动使用' },
 };
 
 /** 同一类改动只写一次动词：几处记忆一起改时不会「记住了…；记住了…」地重复。 */
@@ -39,12 +39,15 @@ export function memoryBlockedText(blocked: readonly MemoryBlockedView[]): string
   if (blocked.length === 0) return '';
   const parts = blocked.map((item) => {
     const scope = item.path.startsWith('/memories/global/') ? '全局记忆' : '仓库记忆';
-    return `「${item.description}」（${scope}的摘要已到 ${item.used}/${item.limit} 字）`;
+    return item.budget === 'always' ? `「${item.description}」（${scope}的常驻预算不足，已用 ${item.used}/${item.limit} 字）`
+      : `「${item.description}」（${scope}的摘要已到 ${item.used}/${item.limit} 字）`;
   });
-  return `没记上：${parts.join('；')}。对小黑说「合并一下相近的记忆」，腾出位置才记得进去`;
+  const hint = blocked.some((item) => item.budget === 'always') ? '按需记忆不受限制；仍有效的常驻规则不会自动降级'
+    : '这是旧版的摘要限制；新版可重新告诉小黑需要记什么，不用先腾位置';
+  return `没记上：${parts.join('；')}。${hint}`;
 }
 
 /** 一行的全文：改动在前，没记上的在后。 */
-export function memoryNoticeText(item: { changes: readonly MemoryChangeView[]; blocked?: readonly MemoryBlockedView[] }): string {
-  return [memoryChangesText(item.changes), memoryBlockedText(item.blocked ?? [])].filter(Boolean).join('；');
+export function memoryNoticeText(item: { changes: readonly MemoryChangeView[]; blocked?: readonly MemoryBlockedView[]; failure?: string }): string {
+  return [memoryChangesText(item.changes), memoryBlockedText(item.blocked ?? []), item.failure].filter(Boolean).join('；');
 }

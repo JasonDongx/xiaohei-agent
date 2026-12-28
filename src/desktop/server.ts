@@ -962,7 +962,7 @@ async function runTurn(state: ServerState, target: TurnTarget, input: TurnInput)
     const cwd = workspace?.path ?? state.scratchDir;
     const projectRoot = workspace?.path ?? null;
     const sessionManager = await openChatSession(options.dataDir, sessionId, cwd);
-    // 压缩不走工具也不看记忆。提问时用这个会话冻结的记忆：第一问生成并写进会话，之后每一问 system prompt 一致。
+    // 压缩不走工具也不看记忆。日记、近况和性格心情随会话冻结，长期记忆由 Agent 每轮实时读取。
     // 自由对话还要拼各仓库的近况，用得着会话列表。
     const memory = compact
       ? undefined

@@ -39,7 +39,7 @@ describe('/api/memory（真 Host 服务）', () => {
     assert.equal(body.persona.builtin, true);
     assert.match(body.persona.text, /我是主人电脑里的编程搭子小黑/);
     assert.equal(body.pendingCount, 0);
-    assert.deepEqual(body.global.usage, { entries: 0, summaryChars: 0, summaryLimit: 5000, softLimit: 4000 });
+    assert.deepEqual(body.global.usage, { entries: 0, alwaysEntries: 0, alwaysChars: 0, alwaysLimit: 1500 });
   });
 
   it('采用一条提议才写进记忆，红点跟着少一个', async () => {

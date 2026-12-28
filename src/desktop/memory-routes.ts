@@ -3,7 +3,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import path from 'node:path';
 import { DreamDecisionError, decideDreamItem, mergePersonaItem, undoDreamItem, type DreamStore } from '../memory-dream.ts';
-import { MEMORY_LIMITS, memoryPath, summaryCharsOf, type MemoryEntry, type MemoryStore } from '../memory.ts';
+import { MEMORY_LIMITS, activeMemoryRule, alwaysCharsOf, memoryMode, memoryPath, type MemoryEntry, type MemoryStore } from '../memory.ts';
 import { SELF_LIMITS, SelfConflictError, isMoodFresh, type SelfStore } from '../memory-self.ts';
 import type { Dreamer } from './dreamer.ts';
 import { HttpError, readJson, sendJson } from './http-utils.ts';
@@ -127,7 +127,7 @@ export async function memoryOverview(deps: MemoryRouteDeps, now: Date): Promise<
     mood: mood ? { ...mood, fresh: isMoodFresh(mood.day, now) } : null,
     global: {
       entries: global.map((entry) => entryView(entry, memoryPath('global', entry.name), path.join(deps.memory.root, 'global', `${entry.name}.md`))),
-      usage: usageOf(global, 'global'),
+      usage: usageOf(global),
     },
     projects: projects.map((project) => ({
       key: project.key,
@@ -135,7 +135,7 @@ export async function memoryOverview(deps: MemoryRouteDeps, now: Date): Promise<
       entries: project.entries.map((entry) =>
         entryView(entry, `/memories/projects/${project.name}/${entry.name}.md`, path.join(deps.memory.root, 'projects', project.key, `${entry.name}.md`)),
       ),
-      usage: usageOf(project.entries, 'project'),
+      usage: usageOf(project.entries),
       latestDiary: project.latestDiary,
     })),
     freeLatestDiary: freeDiary[0]?.day ?? '',
@@ -143,15 +143,16 @@ export async function memoryOverview(deps: MemoryRouteDeps, now: Date): Promise<
 }
 
 function entryView(entry: MemoryEntry, virtualPath: string, file: string): MemoryEntryView {
-  return { name: entry.name, path: virtualPath, file, type: entry.type, description: entry.description, content: entry.content, updated: entry.updated };
+  const rule = activeMemoryRule(entry);
+  return {
+    name: entry.name, path: virtualPath, file, type: entry.type, description: entry.description, content: entry.content, updated: entry.updated,
+    mode: memoryMode(entry), ...(rule ? { rule } : {}), ...(entry.aliases ? { aliases: entry.aliases } : {}),
+  };
 }
 
-function usageOf(entries: readonly MemoryEntry[], bucket: 'global' | 'project'): MemoryUsageView {
-  const limit = MEMORY_LIMITS.buckets[bucket];
+function usageOf(entries: readonly MemoryEntry[]): MemoryUsageView {
   return {
-    entries: entries.length,
-    summaryChars: summaryCharsOf(entries),
-    summaryLimit: limit.summaryChars,
-    softLimit: Math.round(limit.summaryChars * MEMORY_LIMITS.softShare),
+    entries: entries.length, alwaysEntries: entries.filter((entry) => memoryMode(entry) === 'always').length,
+    alwaysChars: alwaysCharsOf(entries), alwaysLimit: MEMORY_LIMITS.alwaysChars,
   };
 }

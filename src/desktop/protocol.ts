@@ -434,18 +434,19 @@ export type MemoryChangeView = {
   description: string;
 };
 
-/** 想记却因为目录装不下没记上的一条：used / limit 是那个目录当时的摘要字数和上限。 */
+/** 想记却超过加载预算的一条；没有 budget 的老记录是旧的摘要限制。 */
 export type MemoryBlockedView = {
   path: string;
   description: string;
   used: number;
   limit: number;
+  budget?: 'always';
 };
 
 // ---- 记忆页：夜里整理的提议、性格心情、长期记忆和日记 ----
 
 /** 一条提议的状态。整理完会自动采用（accepted）写入；自动没成功的留在 pending 等主人决定；rejected 不要了（含自动更新后被撤回的）。 */
-export type DreamItemState = 'pending' | 'accepted' | 'rejected';
+export type DreamItemState = 'pending' | 'accepted' | 'rejected' | 'covered' | 'superseded';
 
 type DreamItemBase = {
   id: string;
@@ -473,10 +474,14 @@ export type DreamMemoryItemView = DreamItemBase & {
   type?: 'user' | 'feedback' | 'project' | 'reference';
   description?: string;
   content?: string;
-  /** 提议时 name 那条的正文和摘要；是新建时为 null。采用时拿它核对有没有被改过。 */
-  before: { description: string; content: string } | null;
-  /** merge 时并掉的几条，带着提议时的正文。 */
-  remove?: { name: string; description: string; content: string }[];
+  mode?: 'always' | 'on-demand';
+  rule?: string;
+  aliases?: readonly string[];
+  /** 无法根据用户原话判断新旧哪个生效时，不自动采用。 */
+  needsReview?: boolean;
+  retryRef?: string;
+  before: { description: string; content: string; revision?: string; mode?: 'always' | 'on-demand'; rule?: string } | null;
+  remove?: { name: string; description: string; content: string; revision?: string }[];
 };
 
 export type DreamPersonaItemView = DreamItemBase & {
@@ -535,10 +540,13 @@ export type MemoryEntryView = {
   description: string;
   content: string;
   updated: string;
+  mode: 'always' | 'on-demand';
+  rule?: string;
+  aliases?: readonly string[];
 };
 
-/** 一个目录的用量：条数只是说明；占地方的是摘要合计（正文不进提示词）。 */
-export type MemoryUsageView = { entries: number; summaryChars: number; summaryLimit: number; softLimit: number };
+/** 上限只计算常驻规则；按需记忆不占常驻预算。 */
+export type MemoryUsageView = { entries: number; alwaysEntries: number; alwaysChars: number; alwaysLimit: number };
 
 export type PersonaChangeView = {
   id: string;
@@ -643,6 +651,7 @@ export type TimelineItem =
       changes: MemoryChangeView[];
       /** 这一问想记但目录满了没记上的。只有它没有 changes 时，界面不显示「撤销」。 */
       blocked?: MemoryBlockedView[];
+      failure?: string;
       state: 'saved' | 'undone';
     }
   | {

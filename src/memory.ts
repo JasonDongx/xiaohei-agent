@@ -1,10 +1,8 @@
 // 跨会话记忆：Markdown 文件，分两个目录。global/ 放跟人走的偏好，projects/<仓库>/ 放某个仓库的约定。
 //
-// 写：每问跑完后 memory-extract.ts 让 flash 提议改动，这里按硬规则校验后才落盘。
-// 模型听不听 prompt 都挡得住的几条：只写本目录里的条目文件、单条和每个目录有上限、像密钥的内容直接拒。
-// 读：会话第一问时把记忆冻结进会话：全局记忆放全文，每次对话都在；仓库记忆只放索引（每条一行：路径 + 一句话），
-// 由主模型对照手上的事判断要不要用只读工具 memory_view 读全文。之后每一问 system prompt 逐字节一致，前缀缓存不断；
-// 新记的内容到下一个会话才看得到。
+// Markdown 是长期记忆的原始记录。全局/仓库决定作用域，常驻/按需独立决定加载方式。
+// 按需条目不受目录摘要总量限制；常驻只传完整规则，按需在每一问搜索最新版本。
+// 日记、近况和性格心情仍按会话冻结，不把实时记忆塞入固定的 system prompt。
 // 撤销：每次写入按会话记进 history/<会话 id>.jsonl，带改动前后的全文。文件后来又被改过就不撤，免得把新内容覆盖掉。
 //
 // 日记（短期记忆）：每问后同一次抽取顺手记一行「做了什么、结果、还剩什么」，门槛比长期记忆低。
@@ -17,12 +15,15 @@ import type { AgentToolResult } from '@earendil-works/pi-agent-core';
 import { defineTool, type ToolDefinition } from '@earendil-works/pi-coding-agent';
 import { Type } from 'typebox';
 import type { MemoryChangeView, TimelineItem } from './desktop/protocol.ts';
+import { searchMemoryEntries } from './memory-search.ts';
 
 export const MEMORY_TYPES = ['user', 'feedback', 'project', 'reference'] as const;
 export type MemoryType = (typeof MEMORY_TYPES)[number];
 export type MemoryBucket = 'global' | 'project';
+export type MemoryMode = 'always' | 'on-demand';
+export type MemoryLoading = { mode?: MemoryMode; rule?: string; aliases?: readonly string[] };
 
-export type MemoryEntry = {
+export type MemoryEntry = MemoryLoading & {
   bucket: MemoryBucket;
   name: string;
   type: MemoryType;
@@ -34,7 +35,7 @@ export type MemoryEntry = {
 
 /** 抽取模型提议的改动。save 是新建或整条覆盖。 */
 export type MemoryAction =
-  | { op: 'save'; bucket: MemoryBucket; name: string; type: MemoryType; description: string; content: string }
+  | (MemoryLoading & { op: 'save'; bucket: MemoryBucket; name: string; type: MemoryType; description: string; content: string })
   | { op: 'delete'; bucket: MemoryBucket; name: string };
 
 type StoredChange = {
@@ -50,8 +51,8 @@ type StoredChange = {
 };
 
 /**
- * 抽取模型想存、但目录装不下没存上的一条。装不下是因为摘要合计到了上限，只能合并或删减；
- * 这一条不能悄悄丢，要让用户看见，去腾位置。used / limit 是那个目录当时的摘要字数和上限。
+ * 常驻规则超过上下文预算而未写入；按需条目没有目录总量上限。
+ * 也用来读取旧版本的摘要超限记录。
  */
 export type MemoryBlocked = {
   bucket: MemoryBucket;
@@ -59,15 +60,17 @@ export type MemoryBlocked = {
   description: string;
   used: number;
   limit: number;
+  budget?: 'always';
 };
 
 type HistoryRecord =
-  | { kind: 'write'; id: string; timestamp: number; changes: StoredChange[]; blocked?: MemoryBlocked[] }
+  | ({ kind: 'write' } & MemoryWrite)
   | { kind: 'undo'; id: string; timestamp: number };
 
 /** 一次整理的结果。changes 为空、只有 blocked，说明这一问想记的都被拦下了。 */
-export type MemoryWrite = { id: string; timestamp: number; changes: StoredChange[]; blocked?: MemoryBlocked[] };
-export type ApplyResult = { write?: MemoryWrite; rejected: string[] };
+export type MemoryWrite = { id: string; timestamp: number; changes: StoredChange[]; blocked?: MemoryBlocked[]; failure?: string };
+export type ApplyResult = { write?: MemoryWrite; rejected: string[]; covered?: string[] };
+export type MemoryExpectation = string | { revision: string } | null;
 export type UndoResult = 'undone' | 'missing' | 'conflict';
 
 /** 确认一条提议时，它要改的记忆已经被别的写入改过：照着旧内容写的提议不能再盖上去。 */
@@ -86,19 +89,14 @@ export const MEMORY_LIMITS = {
   descriptionChars: 80,
   /** 单条正文上限。正文不进提示词，只防一条吃掉整次 memory_view。 */
   contentChars: 1500,
-  /**
-   * 每个目录进提示词的那部分（一行摘要）合计多少字。满了之后只能更新、合并、删除，不能再新增或变长。
-   * 按摘要计价是因为只有摘要进上下文：正文只在 memory_view 读全文时才出现，磁盘上放多少都不占。
-   * 现在平均一行约 85 字，5000 字大约能放 50 多行；描述都写满 80 字时一行约 120 字，能放 40 多行。
-   */
-  buckets: {
-    global: { summaryChars: 5000 },
-    project: { summaryChars: 5000 },
-  },
-  /** 用到上限的这个比例就标黄、夜里整理主动提合并：硬上限宽一点不烦人，软的一档保证及时清理。 */
-  softShare: 0.8,
-  /** 每次对话都全文带上的全局记忆（user 类：称呼、身份、总要遵守的偏好）合计放到多少字；放不下的退成摘要。 */
-  pinnedChars: 1500,
+  /** 两个作用域各有常驻预算，不能静默截断或降级仍有效的规则。 */
+  alwaysChars: 1500,
+  ruleChars: 320,
+  aliases: 6,
+  aliasChars: 48,
+  /** 自动召回的正文在两种作用域之间共享预算。 */
+  recallChars: 3500,
+  recallEntries: 5,
 } as const;
 
 export const DIARY_LIMITS = {
@@ -161,11 +159,44 @@ export function parseMemoryFile(text: string): Omit<MemoryEntry, 'bucket' | 'nam
   const content = (match ? normalized.slice(match[0].length) : normalized).trim();
   const type = (MEMORY_TYPES as readonly string[]).includes(fields.type ?? '') ? (fields.type as MemoryType) : 'user';
   const description = oneLine(fields.description ?? '') || oneLine(content).slice(0, MEMORY_LIMITS.descriptionChars);
-  return { type, description, content, updated: fields.updated ?? '' };
+  let aliases: string[] | undefined;
+  try { aliases = cleanAliases(JSON.parse(fields.aliases ?? 'null')); } catch { /* 旧文件没有别名也能读。 */ }
+  const mode = fields.mode === 'always' || fields.mode === 'on-demand' ? fields.mode : undefined;
+  return {
+    type, description, content, updated: fields.updated ?? '',
+    ...(mode ? { mode } : {}),
+    ...(mode === 'always' && fields.rule ? { rule: oneLine(fields.rule) } : {}),
+    ...(aliases?.length ? { aliases } : {}),
+  };
 }
 
-export function formatMemoryFile(entry: Pick<MemoryEntry, 'type' | 'description' | 'content' | 'updated'>): string {
-  return `---\ndescription: ${oneLine(entry.description)}\ntype: ${entry.type}\nupdated: ${entry.updated}\n---\n\n${entry.content.trim()}\n`;
+export function cleanAliases(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const entries = value.filter((item): item is string => typeof item === 'string').map(oneLine)
+    .filter((item) => item && item.length <= MEMORY_LIMITS.aliasChars && !looksLikeSecret(item));
+  const aliases = [...new Set(entries)].slice(0, MEMORY_LIMITS.aliases);
+  return aliases.length > 0 ? aliases : undefined;
+}
+
+export function parseMemoryLoading(value: Record<string, unknown>): MemoryLoading {
+  const mode = value.mode === 'always' || value.mode === 'on-demand' ? value.mode : undefined;
+  const aliases = cleanAliases(value.aliases);
+  return {
+    ...(mode ? { mode } : {}),
+    ...(mode === 'always' && typeof value.rule === 'string' ? { rule: oneLine(value.rule) } : {}),
+    ...(aliases ? { aliases } : {}),
+  };
+}
+
+export function formatMemoryFile(entry: Omit<MemoryEntry, 'bucket' | 'name'>): string {
+  const aliases = cleanAliases(entry.aliases);
+  const fields = [
+    `description: ${oneLine(entry.description)}`, `type: ${entry.type}`, `updated: ${entry.updated}`,
+    ...(entry.mode ? [`mode: ${entry.mode}`] : []),
+    ...(entry.mode === 'always' && entry.rule ? [`rule: ${oneLine(entry.rule)}`] : []),
+    ...(aliases ? [`aliases: ${JSON.stringify(aliases)}`] : []),
+  ];
+  return `---\n${fields.join('\n')}\n---\n\n${entry.content.trim()}\n`;
 }
 
 /**
@@ -234,56 +265,55 @@ export function memoryPath(bucket: MemoryBucket, name?: string): string {
 }
 
 /**
- * 一条摘要行，也是计入「摘要合计」的那部分：`- 名字 [类型] 什么时候用得上：结论`。
- * 不带路径：每行都写一遍 /memories/global/ 和 .md，几十行就是几百字的重复，目录小节标题里已经说了。
+ * 旧版目录摘要行格式，用于兼容和回归测试。
  */
 export function summaryLine(entry: Pick<MemoryEntry, 'name' | 'type' | 'description'>): string {
   return `- ${entry.name} [${entry.type}] ${entry.description}`;
 }
 
-/** 这些条目进提示词的摘要合计多少字（每行算上换行）。写入时按它判断装不装得下，界面上显示的也是它。 */
-export function summaryCharsOf(entries: readonly Pick<MemoryEntry, 'name' | 'type' | 'description'>[]): number {
-  return entries.reduce((sum, entry) => sum + summaryLine(entry).length + 1, 0);
+/**
+ * 未标注的旧条目用兼容策略读取；新条目按独立的加载标签处理。
+ */
+export function memoryMode(entry: Pick<MemoryEntry, 'bucket' | 'name' | 'type' | 'mode'>): MemoryMode {
+  // 兼容旧 Markdown，不批量改写；保留已有常驻身份，以及明确涉及行使权限的既有约定。
+  return entry.mode ?? (entry.bucket === 'global' && (entry.type === 'user' || entry.name === 'no-commit-without-review') ? 'always' : 'on-demand');
 }
 
-/**
- * 冻结进 system prompt 的记忆，分两层：
- * - 常驻全文：全局记忆里 user 类（称呼、身份、总要遵守的偏好），按名字顺序放到 pinnedChars 为止；
- * - 只有摘要：其余全局记忆和仓库记忆，一条一行（名字、类型、什么时候用得上），要细节再用 memory_view 读。
- * 正文不进提示词，写入上限因此按摘要算（见 buckets）。放不下全文的 user 类退到摘要那一层。同样的记忆总是同样的文本。
- */
+export function activeMemoryRule(entry: MemoryEntry): string {
+  return memoryMode(entry) === 'always' ? entry.rule || entry.content : '';
+}
+
+/** 合并提炼可以换说明，但不能悄悄丢掉或改写任一来源的常驻规则。 */
+export function preserveMergeRules(entries: readonly MemoryEntry[], loading: MemoryLoading): MemoryLoading {
+  const rules = [...new Set(entries.map(activeMemoryRule).map(oneLine).filter(Boolean))];
+  if (!rules.length) return loading;
+  const proposed = loading.rule;
+  const rule = proposed && rules.every((original) => proposed.includes(original)) ? proposed : rules.join('；');
+  if (rule.length > MEMORY_LIMITS.ruleChars) throw new MemoryConflictError('合并无法完整保留常驻规则，原条目均未改动');
+  return { ...loading, mode: 'always', rule };
+}
+
+export function alwaysCharsOf(entries: readonly MemoryEntry[]): number {
+  return entries.reduce((sum, entry) => {
+    const rule = activeMemoryRule(entry);
+    return sum + (rule ? activeRuleLine(entry, rule).length + 1 : 0);
+  }, 0);
+}
+
+function activeRuleLine(entry: MemoryEntry, rule: string): string {
+  return `- ${memoryPath(entry.bucket, entry.name)}：${rule}`;
+}
+
 export function formatMemoryContext(global: readonly MemoryEntry[], project: readonly MemoryEntry[] | null): string {
-  const summary = (entry: MemoryEntry) => summaryLine(entry);
-  const pinned: MemoryEntry[] = [];
-  const summarized: MemoryEntry[] = [];
-  let used = 0;
-  for (const entry of global) {
-    if (entry.type === 'user' && used + entry.content.length <= MEMORY_LIMITS.pinnedChars) {
-      pinned.push(entry);
-      used += entry.content.length;
-    } else {
-      summarized.push(entry);
-    }
-  }
-  const sections: string[] = [];
-  if (global.length === 0) sections.push(`全局记忆（${memoryPath('global')}）：还没有`);
-  if (pinned.length > 0) {
-    sections.push(
-      [
-        `全局记忆（${memoryPath('global')}，常驻全文）：`,
-        ...pinned.map((entry) => `### ${memoryPath('global', entry.name)} [${entry.type}] ${entry.description}\n${entry.content}`),
-      ].join('\n\n'),
-    );
-  }
-  if (summarized.length > 0) sections.push([`全局记忆（${memoryPath('global')}，只有摘要）：`, ...summarized.map(summary)].join('\n'));
-  if (project) {
-    sections.push(
-      project.length === 0
-        ? `仓库记忆（${memoryPath('project')}）：还没有`
-        : [`仓库记忆（${memoryPath('project')}，只有摘要）：`, ...project.map(summary)].join('\n'),
-    );
-  }
-  return sections.join('\n\n');
+  return [...global, ...(project ?? [])].flatMap((entry) => {
+    const rule = activeMemoryRule(entry);
+    return rule && !looksLikeSecret(rule) ? [activeRuleLine(entry, rule)] : [];
+  }).join('\n');
+}
+
+/** 只比较可编辑内容；旧提议只有正文，新提议还核对标签、规则、摘要和别名。 */
+export function memoryRevision(entry: Omit<MemoryEntry, 'bucket' | 'name'>): string {
+  return createHash('sha256').update(formatMemoryFile(entry)).digest('hex');
 }
 
 // ---- 日记 ----
@@ -378,6 +408,7 @@ export function formatRecent(projects: readonly RecentProject[]): string | undef
 
 export class MemoryStore {
   #chain: Promise<void> = Promise.resolve();
+  #entryCache = new Map<string, Map<string, { stamp: string; entry: MemoryEntry }>>();
 
   constructor(readonly root: string) {}
 
@@ -546,44 +577,114 @@ export class MemoryStore {
   }
 
   async #listDir(dir: string, bucket: MemoryBucket): Promise<MemoryEntry[]> {
-    let names: string[];
-    try {
-      names = await readdir(dir);
-    } catch (error) {
+    const files = await readdir(dir, { withFileTypes: true }).catch((error: unknown) => {
       if (isMissing(error)) return [];
       throw error;
-    }
+    });
+    const names = files.filter((file) => file.isFile() && file.name.endsWith('.md')).map((file) => file.name.slice(0, -3)).filter((name) => MEMORY_NAME.test(name)).sort();
+    const previous = this.#entryCache.get(dir);
+    const current = new Map<string, { stamp: string; entry: MemoryEntry }>();
     const entries: MemoryEntry[] = [];
-    for (const file of names.sort()) {
-      const name = file.endsWith('.md') ? file.slice(0, -3) : '';
-      if (!MEMORY_NAME.test(name)) continue;
-      try {
-        entries.push({ bucket, name, ...parseMemoryFile(await readFile(path.join(dir, file), 'utf8')) });
-      } catch {
-        // 读不了的文件（权限、正在被改名）跳过，不让整份记忆读不出来。
+    // 分小批并发检查文件指纹：规模增长时不串行等上千次 stat，也不一下开上千个文件。
+    for (let start = 0; start < names.length; start += 32) {
+      const batch = await Promise.all(names.slice(start, start + 32).map(async (name) => {
+        const file = path.join(dir, `${name}.md`);
+        try {
+          const info = await stat(file, { bigint: true });
+          const stamp = `${info.ino}/${info.size}/${info.mtimeNs}/${info.ctimeNs}`;
+          const cached = previous?.get(name);
+          if (cached?.stamp === stamp) return cached;
+          const entry: MemoryEntry = { bucket, name, ...parseMemoryFile(await readFile(file, 'utf8')) };
+          return looksLikeSecret(`${entry.description}\n${entry.rule ?? ''}\n${entry.content}`) ? undefined : { stamp, entry };
+        } catch {
+          return undefined; // 个别文件读不了，不挡其他记忆。
+        }
+      }));
+      for (const item of batch) if (item) {
+        current.set(item.entry.name, item);
+        entries.push(item.entry);
       }
     }
+    if (current.size) this.#entryCache.set(dir, current);
+    else this.#entryCache.delete(dir);
     return entries;
   }
 
-  /**
-   * 冻结进会话的记忆。仓库会话：全局全文 + 本仓库摘要 + 本仓库日记。
-   * 自由对话：全局全文 + 各仓库近况 + 自由对话的日记。sessions 是会话列表里绑了仓库的会话，只拼近况用。
-   */
+  /** 会话固定部分只保留日记和近况，长期记忆按轮实时读取。 */
   async context(projectRoot: string | null, options: { sessions?: readonly RecentSession[]; now?: Date } = {}): Promise<string> {
     const now = options.now ?? new Date();
-    const [global, project, diary, recent] = await Promise.all([
-      this.list('global', null),
-      projectRoot ? this.list('project', projectRoot) : Promise.resolve(null),
+    const [diary, recent] = await Promise.all([
       this.#readDiary(this.#diaryDir(projectRoot), now),
       projectRoot ? Promise.resolve(undefined) : this.#recent(options.sessions ?? [], now),
     ]);
-    const sections = [
-      formatMemoryContext(global, project),
-      recent,
-      formatDiarySection(projectRoot ? '/memories/project/diary' : '/memories/free/diary', diary),
-    ];
-    return sections.filter((section): section is string => Boolean(section)).join('\n\n');
+    return [recent, formatDiarySection(projectRoot ? '/memories/project/diary' : '/memories/free/diary', diary)].filter(Boolean).join('\n\n');
+  }
+
+  async turnContext(projectRoot: string | null, query: string): Promise<string> {
+    const [global, project] = await Promise.all([this.list('global', null), this.list('project', projectRoot)]);
+    const rules = formatMemoryContext(global, project);
+    const hits = searchMemoryEntries([...global, ...project].filter((entry) => memoryMode(entry) === 'on-demand'), query, MEMORY_LIMITS.recallEntries);
+    let budget: number = MEMORY_LIMITS.recallChars;
+    const recalled: string[] = [];
+    for (const { entry } of hits) {
+      const text = `${memoryPath(entry.bucket, entry.name)} · ${entry.description}\n${entry.content}`;
+      if (text.length + 2 > budget) continue;
+      budget -= text.length + 2;
+      recalled.push(text);
+    }
+    return [rules && `常驻约定（完整规则）：\n${rules}`, recalled.length > 0 && `本轮按需找到的资料：\n${recalled.join('\n\n')}`].filter(Boolean).join('\n\n');
+  }
+
+  async search(query: string, projectRoot: string | null, scope?: string): Promise<string> {
+    let entries: MemoryEntry[];
+    if (!scope) entries = [...await this.list('global', null), ...await this.list('project', projectRoot)];
+    else if (scope === '/memories/global') entries = await this.list('global', null);
+    else if (scope === '/memories/project' && projectRoot) entries = await this.list('project', projectRoot);
+    else if (scope.startsWith('/memories/projects/')) entries = await this.listAt('project', await this.#resolveProject(scope.slice('/memories/projects/'.length)));
+    else throw new Error('请选择 /memories/global、/memories/project 或 /memories/projects/<仓库>');
+    const hits = searchMemoryEntries(entries, query, MEMORY_LIMITS.recallEntries);
+    return hits.map(({ entry }) => {
+      const base = scope?.startsWith('/memories/projects/') ? scope : memoryPath(entry.bucket);
+      return `${base}/${entry.name}.md · ${memoryMode(entry) === 'always' ? '常驻' : '按需'} · ${entry.description}`;
+    }).join('\n') || '没有找到相关长期记忆。可换任务词、文件名或别名再查。';
+  }
+
+  /** 旧版本只在明确查询时读取，不进当前检索。删条目后不再取回它的旧正文。 */
+  async #revisions(bucket: MemoryBucket, dir: string, name: string): Promise<string> {
+    const current = (await this.#listDir(dir, bucket)).find((entry) => entry.name === name);
+    if (!current) return '这条记忆当前不存在。';
+    const files = await readdir(path.join(this.root, 'history'), { withFileTypes: true }).catch((error: unknown) => {
+      if (isMissing(error)) return [];
+      throw error;
+    });
+    const file = path.join(dir, `${name}.md`);
+    const revisions: { at: number; text: string }[] = [];
+    let createdAt = -Infinity;
+    for (const item of files) {
+      if (!item.isFile() || !item.name.endsWith('.jsonl')) continue;
+      const id = item.name.slice(0, -6);
+      if (!SESSION_ID.test(id)) continue;
+      for (const record of await this.#readHistory(id)) {
+        if (record.kind !== 'write' || !Number.isFinite(record.timestamp) || Math.abs(record.timestamp) > 8.64e15) continue;
+        for (const change of record.changes) {
+          if (!change || this.#changeFile(change) !== file) continue;
+          if (change.op === 'delete') createdAt = Math.max(createdAt, record.timestamp);
+          if (change.op === 'update' && typeof change.before === 'string') revisions.push({ at: record.timestamp, text: change.before });
+        }
+      }
+    }
+    const used = new Set([memoryRevision(current)]);
+    const blocks: string[] = [];
+    for (const { at, text } of revisions.sort((a, b) => b.at - a.at)) {
+      if (at < createdAt) continue;
+      const entry = parseMemoryFile(text);
+      const revision = memoryRevision(entry);
+      if (used.has(revision) || looksLikeSecret(text)) continue;
+      used.add(revision);
+      blocks.push(`${new Date(at).toISOString()} 被替换的版本 · ${entry.description}\n${[entry.rule, entry.content].filter(Boolean).join('\n')}`);
+      if (blocks.length === 5) break;
+    }
+    return blocks.length ? `以下只是旧版本，不代表现行约定。\n\n${blocks.join('\n\n')}` : '没有保留的旧版本。';
   }
 
   /**
@@ -651,6 +752,8 @@ export class MemoryStore {
     }
 
     const entryMatch = /^([^/]+)\.md$/.exec(rest);
+    const historyMatch = /^history\/([^/]+)\.md$/.exec(rest);
+    if (historyMatch && dir && MEMORY_NAME.test(historyMatch[1])) return this.#revisions(bucket, dir, historyMatch[1]);
     const diaryMatch = /^diary(?:\/([^/]+)\.md)?$/.exec(rest);
     if (!rest) {
       const entries = dir ? await this.#listDir(dir, bucket) : [];
@@ -672,7 +775,7 @@ export class MemoryStore {
     if (entryMatch && dir) {
       const entry = (await this.#listDir(dir, bucket)).find((item) => item.name === entryMatch[1]);
       if (!entry) throw new Error(`没有这条记忆：${target}。可能已经被删掉，用 memory_view 看 ${base} 的列表`);
-      return `${target}\n类型：${entry.type}　更新：${entry.updated || '未知'}\n摘要：${entry.description}\n\n${entry.content}`;
+      return `${target}\n类型：${entry.type}　加载：${memoryMode(entry) === 'always' ? '常驻' : '按需'}　更新：${entry.updated || '未知'}\n摘要：${entry.description}${entry.rule ? `\n常驻规则：${entry.rule}` : ''}\n\n${entry.content}`;
     }
     throw pathError();
   }
@@ -718,6 +821,25 @@ export class MemoryStore {
     });
   }
 
+  /** 整理模型判定覆盖后，复核它实际看过的版本；应用内的改写和状态提交不能交错。 */
+  async withCurrentRevision(bucket: MemoryBucket, key: string | null, name: string, revision: string, commit?: () => Promise<void>): Promise<boolean> {
+    return this.#locked(async () => {
+      const dir = this.#bucketDirAt(bucket, key);
+      if (!dir || !MEMORY_NAME.test(name)) return false;
+      const text = await readIfPresent(path.join(dir, `${name}.md`));
+      if (text === null || memoryRevision(parseMemoryFile(text)) !== revision) return false;
+      await commit?.();
+      return true;
+    });
+  }
+
+  /** 当场写入发生冲突之类的可重试失败，回到时间线也能看见。 */
+  async recordFailure(sessionId: string, failure: string, now: Date): Promise<MemoryWrite> {
+    const write = { id: `mem-${randomUUID().replaceAll('-', '')}`, timestamp: now.getTime(), changes: [], failure };
+    await this.#locked(() => this.#appendHistory(sessionId, { kind: 'write', ...write }));
+    return write;
+  }
+
   /** 校验并写入一问的改动。不合规的跳过，理由放进 rejected。全都没写时 write 为空。 */
   async apply(sessionId: string, projectRoot: string | null, actions: readonly MemoryAction[], now = new Date()): Promise<ApplyResult> {
     if (projectRoot) await this.touchIdentity(projectRoot);
@@ -733,55 +855,43 @@ export class MemoryStore {
     historyId: string,
     key: string | null,
     actions: readonly MemoryAction[],
-    expected: ReadonlyMap<string, string | null>,
+    expected: ReadonlyMap<string, MemoryExpectation>,
     now = new Date(),
+    options: { reportBlocked?: boolean; merge?: boolean } = {},
   ): Promise<ApplyResult> {
     return this.#locked(async () => {
+      const basis = new Map<string, MemoryEntry>();
+      const keyOf = ({ bucket, name }: MemoryAction) => `${bucket}/${name}`;
       for (const action of actions) {
-        const want = expected.get(`${action.bucket}/${action.name}`);
+        const want = expected.get(keyOf(action));
         if (want === undefined) continue;
         const dir = this.#bucketDirAt(action.bucket, key);
         const before = dir && MEMORY_NAME.test(action.name) ? await readIfPresent(path.join(dir, `${action.name}.md`)) : null;
-        const current = before === null ? null : parseMemoryFile(before).content;
-        if (current !== (want === null ? null : want.trim())) {
+        const current = before === null ? null : parseMemoryFile(before);
+        const matches = want === null ? current === null : current !== null &&
+          (typeof want === 'string' ? current.content === want.trim() : memoryRevision(current) === want.revision);
+        if (!matches) {
           throw new MemoryConflictError(`${memoryPath(action.bucket, action.name)} 在提议之后又改过了`);
         }
+        if (current) basis.set(keyOf(action), { ...current, bucket: action.bucket, name: action.name });
       }
-      // 先在内存里走一遍：合并是先删后写，写那一步要是被目录上限拦下，删掉的那几条就白删了。
-      const full = await this.#wouldBlock(key, actions);
-      if (full) throw new MemoryFullError(full);
-      return this.#apply(historyId, key, actions, now, actions.length);
+      const merged = options.merge ? actions.map((action) => {
+        if (action.op !== 'save') return action;
+        const sources = actions.filter((source) => source.bucket === action.bucket && (source.op === 'delete' || source.name === action.name))
+          .flatMap((source) => basis.get(keyOf(source)) ?? []);
+        return { ...action, ...preserveMergeRules(sources, action) };
+      }) : actions;
+      return this.#apply(historyId, key, merged, now, actions.length, { reviewed: true, reportBlocked: options.reportBlocked });
     });
   }
 
-  /** 按顺序做完这些改动，会不会有一步被摘要上限拦下。拦下时给出原因。和 #apply 的判断一致。 */
-  async #wouldBlock(key: string | null, actions: readonly MemoryAction[]): Promise<string | undefined> {
-    const lines = new Map<MemoryBucket, Map<string, string>>();
-    for (const action of actions) {
-      let bucket = lines.get(action.bucket);
-      if (!bucket) {
-        bucket = new Map((await this.listAt(action.bucket, key)).map((entry) => [entry.name, summaryLine(entry)]));
-        lines.set(action.bucket, bucket);
-      }
-      if (action.op === 'delete') {
-        bucket.delete(action.name);
-        continue;
-      }
-      const limit = MEMORY_LIMITS.buckets[action.bucket];
-      const previous = bucket.get(action.name)?.length;
-      const others = [...bucket].filter(([name]) => name !== action.name);
-      const used = others.reduce((sum, [, line]) => sum + line.length + 1, 0);
-      const line = summaryLine(action).length + 1;
-      if (used + line > limit.summaryChars && line > (previous ?? 0)) return `这个目录的摘要已经到上限了（${used}/${limit.summaryChars} 字）`;
-      bucket.set(action.name, summaryLine(action));
-    }
-    return undefined;
-  }
-
-  async #apply(sessionId: string, projectKeyValue: string | null, actions: readonly MemoryAction[], now: Date, maxActions: number): Promise<ApplyResult> {
+  async #apply(sessionId: string, projectKeyValue: string | null, actions: readonly MemoryAction[], now: Date, maxActions: number, options: { reviewed?: boolean; reportBlocked?: boolean } = {}): Promise<ApplyResult> {
     const rejected: string[] = [];
     const blocked: MemoryBlocked[] = [];
+    const covered: string[] = [];
     const changes: StoredChange[] = [];
+    const staged: { file: string; change: StoredChange }[] = [];
+    const directories = new Map<MemoryBucket, Map<string, MemoryEntry>>();
     const id = `mem-${randomUUID().replaceAll('-', '')}`;
     const timestamp = now.getTime();
     const updated = localDate(now);
@@ -799,36 +909,73 @@ export class MemoryStore {
         }
         const dir = this.#bucketDirAt(action.bucket, projectKeyValue)!;
         const file = path.join(dir, `${action.name}.md`);
-        const before = await readIfPresent(file);
+        const earlier = staged.findLast((entry) => entry.file === file);
+        const before = earlier ? earlier.change.after : await readIfPresent(file);
+        const previous = before === null ? undefined : { bucket: action.bucket, name: action.name, ...parseMemoryFile(before) };
         const key = action.bucket === 'project' ? projectKeyValue : null;
+        let entries = directories.get(action.bucket);
+        if (!entries) {
+          entries = new Map((await this.listAt(action.bucket, projectKeyValue)).map((entry) => [entry.name, entry]));
+          directories.set(action.bucket, entries);
+        }
 
         if (action.op === 'delete') {
           if (before === null) {
             rejected.push(`${label}：没有这条记忆`);
             continue;
           }
-          await unlink(file);
-          changes.push({ op: 'delete', bucket: action.bucket, projectKey: key, name: action.name, description: parseMemoryFile(before).description, before, after: null });
+          entries.delete(action.name);
+          staged.push({ file, change: { op: 'delete', bucket: action.bucket, projectKey: key, name: action.name, description: previous!.description, before, after: null } });
           continue;
         }
 
-        if (before !== null && sameMemory(parseMemoryFile(before), action)) continue;
-        const limit = MEMORY_LIMITS.buckets[action.bucket];
-        // 装不装得下按摘要算：正文不进提示词，只占磁盘。
-        const others = (await this.listAt(action.bucket, projectKeyValue)).filter((entry) => entry.name !== action.name);
-        const brief = { bucket: action.bucket, name: action.name, description: oneLine(action.description) };
-        const used = summaryCharsOf(others);
-        const previous = before === null ? 0 : summaryLine({ name: action.name, ...parseMemoryFile(before) }).length + 1;
-        const line = summaryLine(action).length + 1;
-        if (used + line > limit.summaryChars && line > previous) {
-          rejected.push(`${label}：这个目录的摘要已经到上限了（${used}/${limit.summaryChars} 字），只能合并或删减`);
-          blocked.push({ ...brief, used, limit: limit.summaryChars });
+        const mode = action.mode ?? (previous ? memoryMode(previous) : 'on-demand');
+        const unchangedRule = !action.mode && previous && (!previous.rule || previous.content === action.content.trim())
+          ? previous.rule || action.content.trim() : undefined;
+        const rule = mode === 'always' ? action.rule || unchangedRule : undefined;
+        const entry: MemoryEntry = {
+          bucket: action.bucket, name: action.name, type: action.type, description: oneLine(action.description), content: action.content.trim(), updated,
+          mode, ...(rule ? { rule } : {}), aliases: cleanAliases(action.aliases) ?? previous?.aliases,
+        };
+        if (mode === 'always' && (!rule || (rule.length > MEMORY_LIMITS.ruleChars && rule !== previous?.content))) {
+          rejected.push(`${label}：常驻需要一条不超过 ${MEMORY_LIMITS.ruleChars} 字的完整规则`);
           continue;
         }
-        const after = formatMemoryFile({ type: action.type, description: action.description, content: action.content, updated });
-        await mkdir(dir, { recursive: true });
-        await writeAtomic(file, after);
-        changes.push({ op: before === null ? 'create' : 'update', bucket: action.bucket, projectKey: key, name: action.name, description: oneLine(action.description), before, after });
+        if (previous && sameMemory(previous, entry)) {
+          if (actions.length === 1) covered.push(label);
+          continue;
+        }
+        const others = [...entries.values()].filter((item) => item.name !== action.name);
+        const duplicate = !previous && others.find((item) => item.content === entry.content && memoryMode(item) === mode &&
+          activeMemoryRule(item) === activeMemoryRule(entry) && (item.description === entry.description || entry.content.length >= 32));
+        if (duplicate) {
+          covered.push(memoryPath(action.bucket, duplicate.name));
+          continue;
+        }
+        const used = alwaysCharsOf(others);
+        const line = alwaysCharsOf([entry]);
+        const limit = MEMORY_LIMITS.alwaysChars;
+        if (line > 0 && used + line > limit && line > alwaysCharsOf(previous ? [previous] : [])) {
+          const reason = `${label}：常驻规则将超过上下文预算（${used + line}/${limit} 字），按需记忆不受限制`;
+          if (options.reviewed && !options.reportBlocked) throw new MemoryFullError(reason);
+          rejected.push(reason);
+          blocked.push({ bucket: action.bucket, name: action.name, description: entry.description, used, limit, budget: 'always' });
+          continue;
+        }
+        const after = formatMemoryFile(entry);
+        entries.set(action.name, entry);
+        staged.push({ file, change: { op: before === null ? 'create' : 'update', bucket: action.bucket, projectKey: key, name: action.name, description: entry.description, before, after } });
+      }
+      // 含删除的合并只要有一步未通过就不动；彼此独立的显式新增不因另一条超常驻预算而搁置。
+      const safeToCommit = !options.reviewed || !(rejected.length || covered.length) ||
+        (options.reportBlocked && rejected.length === blocked.length && actions.every((action) => action.op === 'save'));
+      for (const { file, change } of safeToCommit ? staged : []) {
+        if (change.after === null) await unlink(file);
+        else {
+          await mkdir(path.dirname(file), { recursive: true });
+          await writeAtomic(file, change.after);
+        }
+        changes.push(change);
       }
     } finally {
       // 写到一半出错也要把已经落盘的那几条记下来，撤销才找得到。被拦下的也记一笔：重开会话后提示还在。
@@ -836,8 +983,9 @@ export class MemoryStore {
         await this.#appendHistory(sessionId, { kind: 'write', id, timestamp, changes, ...(blocked.length > 0 ? { blocked } : {}) });
       }
     }
-    if (changes.length === 0 && blocked.length === 0) return { rejected };
-    return { write: { id, timestamp, changes, ...(blocked.length > 0 ? { blocked } : {}) }, rejected };
+    const result: ApplyResult = { rejected, ...(covered.length ? { covered } : {}) };
+    if (changes.length || blocked.length) result.write = { id, timestamp, changes, ...(blocked.length ? { blocked } : {}) };
+    return result;
   }
 
   /** 撤销一次写入。任何一个文件在那之后又被改过，就整条不撤，返回 conflict。 */
@@ -1047,6 +1195,7 @@ export function memoryItem(write: MemoryWrite, state: 'saved' | 'undone' = 'save
     kind: 'memory',
     timestamp: write.timestamp,
     changes: write.changes.map((change) => ({ op: change.op, path: memoryPath(change.bucket, change.name), description: change.description })),
+    ...(write.failure ? { failure: write.failure } : {}),
     ...(write.blocked?.length
       ? {
           blocked: write.blocked.map((item) => ({
@@ -1054,6 +1203,7 @@ export function memoryItem(write: MemoryWrite, state: 'saved' | 'undone' = 'save
             description: item.description,
             used: item.used,
             limit: item.limit,
+            ...(item.budget ? { budget: item.budget } : {}),
           })),
         }
       : {}),
@@ -1083,13 +1233,15 @@ function validateAction(action: MemoryAction, hasProject: boolean): string | und
   if (description.length > MEMORY_LIMITS.descriptionChars) return `摘要超过 ${MEMORY_LIMITS.descriptionChars} 字`;
   if (!action.content.trim()) return '内容是空的';
   if (action.content.length > MEMORY_LIMITS.contentChars) return `内容超过 ${MEMORY_LIMITS.contentChars} 字`;
-  if (looksLikeSecret(`${action.name}\n${description}\n${action.content}`)) return '内容像是密钥或密码，不记';
+  if (looksLikeSecret(`${action.name}\n${description}\n${action.content}\n${action.rule ?? ''}`)) return '内容像是密钥或密码，不记';
   return undefined;
 }
 
 /** 只是换了一天重写一遍同样的内容，不算改动。 */
-function sameMemory(existing: Omit<MemoryEntry, 'bucket' | 'name'>, action: Extract<MemoryAction, { op: 'save' }>): boolean {
-  return existing.type === action.type && existing.description === oneLine(action.description) && existing.content === action.content.trim();
+function sameMemory(existing: MemoryEntry, next: MemoryEntry): boolean {
+  return existing.type === next.type && existing.description === next.description && existing.content === next.content &&
+    memoryMode(existing) === memoryMode(next) && activeMemoryRule(existing) === activeMemoryRule(next) &&
+    JSON.stringify(existing.aliases ?? []) === JSON.stringify(next.aliases ?? []);
 }
 
 // ---- 冻结进会话 ----
@@ -1103,12 +1255,10 @@ export const MEMORY_CONTEXT_ENTRY = 'xiaohei.memory-context';
 /**
  * 冻结进会话的记忆。text 是记忆和日记；self 是「小黑自己」（性格 + 心情，见 memory-self.ts），两样都没有或者老会话时没有。
  */
-export type FrozenMemory = { text: string; self?: string };
+export type FrozenMemory = { text: string; self?: string; version?: 2 };
 
 /**
- * 这个会话的记忆（全局全文 + 仓库索引 + 日记，自由对话再加各仓库近况）和小黑的性格心情。第一次用时生成并写进会话，之后一直用这一份：
- * system prompt 每一问都要逐字节一致，前缀缓存才命中。新记的内容、刚确认的性格心情到下一个会话才看得到。
- * sessions、self 只在真的要生成时才取：后面几问不用再读。
+ * 冻结的是日记、近况、性格心情，不是长期记忆。老会话第一次打开时替换旧摘要快照，保留原来的性格心情。
  */
 export async function frozenMemoryContext(
   session: ContextSession,
@@ -1118,12 +1268,12 @@ export async function frozenMemoryContext(
   self?: () => Promise<string | undefined>,
 ): Promise<FrozenMemory> {
   const frozen = readFrozenMemoryContext(session.getBranch());
-  if (frozen !== undefined) return frozen;
+  if (frozen?.version === 2) return frozen;
   const [text, selfText] = await Promise.all([
-    store.context(projectRoot, { sessions: sessions ? await sessions() : [] }),
-    self ? self().catch(() => undefined) : Promise.resolve(undefined),
+    frozen ? Promise.resolve(legacyDiaryContext(frozen.text)) : store.context(projectRoot, { sessions: sessions ? await sessions() : [] }),
+    frozen ? Promise.resolve(frozen.self) : self ? self().catch(() => undefined) : Promise.resolve(undefined),
   ]);
-  const memory: FrozenMemory = selfText ? { text, self: selfText } : { text };
+  const memory: FrozenMemory = { text, version: 2, ...(selfText ? { self: selfText } : {}) };
   session.appendCustomEntry(MEMORY_CONTEXT_ENTRY, memory);
   return memory;
 }
@@ -1133,21 +1283,43 @@ export function readFrozenMemoryContext(branch: readonly ContextEntryLike[]): Fr
   for (let index = branch.length - 1; index >= 0; index--) {
     const entry = branch[index];
     if (entry.type !== 'custom' || entry.customType !== MEMORY_CONTEXT_ENTRY) continue;
-    const data = entry.data as { text?: unknown; self?: unknown } | undefined;
+    const data = entry.data as { text?: unknown; self?: unknown; version?: unknown } | undefined;
     if (typeof data?.text !== 'string') continue;
-    return typeof data.self === 'string' && data.self ? { text: data.text, self: data.self } : { text: data.text };
+    return { text: data.text, ...(typeof data.self === 'string' && data.self ? { self: data.self } : {}), ...(data.version === 2 ? { version: 2 } : {}) };
   }
   return undefined;
 }
 
-// ---- memory_view 工具 ----
+function legacyDiaryContext(text: string): string {
+  const start = text.search(/^(?:近况（最近 \d+ 天在各仓库做的事|最近的日记（\/memories\/)/m);
+  return start < 0 ? '' : text.slice(start);
+}
+
+// ---- 只读记忆工具 ----
+
+export function createMemorySearchTool(store: MemoryStore, projectRoot: string | null): ToolDefinition {
+  return defineTool({
+    name: 'memory_search',
+    label: '搜索记忆',
+    description: '按主题、文件名、别名搜索最新长期记忆；默认只查全局和当前仓库。命中后用 memory_view 读正文，不能写入。',
+    parameters: Type.Object({
+      query: Type.String({ maxLength: 1000 }),
+      scope: Type.Optional(Type.String({ description: '/memories/global、/memories/project 或明确指定 /memories/projects/<仓库>' })),
+    }),
+    executionMode: 'parallel',
+    execute: async (_id, { query, scope }) => {
+      try { return toolResult(await store.search(query, projectRoot, scope), false); }
+      catch (error) { return toolResult(error instanceof Error ? error.message : String(error), true); }
+    },
+  });
+}
 
 export function createMemoryViewTool(store: MemoryStore, projectRoot: string | null): ToolDefinition {
   return defineTool({
     name: 'memory_view',
     label: '查看记忆',
     description:
-      '只读查看跨会话记忆。path 给 /memories 列出目录；/memories/global、/memories/project 列出长期记忆，加 /<名字>.md 读全文；/memories/project/diary/<日期>.md 读本仓库某天的日记；/memories/projects 列出所有仓库，/memories/projects/<仓库> 看那个仓库的长期记忆和日记；/memories/free/diary 是自由对话的日记；/memories/self/persona.md、/memories/self/mood.md 是小黑自己的性格和心情。不能写入。',
+      '只读查看跨会话记忆。path 给 /memories 列出目录；/memories/global、/memories/project 列出长期记忆，加 /<名字>.md 读全文；/memories/project/diary/<日期>.md 读本仓库某天的日记；/memories/projects 列出所有仓库，/memories/projects/<仓库> 看那个仓库的长期记忆和日记；/memories/free/diary 是自由对话的日记；/memories/self/persona.md、/memories/self/mood.md 是小黑自己的性格和心情。明确询问旧版本时，用 /memories/global/history/<名字>.md 或仓库目录下相同的 history/<名字>.md。不能写入。',
     parameters: Type.Object({
       path: Type.String({ description: '例如 /memories/global/prefer-pnpm.md、/memories/projects/my-agent/diary/2026-12-07.md' }),
     }),

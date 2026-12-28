@@ -7,8 +7,7 @@ import { chatToolNames, systemPromptFor } from './agent.ts';
 import { parseActions } from './memory-extract.ts';
 import {
   DIARY_LIMITS,
-  formatMemoryContext,
-  summaryCharsOf,
+  alwaysCharsOf,
   summaryLine,
   MEMORY_CONTEXT_ENTRY,
   MEMORY_LIMITS,
@@ -46,7 +45,7 @@ async function withStore(check: (store: MemoryStore, root: string) => Promise<vo
 async function fillSummary(root: string, bucket: 'global' | 'project', key = REPO): Promise<number> {
   const dir = bucket === 'global' ? path.join(root, 'global') : path.join(root, 'projects', projectKey(key));
   await mkdir(dir, { recursive: true });
-  const limit = MEMORY_LIMITS.buckets[bucket].summaryChars;
+  const limit = 5000;
   let used = 0;
   for (let index = 0; used <= limit; index++) {
     const description = `第 ${index} 条的说明`.padEnd(MEMORY_LIMITS.descriptionChars, '。');
@@ -151,63 +150,30 @@ describe('MemoryStore.apply', () => {
       assert.match(result.rejected[0], /最多改 2 条/);
     }));
 
-  it('摘要到上限不能新增，但能更新已有的（把摘要改短）', () =>
+  it('两个作用域超过旧的 5000 字仍能保存按需记忆', () =>
     withStore(async (store) => {
-      await fillSummary(store.root, 'global');
-      const extra = await store.apply(SESSION, null, [save('extra', { description: '新的：一句' })], DAY);
-      assert.match(extra.rejected[0], /摘要已经到上限/);
-      const shrink = await store.apply(SESSION, null, [save('fill-0', { description: '短' })], DAY);
-      assert.equal(shrink.write?.changes[0].op, 'update');
-      // 正文再长也不影响：正文不进提示词。
-      const long = await store.apply(SESSION, null, [save('fill-1', { description: '短', content: 'x'.repeat(MEMORY_LIMITS.contentChars) })], DAY);
-      assert.equal(long.write?.changes[0].op, 'update');
+      for (const bucket of ['global', 'project'] as const) {
+        assert.ok(await fillSummary(store.root, bucket) > 5000);
+        const saved = await store.apply(SESSION, REPO, [save(`extra-${bucket}`, { bucket, mode: 'on-demand' })], DAY);
+        assert.equal(saved.write?.changes[0].op, 'create');
+      }
     }));
 
-  it('摘要到上限被拦下的那条不能悄悄丢：带着用量回给界面，重开会话还在', () =>
-    withStore(async (store) => {
-      const used = await fillSummary(store.root, 'global');
-      const extra = await store.apply(SESSION, null, [save('extra', { description: '用户说「提交」就是 commit+push' })], DAY);
-
-      // 只有被拦下的：没有任何改动，但仍有一次整理的结果可以显示。
-      assert.deepEqual(extra.write?.changes, []);
-      assert.equal(extra.write?.blocked?.length, 1);
-      assert.equal(extra.write?.blocked?.[0].used, used);
-      assert.equal(extra.write?.blocked?.[0].limit, MEMORY_LIMITS.buckets.global.summaryChars);
-
-      const item = memoryItem(extra.write!);
-      assert.deepEqual(item.changes, []);
-      assert.deepEqual(item.blocked, [
-        {
-          path: '/memories/global/extra.md',
-          description: '用户说「提交」就是 commit+push',
-          used,
-          limit: MEMORY_LIMITS.buckets.global.summaryChars,
-        },
-      ]);
-
-      // 重开会话：从落盘的记录里还能读出来。
-      const items = await store.timeline(SESSION);
-      assert.equal(items.at(-1)?.blocked?.[0].description, '用户说「提交」就是 commit+push');
-      // 记忆本身没被写进去。
-      assert.ok(!(await store.list('global', null)).some((entry) => entry.name === 'extra'));
-    }));
-
-  it('一问里一条写成、一条被拦下：同一行里都有，撤销只撤写成的那条', () =>
-    withStore(async (store) => {
-      // 装满了：把已有的一条改短腾出位置能通过，再新增一条长的就被拦下。
-      await fillSummary(store.root, 'global');
-      const before = (await store.list('global', null)).find((entry) => entry.name === 'fill-0')!;
-      const mixed = await store.apply(
-        SESSION,
-        null,
-        [save('fill-0', { description: '短' }), save('extra', { description: '长'.repeat(MEMORY_LIMITS.descriptionChars) })],
-        DAY,
-      );
+  it('常驻预算只限制常驻写入；同时写成的按需条目可撤回', () =>
+    withStore(async (store, root) => {
+      const dir = path.join(root, 'global');
+      await mkdir(dir, { recursive: true });
+      for (let index = 0; index < 5; index++) {
+        await writeFile(path.join(dir, `always-${index}.md`), formatMemoryFile({ type: 'feedback', description: '常驻规则', content: '原因', updated: '', mode: 'always', rule: `规则 ${index}：`.padEnd(255, '约') }));
+      }
+      const used = alwaysCharsOf(await store.list('global', null));
+      const mixed = await store.apply(SESSION, null, [save('ordinary'), save('extra', { mode: 'always', rule: '不能擅自交付'.repeat(40), description: '长期规则' })], DAY);
       assert.equal(mixed.write?.changes.length, 1);
-      assert.equal(mixed.write?.blocked?.length, 1);
+      assert.match(mixed.rejected[0], /常驻规则将超过上下文预算/);
+      assert.deepEqual(memoryItem(mixed.write!).blocked, [{ path: '/memories/global/extra.md', description: '长期规则', used, limit: MEMORY_LIMITS.alwaysChars, budget: 'always' }]);
+      assert.equal((await store.timeline(SESSION)).at(-1)?.blocked?.[0].description, '长期规则');
       assert.equal(await store.undo(SESSION, mixed.write!.id), 'undone');
-      // 撤销把改短的那条放回去了，被拦下的本来就没写。
-      assert.equal((await store.list('global', null)).find((entry) => entry.name === 'fill-0')?.description, before.description);
+      assert.equal((await store.list('global', null)).length, 5);
     }));
 
   it('不是因为满了被拒的（名字不合规之类）不提示用户', () =>
@@ -299,7 +265,8 @@ describe('frozenMemoryContext', () => {
         return '小黑自己：测试性格';
       };
       const context = await frozenMemoryContext(session, store, null, undefined, self);
-      assert.match(context.text, /关于 first/);
+      assert.equal(context.text, '');
+      assert.equal(context.version, 2);
       assert.equal(context.self, '小黑自己：测试性格');
       assert.equal(branch.filter((entry) => entry.customType === MEMORY_CONTEXT_ENTRY).length, 1);
 
@@ -312,85 +279,58 @@ describe('frozenMemoryContext', () => {
 
   it('老会话冻结的只有记忆正文，照旧读得出来；性格取不到也不挡记忆', () =>
     withStore(async (store) => {
-      const branch = [{ type: 'custom', customType: MEMORY_CONTEXT_ENTRY, data: { text: '老的记忆' } }];
+      const diary = '最近的日记（/memories/free/diary，旧日记）：\n- 保留的记录';
+      const branch = [{ type: 'custom', customType: MEMORY_CONTEXT_ENTRY, data: { text: `过时约定\n\n${diary}`, self: '原性格' } }];
       const old = { getBranch: () => branch, appendCustomEntry: () => 'x' };
-      assert.deepEqual(await frozenMemoryContext(old, store, null), { text: '老的记忆' });
+      assert.deepEqual(await frozenMemoryContext(old, store, null), { text: diary, self: '原性格', version: 2 });
 
       const fresh: { type: string; customType?: string; data?: unknown }[] = [];
       const session = { getBranch: () => fresh, appendCustomEntry: (customType: string, data?: unknown) => (fresh.push({ type: 'custom', customType, data }), '1') };
       const context = await frozenMemoryContext(session, store, null, undefined, () => Promise.reject(new Error('读不了')));
       assert.equal(context.self, undefined);
-      assert.match(context.text, /全局记忆/);
+      assert.equal(context.text, '');
     }));
 });
 
-describe('MemoryStore.context', () => {
-  it('user 类全局记忆常驻全文，其余全局记忆和仓库记忆只放摘要', () =>
+describe('长期记忆实时读取', () => {
+  it('常驻与类型无关，只传完整规则；按需召回可跨表述且不串仓', () =>
     withStore(async (store) => {
-      await store.apply(
-        SESSION,
-        REPO,
-        [
-          save('call-me', { type: 'user', description: '称呼用户时：叫主人' }),
-          save('pref', { description: '装依赖时：用 pnpm' }),
-        ],
-        DAY,
-      );
-      await store.apply(SESSION, REPO, [save('rule', { bucket: 'project', type: 'project', description: '发版前：先跑 eval' })], DAY);
-      const context = await store.context(REPO);
-      assert.match(context, /全局记忆（\/memories\/global，常驻全文）[\s\S]*### \/memories\/global\/call-me\.md \[user\] 称呼用户时：叫主人\ncall-me 的内容/);
-      assert.match(context, /全局记忆（\/memories\/global，只有摘要）：\n- pref \[feedback\] 装依赖时：用 pnpm\n\n/);
-      assert.match(context, /仓库记忆（\/memories\/project，只有摘要）：\n- rule \[project\] 发版前：先跑 eval$/);
-      assert.doesNotMatch(context, /pref 的内容|rule 的内容/);
+      await store.apply(SESSION, REPO, [
+        save('approval', { type: 'feedback', mode: 'always', rule: '未经主人明确允许，不提交、不推送。', content: '这段是来历，不进入模型。' }),
+        save('address', { type: 'user', mode: 'on-demand', description: '向外邮寄时用的地址' }),
+      ], DAY);
+      const action = save('app-update', { bucket: 'project', type: 'project', description: '应用更新：重新构建并安装', content: '已安装的 App 必须重新打包并替换，才能看到渲染层变化。' });
+      await store.apply(SESSION, REPO, [action], DAY);
+      await store.apply(SESSION, '/fake/other', [save('app-update', { bucket: 'project', description: '应用更新：重新构建并安装', content: '另一个仓库的私有规则' })], DAY);
+      const query = '我把窗口关了再打开能看到刚改的 UI 吗';
+      const text = await store.turnContext(REPO, query);
+      assert.match(text, /未经主人明确允许，不提交、不推送。/);
+      assert.match(text, /必须重新打包并替换/);
+      assert.doesNotMatch(text, /来历|邮寄|另一个仓库/);
+      assert.doesNotMatch(await store.turnContext(null, query), /重新打包/);
+      assert.match(await store.search('重新打包', REPO, '/memories/project'), /app-update\.md/);
+      assert.match(await store.search('重新打包', REPO, '/memories/projects/other'), /projects\/other\/app-update/);
+      assert.doesNotMatch(await store.turnContext(REPO, '你好'), /app-update/);
+      await store.apply(SESSION, REPO, [{ ...action, content: '新版改为热更新，不再重新打包。' } as MemoryAction], DAY);
+      const changed = await store.turnContext(REPO, query);
+      assert.match(changed, /新版改为热更新/);
+      assert.doesNotMatch(changed, /必须重新打包并替换/);
+      const history = await store.view('/memories/project/history/app-update.md', REPO);
+      assert.match(history, /旧版本[\s\S]*必须重新打包并替换/);
+      await store.apply(SESSION, REPO, [{ op: 'delete', bucket: 'project', name: 'app-update' }], DAY);
+      assert.equal(await store.view('/memories/project/history/app-update.md', REPO), '这条记忆当前不存在。');
     }));
 
-  it('只有 feedback 类时没有常驻那一段', () =>
-    withStore(async (store) => {
-      await store.apply(SESSION, null, [save('pref')], DAY);
-      const context = await store.context(null);
-      assert.doesNotMatch(context, /常驻全文/);
-      assert.match(context, /^全局记忆（\/memories\/global，只有摘要）：\n- pref \[feedback\] 关于 pref$/);
-    }));
-
-  it('常驻的 user 类超过 pinnedChars 时，后面的退成摘要', () =>
-    withStore(async (store) => {
-      // 手改的文件不经过 apply 的上限，加载时要自己兜住。
-      const dir = path.join(store.root, 'global');
+  it('旧文件的规则继续生效，不批量改写；会话固定部分没有长期记忆', () =>
+    withStore(async (store, root) => {
+      const dir = path.join(root, 'global');
       await mkdir(dir, { recursive: true });
-      const write = (name: string, size: number) =>
-        writeFile(path.join(dir, `${name}.md`), formatMemoryFile({ type: 'user', description: `摘要 ${name}`, content: `${name}:${'x'.repeat(size)}`, updated: '' }));
-      await write('a-small', 10);
-      await write('b-big', MEMORY_LIMITS.pinnedChars);
-      await write('c-small', 10);
-      const context = await store.context(null);
-      assert.match(context, /a-small:x/);
-      assert.doesNotMatch(context, /b-big:x/);
-      // 放不下的退成摘要，后面放得下的照样常驻。按名字顺序逐条判断，同样的记忆总是同样的文本。
-      assert.match(context, /c-small:x/);
-      assert.match(context, /只有摘要）：\n- b-big \[user\] 摘要 b-big$/m);
-    }));
-
-  it('上限按摘要算：进上下文的那几行加起来就是计价的数', () =>
-    withStore(async (store) => {
-      await store.apply(SESSION, null, [save('a', { description: '甲：一句' }), save('b', { description: '乙：一句' })], DAY);
-      await store.apply(SESSION, REPO, [save('c', { bucket: 'project', description: '丙：一句' })], DAY);
-      const global = await store.list('global', null);
-      const project = await store.list('project', REPO);
-      assert.equal(summaryCharsOf(global), global.reduce((sum, entry) => sum + summaryLine(entry).length + 1, 0));
-      // 和拼进提示词的是同一份：摘要合计 = 记忆段里那几个摘要行 + 小节标题。
-      const text = formatMemoryContext(global, project);
-      const lines = text.split('\n').filter((line) => line.startsWith('- '));
-      assert.equal(lines.length, 3);
-      assert.equal(lines.reduce((sum, line) => sum + line.length + 1, 0), summaryCharsOf([...global, ...project]));
-      assert.ok(lines.every((line) => !line.includes('/memories/')));
-      // 摘要行平均不超过 100 字：5000 字的上限能放 50 行上下。
-      assert.ok(summaryCharsOf(global) / global.length < 100);
-    }));
-
-  it('没有记忆时说明还没有，没绑仓库时不提仓库记忆', () =>
-    withStore(async (store) => {
-      assert.equal(await store.context(REPO), '全局记忆（/memories/global）：还没有\n\n仓库记忆（/memories/project）：还没有');
-      assert.equal(await store.context(null), '全局记忆（/memories/global）：还没有');
+      const original = formatMemoryFile({ type: 'user', description: '怎么称呼', content: '称呼用户为主人', updated: '' });
+      const file = path.join(dir, 'call-me.md');
+      await writeFile(file, original);
+      assert.match(await store.turnContext(null, ''), /称呼用户为主人/);
+      assert.equal(await store.context(null), '');
+      assert.equal(await readFile(file, 'utf8'), original);
     }));
 });
 
@@ -468,7 +408,7 @@ describe('日记', () => {
       const context = await store.context(REPO, { now: at(7, 12) });
       assert.match(
         context,
-        /仓库记忆（\/memories\/project）：还没有\n\n最近的日记（\/memories\/project\/diary，[^\n]*）：\n2026-12-06\n- 18:20 定了日记按仓库分存\n2026-12-07\n- 10:02 开始实现第一步$/,
+        /最近的日记（\/memories\/project\/diary，[^\n]*）：\n2026-12-06\n- 18:20 定了日记按仓库分存\n2026-12-07\n- 10:02 开始实现第一步$/,
       );
       assert.doesNotMatch(context, /别的仓库|近况/);
       // 14 天以前的不加载。
@@ -494,7 +434,7 @@ describe('日记', () => {
       assert.doesNotMatch(context, /新会话|一个月前|坏时间|进展一/);
       assert.match(context, /最近的日记（\/memories\/free\/diary，[^\n]*）：\n2026-12-07\n- 12:00 中午吃了牛肉面$/);
       // 没有会话也没有日记时不加这两段。
-      assert.equal(await store.context(null, { now: at(30, 12) }), '全局记忆（/memories/global）：还没有');
+      assert.equal(await store.context(null, { now: at(30, 12) }), '');
     }));
 
   it('近况放不下的仓库只列名字', () =>
@@ -613,9 +553,8 @@ describe('agent 接入记忆', () => {
   it('有记忆时记忆段在最后；没有时 prompt 不变', () => {
     const prompt = systemPromptFor(true, false, '', '仓库记忆（/memories/project，只有摘要）：\n- /memories/project/a.md [project] 测试');
     assert.ok(prompt.endsWith('- /memories/project/a.md [project] 测试'));
-    assert.match(prompt, /用户这次没提也一样/);
-    assert.match(prompt, /动手做仓库里的事之前先对一遍/);
-    assert.match(prompt, /全局记忆里只有摘要的条目同样处理/);
+    assert.match(prompt, /当前生效的常驻约定/);
+    assert.match(prompt, /主动用 memory_search/);
     assert.equal(systemPromptFor(true, false, ''), systemPromptFor(true, false, '', undefined));
     assert.doesNotMatch(systemPromptFor(true, false), /memory_view/);
   });
@@ -630,8 +569,8 @@ describe('agent 接入记忆', () => {
 
   it('自由对话没有仓库记忆那一条', () => {
     const prompt = systemPromptFor(false, false, '', '全局记忆（/memories/global）：还没有');
-    assert.match(prompt, /用户这次没提也一样/);
-    assert.match(prompt, /全局记忆里只有摘要的条目同样处理/);
+    assert.match(prompt, /全局对所有会话可用/);
+    assert.match(prompt, /主动用 memory_search/);
     assert.doesNotMatch(prompt, /仓库记忆只给了摘要/);
   });
 

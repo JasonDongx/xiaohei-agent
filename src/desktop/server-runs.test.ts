@@ -1,13 +1,15 @@
 // 端到端：真的启动 Host 服务，模型端是本机的假网关。
 // 验证「运行和连接分开」：提问那条连接断了，运行照跑；界面按序号接回，补发积压，再批确认、停止都管用。
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
+import { MemoryStore } from '../memory.ts';
 import { fakeGateway } from '../test-fixtures/fake-gateway.ts';
 import { frames, type Frame } from '../test-fixtures/sse-frames.ts';
 import type { HostEvent, SessionView } from './protocol.ts';
+import { chatSessionFile } from './chat-sessions.ts';
 import { startDesktopServer, type RunningDesktopServer } from './server.ts';
 
 describe('运行和连接分开（真 Host 服务 + 假网关）', () => {
@@ -83,6 +85,39 @@ describe('运行和连接分开（真 Host 服务 + 假网关）', () => {
     assert.ok(runId && approvalId, '应该读到 run.started 和 approval.requested');
     return { runId, approvalId, seen };
   }
+
+  it('同一个会话下一问查到最新规则，固定提示词不变，也不把召回写进会话原文', async () => {
+    const sessionId = await newSession();
+    const dataDir = path.join(root, 'data');
+    const store = new MemoryStore(path.join(dataDir, 'memory'));
+    const save = (rule: string) => store.apply('memory-fixture', null, [{
+      op: 'save', bucket: 'global', name: 'memory-refresh-test', type: 'feedback', mode: 'always',
+      description: '样例规则', rule, content: '只有主动读时才能看见的依据',
+    }]);
+    const ask = async (message: string) => {
+      const response = await api(`/api/sessions/${sessionId}/chat`, { method: 'POST', body: JSON.stringify({ message }) });
+      let runId = '';
+      for await (const { event } of frames(response)) if (event.type === 'run.started') runId = event.runId;
+      assert.ok(runId);
+      await api(`/api/runs/${runId}/memory`);
+    };
+    await save('执行前必须标注甲版本');
+    gateway.steps([{ tool: 'memory_view', input: { path: '/memories/global/memory-refresh-test.md' } }, { text: '收到' }, { text: '{"diary":"","candidates":[]}' }]);
+    await ask('前一问');
+    const first = gateway.requests[0];
+    assert.match(JSON.stringify(first.messages), /执行前必须标注甲版本/);
+    assert.doesNotMatch(JSON.stringify(first.messages), /只有主动读时才能看见的依据/);
+    assert.match(JSON.stringify(gateway.requests[1].messages), /只有主动读时才能看见的依据/);
+    await save('执行前必须标注乙版本');
+    gateway.steps([{ text: '更新后的回答' }, { text: '{"diary":"","candidates":[]}' }]);
+    await ask('下一问');
+    const next = gateway.requests[0];
+    assert.deepEqual(next.system, first.system);
+    assert.match(JSON.stringify(next.messages), /执行前必须标注乙版本/);
+    assert.doesNotMatch(JSON.stringify(next.messages), /执行前必须标注甲版本/);
+    assert.doesNotMatch(await readFile(chatSessionFile(dataDir, sessionId), 'utf8'), /小黑宿主提供的本轮记忆资料/);
+    await store.apply('memory-fixture', null, [{ op: 'delete', bucket: 'global', name: 'memory-refresh-test' }]);
+  });
 
   const sessionOf = async (id: string) =>
     (await json<{ sessions: SessionView[] }>(await api('/api/sessions'))).sessions.find((item) => item.id === id)!;

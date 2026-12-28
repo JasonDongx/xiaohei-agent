@@ -11,6 +11,7 @@ const LABELS: Record<string, { label: string; progress: string }> = {
   write: { label: '写入文件', progress: '写入文件' },
   search_web: { label: '联网搜索', progress: '联网搜索' },
   memory_view: { label: '查看记忆', progress: '查看记忆' },
+  memory_search: { label: '搜索记忆', progress: '搜索记忆' },
   browser_open: { label: '打开浏览器', progress: '打开浏览器' },
   browser_navigate: { label: '切换网页', progress: '切换网页' },
   browser_snapshot: { label: '读取网页', progress: '读取网页' },

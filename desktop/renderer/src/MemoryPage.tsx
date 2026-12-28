@@ -6,6 +6,7 @@ import {
   itemPlace,
   itemTag,
   itemTitle,
+  memoryRecheckReason,
   pendingOf,
   reportScope,
   reportTitle,
@@ -62,7 +63,7 @@ function scopeId(bucket: 'global' | 'project', key: string): string {
 
 function memoryScopes(data: MemoryOverviewView): ScopeView[] {
   return [
-    { bucket: 'global', key: '', name: '全局', hint: '跟着你走，每个会话都带上摘要', entries: data.global.entries, usage: data.global.usage },
+    { bucket: 'global', key: '', name: '全局', hint: '适用于所有会话', entries: data.global.entries, usage: data.global.usage },
     ...data.projects
       .filter((project) => project.entries.length > 0)
       .map((project) => ({
@@ -263,7 +264,13 @@ function MemoryNav(props: {
   onToggleScope(id: string): void;
 }) {
   const { data, selection } = props;
-  const entryCount = props.scopes.reduce((sum, scope) => sum + scope.entries.length, 0);
+  const [search, setSearch] = useState('');
+  const query = search.normalize('NFKC').trim().toLowerCase();
+  const match = (text: string) => text.normalize('NFKC').toLowerCase().includes(query);
+  const filtered = query ? props.scopes.map((scope) => ({ ...scope, entries: scope.entries.filter((entry) =>
+    match([scope.name, entry.name, entry.description, entry.rule, entry.content, ...(entry.aliases ?? []), loadingLabel(entry.mode)].join(' ')),
+  ) })).filter((scope) => scope.entries.length > 0) : props.scopes;
+  const entryCount = filtered.reduce((sum, scope) => sum + scope.entries.length, 0);
 
   return (
     <nav className="memory-nav-tree" aria-label="记忆导航">
@@ -334,13 +341,15 @@ function MemoryNav(props: {
           长期记忆
           <span className="memory-nav-meta">{entryCount}</span>
         </h2>
+        <input className="memory-search" type="search" aria-label="搜索长期记忆" placeholder="搜索长期记忆" value={search} onChange={(event) => setSearch(event.target.value)} />
+        {query && !entryCount ? <p className="memory-nav-empty">没有匹配的记忆</p> : null}
         <div className="memory-nav-scopes">
-          {props.scopes.map((scope) => {
+          {filtered.map((scope) => {
             const id = scopeId(scope.bucket, scope.key);
-            const open = props.expanded[id] ?? scope.bucket === 'global';
+            const open = Boolean(query) || (props.expanded[id] ?? scope.bucket === 'global');
             return (
               <div key={id} className="memory-nav-scope">
-                <button type="button" className="memory-nav-scope-head" aria-expanded={open} onClick={() => props.onToggleScope(id)}>
+                <button type="button" className="memory-nav-scope-head" aria-expanded={open} disabled={Boolean(query)} onClick={() => props.onToggleScope(id)}>
                   <span className={`memory-nav-chev${open ? ' is-open' : ''}`} aria-hidden="true">
                     <Icon name="chevronRight" />
                   </span>
@@ -370,6 +379,7 @@ function MemoryNav(props: {
                               }
                             >
                               <span className="memory-nav-label">{entry.description}</span>
+                              <span className={`memory-nav-meta${entry.mode === 'always' ? ' is-always' : ''}`}>{loadingLabel(entry.mode)}</span>
                             </button>
                           </li>
                         );
@@ -501,13 +511,13 @@ function ReportDetail(props: { report: DreamReportView | null; onChange(next: Me
   }
 
   const pending = pendingOf(report);
+  const batch = pending.filter((item) => !memoryRecheckReason(item) && !(item.kind === 'mood' && moodStale(item.day)));
   const accepted = report.items.filter((item) => item.state === 'accepted').length;
 
   async function acceptAll() {
     if (!report) return;
     // 一条一条来：前一条失败（比如目录满了）就停下，让人看清楚是哪条。
-    for (const item of pending) {
-      if (item.kind === 'mood' && moodStale(item.day)) continue;
+    for (const item of batch) {
       if (!(await act(item, () => decideItem(report.id, item.id, 'accept')))) return;
     }
   }
@@ -555,11 +565,11 @@ function ReportDetail(props: { report: DreamReportView | null; onChange(next: Me
           ))}
         </ol>
       )}
-      {pending.length > 1 ? (
+      {batch.length > 1 ? (
         <footer className="memory-report-foot">
           <button type="button" className="settings-button is-quiet" disabled={busy !== null} onClick={() => void acceptAll()}>
             <Icon name="check" />
-            剩下 {pending.length} 条都采用
+            采用这 {batch.length} 条
           </button>
         </footer>
       ) : null}
@@ -593,11 +603,14 @@ function ItemCard(props: {
   const stale = item.kind === 'mood' && moodStale(item.day);
   /** 性格提议和现在的性格对不上：Host 会提示可以「以现在为准」，这时候多给一个覆盖按钮。 */
   const canOverwrite = item.kind === 'persona' && props.error.includes('以现在为准');
+  const recheck = memoryRecheckReason(item);
+  const readOnly = item.state === 'covered' || item.state === 'superseded';
   return (
     <li className={`memory-item is-${item.state}`}>
       <div className="memory-item-head">
         <span className={`memory-tag is-${tag.tone}`}>{tag.label}</span>
         {place ? <span className="memory-tag is-scope">{place.scope}</span> : null}
+        {item.kind === 'memory' && item.mode ? <span className={`memory-tag ${item.mode === 'always' ? 'is-self' : 'is-scope'}`}>{loadingLabel(item.mode)}</span> : null}
         <b className="memory-item-title">{itemTitle(item)}</b>
       </div>
       {place ? (
@@ -606,6 +619,7 @@ function ItemCard(props: {
           {place.name}
         </p>
       ) : null}
+      {item.kind === 'memory' && item.rule ? <p className="memory-rule"><b>常驻规则</b><span>{item.rule}</span></p> : null}
       <ItemBody item={item} />
       {item.reason ? <p className="memory-reason">{item.reason}</p> : null}
       {item.evidence.length > 0 ? (
@@ -618,7 +632,7 @@ function ItemCard(props: {
       <div className="memory-item-actions">
         {item.state === 'pending' ? (
           <>
-            <button type="button" className="settings-button" disabled={props.busy || stale} title={stale ? '写给的那天已经过去了' : undefined} onClick={props.onAccept}>
+            <button type="button" className="settings-button" disabled={props.busy || stale || Boolean(recheck)} title={stale ? '写给的那天已经过去了' : recheck ? '点「现在整理」重新比对' : undefined} onClick={props.onAccept}>
               {props.busy && !props.merging ? '正在写…' : '采用'}
             </button>
             {canOverwrite ? (
@@ -640,15 +654,15 @@ function ItemCard(props: {
           <>
             <span className={`memory-decided${item.state === 'accepted' ? ' is-ok' : ''}`}>
               {item.state === 'accepted' ? <Icon name="check" /> : null}
-              {item.state === 'accepted' ? (item.auto ? '已更新' : '已采用') : item.auto ? '已撤回' : '不要了'}
+              {item.state === 'covered' ? '已有记忆覆盖' : item.state === 'superseded' ? '已重新整理' : item.state === 'accepted' ? (item.auto ? '已更新' : '已采用') : item.auto ? '已撤回' : '不要了'}
             </span>
-            <button type="button" className="memory-link" disabled={props.busy} onClick={props.onUndo}>
+            {!readOnly ? <button type="button" className="memory-link" disabled={props.busy} onClick={props.onUndo}>
               <Icon name="undo" />
               撤回
-            </button>
+            </button> : null}
           </>
         )}
-        {props.error ? <span className="memory-item-error" role="alert">{props.error}</span> : null}
+        {recheck ? <span className="memory-quiet">{recheck}；下次整理会重新比对。</span> : props.error ? <span className="memory-item-error" role="alert">{props.error}</span> : null}
       </div>
     </li>
   );
@@ -853,16 +867,19 @@ function MemoryDetail({ scope, entry, onOpenFile }: { scope: ScopeView; entry: M
           </p>
           <h2>{entry.description}</h2>
           <p className="memory-detail-sub">
-            摘要 {entry.description.length} 字（进上下文的是这一行）· 原文 {entry.content.length} 字（用到时才读，不占上下文）
+            {entry.mode === 'always' ? '每轮带入完整规则；说明和依据不常驻' : '相关时自动召回，不占常驻预算'}
           </p>
         </div>
       </header>
       <div className="memory-entry-meta">
+        <span className={`memory-tag ${entry.mode === 'always' ? 'is-self' : 'is-scope'}`}>{loadingLabel(entry.mode)}</span>
         <span className={`memory-tag is-type-${entry.type}`}>{typeLabel(entry.type)}</span>
         {entry.updated ? <time>{shortDay(entry.updated)} 更新</time> : null}
         <Usage usage={scope.usage} />
       </div>
-      <p className="memory-prose">{entry.content}</p>
+      {entry.rule ? <p className="memory-rule"><b>常驻规则</b><span>{entry.rule}</span></p> : null}
+      {!entry.rule || entry.content !== entry.rule ? <p className="memory-prose">{entry.content}</p> : null}
+      {entry.aliases?.length ? <p className="memory-quiet">检索词：{entry.aliases.join('、')}</p> : null}
       <button type="button" className="memory-file" title="在预览页里打开这条记忆的原文" onClick={() => onOpenFile(entry.file)}>
         <Icon name="fileText" />
         {entry.path}
@@ -872,30 +889,17 @@ function MemoryDetail({ scope, entry, onOpenFile }: { scope: ScopeView; entry: M
 }
 
 function typeLabel(type: MemoryEntryView['type']): string {
-  return type === 'user' ? '常驻' : type === 'feedback' ? '做法' : type === 'project' ? '项目' : '资料';
+  return type === 'user' ? '用户' : type === 'feedback' ? '做法' : type === 'project' ? '项目' : '资料';
 }
 
-/**
- * 用量条：只算摘要——只有摘要进提示词，正文只在 memory_view 读全文时才出现，多长都不占。
- * 条上直接写「摘要」，免得把数字当成原文的字数。到软阈值变黄、该合并了；到硬上限变红、新东西写不进来。
- */
+function loadingLabel(mode: MemoryEntryView['mode']) {
+  return mode === 'always' ? '常驻' : '按需';
+}
+
 function Usage({ usage }: { usage: MemoryUsageView }) {
-  const share = Math.min(1, usage.summaryChars / usage.summaryLimit);
-  const tone = usage.summaryChars >= usage.summaryLimit ? 'is-full' : usage.summaryChars >= usage.softLimit ? 'is-near' : '';
-  const hint =
-    tone === 'is-full'
-      ? `摘要合计 ${usage.summaryChars} 字，到 ${usage.summaryLimit} 字的上限了：新条目写不进来，得先合并。原文不占这里`
-      : tone === 'is-near'
-        ? `摘要合计 ${usage.summaryChars} 字（${usage.entries} 条），过了 ${usage.softLimit} 字就该合并了。原文不占这里`
-        : `摘要合计 ${usage.summaryChars} 字 / 上限 ${usage.summaryLimit} 字，${usage.entries} 条；原文不占这里`;
-  return (
-    <span className={`memory-usage ${tone}`} title={hint}>
-      <i style={{ width: `${Math.round(share * 100)}%` }} />
-      <span>
-        摘要 {usage.summaryChars} / {usage.summaryLimit}
-      </span>
-    </span>
-  );
+  return <span className="memory-usage" title={`常驻 ${usage.alwaysEntries} 条、按需 ${usage.entries - usage.alwaysEntries} 条；按需不占常驻预算`}>
+    <span>常驻 {usage.alwaysChars} / {usage.alwaysLimit} 字</span>
+  </span>;
 }
 
 // ---- 日记 ----

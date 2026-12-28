@@ -9,13 +9,15 @@
 import { readFile } from 'node:fs/promises';
 import type { Message } from '@earendil-works/pi-ai';
 import { askMemoryModel, currentMemoryModelId } from '../memory-extract.ts';
-import { DREAM_LIMITS, autoAcceptReport, dreamInput, dreamPrompt, parseDream, statusView, type DreamContext, type DreamProject, type DreamSession, type DreamStore, type DreamTurn } from '../memory-dream.ts';
+import { DREAM_LIMITS, autoAcceptReport, dreamInput, dreamPrompt, isLegacyMemoryRetry, parseDream, statusView, type DreamContext, type DreamProject, type DreamSession, type DreamStore, type DreamTurn } from '../memory-dream.ts';
+import { selectMemoryReferences } from '../memory-search.ts';
 import { DIARY_LIMITS, diaryDay, projectKey, projectNames, type MemoryStore } from '../memory.ts';
 import type { NoteStore, TurnNote } from '../memory-notes.ts';
 import type { SelfStore } from '../memory-self.ts';
 import { normalizeModelRef } from '../model-config.ts';
 import { withoutSkillBody } from '../skill-command.ts';
 import type { CatalogStore } from './catalog.ts';
+import { memoryRecheckReason } from './dream-view.ts';
 import { chatSessionFile } from './chat-sessions.ts';
 import type { DreamReportView, DreamStatusView } from './protocol.ts';
 import { assistantText, userText } from './views.ts';
@@ -253,30 +255,50 @@ export class Dreamer {
     const floor = dayStart(now).getTime() - DREAM_LIMITS.backlogDays * 86_400_000;
     const from = new Date(Math.max(state.processedUntil ? Date.parse(state.processedUntil) : dayStart(now).getTime() - 86_400_000, floor));
     try {
-      if (to.getTime() <= from.getTime()) return { kind: 'nothing', reason: '上次整理之后还没有新的对话' };
-      const [sessions, persona, mood, global, memoryProjects, pending] = await Promise.all([
-        gatherDreamMaterial({ dataDir: deps.dataDir, catalog: deps.catalog, notes: deps.notes, from, to }),
+      if (to.getTime() < from.getTime()) return { kind: 'nothing', reason: '上次整理之后还没有新的对话' };
+      const [sessions, persona, mood, allGlobal, reports] = await Promise.all([
+        to.getTime() === from.getTime() ? Promise.resolve([]) : gatherDreamMaterial({ dataDir: deps.dataDir, catalog: deps.catalog, notes: deps.notes, from, to }),
         // 没写过性格时拿到的是内置的默认那一版：整理在它上面小改，界面照常对比。
         deps.self.effectivePersona(),
         deps.self.mood(),
         deps.memory.listAt('global', null),
-        deps.memory.projects(),
-        deps.dreams.pending(now),
+        deps.dreams.reports(now),
       ]);
+      const pending = reports.flatMap((report) => report.items.filter((item) => item.state === 'pending' && !memoryRecheckReason(item)));
+      const linked = new Set(pending.flatMap((item) => item.kind === 'memory' && item.retryRef ? [item.retryRef] : []));
+      const retries = reports.flatMap((report) => report.items.filter(isLegacyMemoryRetry).map((item) => ({ ref: `${report.id}/${item.id}`, item })))
+        .filter(({ ref }) => !linked.has(ref)).slice(0, 6);
       const turns = sessions.reduce((sum, session) => sum + session.turns.length, 0);
-      // 没有对话就不用问模型：只往前挪进度。
-      if (turns === 0) {
+      // 没有对话也可以重新比对旧容量拦截的待定条目。
+      if (turns === 0 && !retries.length) {
         await deps.dreams.setState({ processedUntil: to.toISOString(), lastRunAt: now.toISOString() });
         return { kind: 'nothing', reason: '这段时间没有对话' };
       }
-      // 给模型看的仓库：有长期记忆的，加上这段时间聊过的。名字两边要一致。
-      const keys = new Set([...memoryProjects.map((project) => project.key), ...sessions.flatMap((session) => (session.project ? [session.project.key] : []))]);
+      // 只为实际有候选的作用域选有限旧文，不把整个记忆库交给模型。
+      const keys = new Set([...sessions.flatMap((session) => session.project ? [session.project.key] : []), ...retries.flatMap(({ item }) => item.projectKey ? [item.projectKey] : [])]);
       const names = projectNames(keys);
-      const projects: DreamProject[] = [...keys].map((key) => ({ key, name: names.get(key)!, entries: memoryProjects.find((project) => project.key === key)?.entries ?? [] }));
+      const queries = (key?: string) => {
+        const active = sessions.filter((session) => key === undefined || session.project?.key === key).flatMap((session) => session.turns);
+        const recent = active.sort((a, b) => b.at.localeCompare(a.at));
+        return [
+          ...retries.filter(({ item }) => key === undefined ? item.bucket === 'global' : item.projectKey === key).flatMap(({ item }) => [item.name, ...(item.remove ?? []).map(({ name }) => name), item.description ?? item.before?.description ?? '', item.content ?? item.before?.content ?? '', ...item.evidence]),
+          ...recent.flatMap((turn) => (turn.note?.candidates ?? []).map((item) => `${item.note} ${item.quote}`)),
+          ...recent.flatMap((turn) => turn.user),
+        ];
+      };
+      const global = selectMemoryReferences(allGlobal, queries(), 10_000);
+      const perProject = Math.min(12_000, Math.floor(22_000 / Math.max(1, keys.size)));
+      const projects: DreamProject[] = [];
+      for (const key of keys) {
+        const entries = await deps.memory.listAt('project', key);
+        projects.push({ key, name: names.get(key)!, entries: selectMemoryReferences(entries, queries(key), perProject) });
+      }
       for (const session of sessions) if (session.project) session.project.name = names.get(session.project.key)!;
+      // 迁移的原项目名也按本批的重名规则输出。
+      for (const { item } of retries) if (item.projectKey) item.projectName = names.get(item.projectKey) ?? item.projectName;
       const moodDay = diaryDay(now);
       const wantMood = turns > 0;
-      const context: DreamContext = { global, projects, persona: persona.text, personaBasis: persona.builtin ? null : persona.text, wantMood, moodDay };
+      const context: DreamContext = { global, projects, persona: persona.text, personaBasis: persona.builtin ? null : persona.text, wantMood, moodDay, retries };
       const { text, notes } = dreamInput({ from, to, sessions, ...context, mood, pending });
 
       this.#abort = new AbortController();
@@ -295,13 +317,29 @@ export class Dreamer {
           trigger,
           summary: parsed.summary,
           stats: { sessions: sessions.length, turns, unnoted: sessions.reduce((sum, session) => sum + session.turns.filter((turn) => !turn.note).length, 0) },
-          ...(notes.length > 0 ? { notes } : {}),
+          ...(notes.length ? { notes } : {}),
           items: parsed.items,
         },
         now,
       );
       // 整理完直接生效，不用主人早上再确认；没写成的留在待定里等主人看。
-      const decided = await autoAcceptReport(deps, report.id, now);
+      let decided = await autoAcceptReport(deps, report.id, now);
+      for (const item of decided.items) {
+        if (item.kind === 'memory' && item.retryRef && (item.state === 'accepted' || item.state === 'covered')) {
+          await deps.dreams.finishRetry(item.retryRef, item.state === 'covered' ? 'covered' : 'superseded', now);
+        }
+      }
+      const coverageNotes: string[] = [];
+      for (const coverage of parsed.covered) {
+        const verify = (commit?: () => Promise<void>) => deps.memory.withCurrentRevision(coverage.entry.bucket, coverage.projectKey, coverage.entry.name, coverage.revision, commit);
+        const verified = coverage.retryRef ? await deps.dreams.finishRetry(coverage.retryRef, 'covered', now, verify) : await verify();
+        if (verified) coverageNotes.push(`已有记忆覆盖：${coverage.label}`);
+        else if (coverage.retryRef) coverageNotes.push(`「${coverage.label}」未能确认覆盖；未关闭原提议`);
+      }
+      if (coverageNotes.length) {
+        await deps.dreams.update(report.id, async (stored) => { stored.notes = [...(stored.notes ?? []), ...new Set(coverageNotes)]; });
+        decided = { ...decided, notes: [...(decided.notes ?? []), ...new Set(coverageNotes)] };
+      }
       await deps.dreams.setState({ processedUntil: to.toISOString(), lastRunAt: now.toISOString() });
       const kept = decided.items.filter((item) => item.state === 'pending').length;
       console.log(`[dream] ${trigger} ${sessions.length} 个会话 ${turns} 问 → ${report.items.length} 条更新${kept > 0 ? `，${kept} 条没自动写成` : ''}`);

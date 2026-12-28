@@ -47,6 +47,14 @@ export function reportScope(report: DreamReportView): string {
   return [range, `${sessions} 个会话 ${turns} 问`, ...(unnoted > 0 ? [`其中 ${unnoted} 问没记上笔记，夜里重读了原话`] : [])].join(' · ');
 }
 
+export function memoryRecheckReason(item: DreamItemView): string | undefined {
+  if (item.kind !== 'memory' || item.state !== 'pending') return undefined;
+  if (item.autoError?.includes('摘要已经到上限')) return '旧容量规则拦下的提议';
+  if ((item.op !== 'save' && !item.before?.revision) ||
+    (item.op === 'merge' && (!item.remove?.length || item.remove.some((entry) => !entry.revision)))) return '旧提议缺少原条目的版本记录';
+  return undefined;
+}
+
 export function pendingOf(report: DreamReportView): DreamItemView[] {
   return report.items.filter((item) => item.state === 'pending');
 }

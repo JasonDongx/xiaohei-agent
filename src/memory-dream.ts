@@ -12,23 +12,28 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, readdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { firstJsonObject } from './command-review.ts';
+import { memoryRecheckReason } from './desktop/dream-view.ts';
 import type { DreamItemView, DreamMemoryItemView, DreamReportView, DreamStatusView } from './desktop/protocol.ts';
 import {
   MEMORY_LIMITS,
   MEMORY_NAME,
   MEMORY_TYPES,
-  summaryCharsOf,
+  memoryMode,
+  memoryRevision,
+  parseMemoryLoading,
+  preserveMergeRules,
   MemoryConflictError,
   MemoryFullError,
   looksLikeSecret,
   memoryPath,
   type MemoryAction,
   type MemoryEntry,
+  type MemoryExpectation,
   type MemoryStore,
   type MemoryType,
 } from './memory.ts';
 import type { TurnNote } from './memory-notes.ts';
-import { askMemoryModel } from './memory-extract.ts';
+import { askMemoryModel, memoryLoadingRules } from './memory-extract.ts';
 import { MERGE_PERSONA_PROMPT, SELF_LIMITS, SelfConflictError, isMoodFresh, parseMergedPersona, personaProblem, type Mood, type SelfStore } from './memory-self.ts';
 
 export const DREAM_LIMITS = {
@@ -73,6 +78,10 @@ export type DreamSession = {
 };
 
 export type DreamProject = { key: string; name: string; entries: readonly MemoryEntry[] };
+export type LegacyMemoryRetry = { ref: string; item: DreamMemoryItemView };
+export function isLegacyMemoryRetry(item: DreamItemView): item is DreamMemoryItemView {
+  return Boolean(memoryRecheckReason(item));
+}
 
 export type DreamInputArgs = {
   from: Date;
@@ -87,6 +96,7 @@ export type DreamInputArgs = {
   wantMood: boolean;
   moodDay: string;
   pending: readonly DreamItemView[];
+  retries?: readonly LegacyMemoryRetry[];
 };
 
 // 固定文本，不要拼接时间或变量。
@@ -97,8 +107,9 @@ export const dreamPrompt = [
   '输入是一个 JSON：',
   '- range：这批材料的时间范围。',
   '- sessions：这段时间的会话。每个会话的 turns 是一问一问：user 是用户的原话（含中途插话，截断过）；diary、mood、candidates 是每问跑完后记的笔记（mood 是用户对小黑的态度，candidates 是可能值得长期记住的事，quote 是原话）；noted 为 false 表示这一问没记上笔记（被停掉、出错、或记笔记失败），要你自己从 user 和 reply 里看；explicit 为 saved 表示用户明说的「记住」当场已经写进长期记忆了；stopped 表示这一问被用户停掉或出错；reply、previous_reply 是小黑这一问和上一问的回复片段，只在要看上下文的那几问给。',
-  '- memories：现有的长期记忆全文。global 跟人走；projects 按仓库分，project 是仓库名。usage 是每个目录的摘要合计和上限（摘要才进上下文，正文不进）。',
+  '- memories：只给和本轮候选相关的旧记忆及小批整理样本，不是整个目录。global 跟人走；projects 按仓库分，project 是仓库名。只更新自己看过的条目。',
   '- pending：之前整理过、但还没写进去的提议（自动写的时候没成功，或者主人撤回了）。不要再提一样的内容，除非有新的理由。',
+  '- retries：旧容量拦下或缺版本记录的待定提议。按同一作用域的现行记忆重判，不原样采用。覆盖用 covered，确有增量才 save/merge；只有原 op 是 delete 才能重新提出 delete，并且仅限同一条目。复核结果带原 retry_ref，保留原 evidence；没有依据可不输出。',
   '- persona：小黑现在的性格。',
   '- mood：小黑上一次的心情；want_mood 为 false 时不用写心情；mood_day 是这次的心情写给哪天。',
   '',
@@ -125,19 +136,21 @@ export const dreamPrompt = [
   '写之前再问两句：下次会话读一遍相关代码和 README，能得出这条吗？能就不提。evidence 里有没有一句用户原话，单看它就撑得起这条结论？没有就不提。',
   '',
   '格式（每条一个对象）：',
-  '{"op":"save","bucket":"global","project":null,"name":"prefer-pnpm","type":"feedback","description":"装依赖时：用 pnpm，不用 npm","content":"...","reason":"...","evidence":["用户原话"]}',
+  '{"op":"save","bucket":"global","project":null,"name":"prefer-pnpm","type":"feedback","mode":"on-demand","aliases":["装依赖","包管理器"],"description":"装依赖时：用 pnpm，不用 npm","content":"...","reason":"...","evidence":["用户原话"]}',
+  '{"op":"covered","bucket":"global","project":null,"name":"已有记忆的名字"}',
   '{"op":"merge","bucket":"global","project":null,"name":"留下的那条","type":"feedback","description":"...","content":"合并后的全文","remove":["并掉的那条"],"reason":"...","evidence":[]}',
   '{"op":"delete","bucket":"project","project":"my-agent","name":"old-entry","reason":"...","evidence":["用户原话"]}',
-  '- save 用已有的 name 就是改写那一条：content 要保留旧内容里仍然有效的部分。',
-  `- merge：name 是留下的那条（必须已经存在），remove 是并掉的一两条（同一个目录里已经存在的），content 写合并后的全文。`,
+  '- 先对照旧条目，再决定：同一意思用 covered（引用已覆盖的旧名字，不写入）；有新信息就 save 到旧 name，保留仍有效的部分；确实是新主题才新建。',
+  '- 用户明确改口就更新旧条；语义冲突但无法判断哪个生效，提出改写并标 needs_review:true，留待确认，不新建相反条目。只是低频、日期老或为了腾空间，不删除。',
+  `- merge：name 是留下的那条（必须已经存在），remove 是并掉的一两条（同一个目录里已经存在的），content 写合并后的全文。任一来源为常驻，必须保留所有原常驻规则，不得降为按需。`,
   '- bucket：先把文件名、组件名、函数名和仓库的功能名去掉，再看这句话放到别的仓库还成不成立。成立就用 global、project 写 null；只在那个仓库成立才用 project，并在 project 写上仓库名（必须是 memories.projects 里的仓库名）。',
-  `- type：${MEMORY_TYPES.join(' / ')}。user 是用户是谁和每问都要遵守的偏好，每次对话都全文带上，几条就够；feedback 是用户对做法的纠正和认可；project 是项目约束和决定；reference 是外部资源在哪。`,
+  `- type：${MEMORY_TYPES.join(' / ')}，只描述内容类型，不决定什么时候加载。`,
+  ...memoryLoadingRules(),
   '- name：小写英文加连字符，不超过 48 个字符，看名字能猜到内容。',
-  '- description：一句中文，不超过 80 字，先写什么时候用得上、再写结论，比如「发版前：先跑 npm run eval」。以后的会话开头只带这一句，结论要写完整、能直接照做。',
+  '- description：一句中文，不超过 80 字，先写什么时候用得上、再写结论，比如「发版前：先跑 npm run eval」。用于检索预览，不能替代常驻的完整规则。',
   '- content：中文，写清楚是什么、为什么。global 不超过 200 字，不写仓库里的路径；project 不超过 600 字。',
   '- reason：一句话，为什么提这条，比如「12-14 两个会话里都被纠正过」「和 xxx 讲的是同一件事」。',
   `- evidence：用户原话，照抄，最多 ${DREAM_LIMITS.evidenceItems} 句；合并这类整理可以为空。`,
-  '- 摘要合计接近上限（usage.summary_chars 接近 summary_limit）时，先提合并和删除。',
   '',
   '三、persona：小黑的性格，从和主人的相处里慢慢长出来。给完整的新全文，或者 null（不改）。',
   '- 只在这段时间里有了稳定的新东西时才改，比如主人新表现出的相处方式、主人反复夸或者反复嫌的地方、小黑做事的新习惯。改动要小，保留原来的样子，大多数晚上给 null。',
@@ -175,12 +188,12 @@ export function dreamInput(args: DreamInputArgs): { text: string; notes: string[
   for (;;) {
     for (const [index, level] of LEVELS.entries()) {
       const text = renderInput(args, sessions, level);
-      const empty = sessions.every((session) => session.turns.length === 0);
-      if (text.length <= DREAM_LIMITS.inputChars || (empty && index === LEVELS.length - 1)) {
+      if (text.length <= DREAM_LIMITS.inputChars) {
         if (index > 0) notes.push(levelNote(index));
         return { text, notes };
       }
     }
+    if (sessions.every((session) => session.turns.length === 0)) throw new Error('长期记忆整理材料超过预算');
     if (sessions.length > 1) {
       // 按最后一问的时间丢掉最早的那个会话。
       const oldest = [...sessions].sort((a, b) => lastAt(a).localeCompare(lastAt(b)))[0];
@@ -208,13 +221,7 @@ function lastAt(session: DreamSession): string {
 
 function renderInput(args: DreamInputArgs, sessions: readonly DreamSession[], level: Level): string {
   const memory = (entries: readonly MemoryEntry[]) =>
-    entries.map((entry) => ({ name: entry.name, type: entry.type, description: entry.description, content: entry.content, updated: entry.updated }));
-  // 用量按摘要算：只有摘要进提示词，正文不进。
-  const usage = (entries: readonly MemoryEntry[], bucket: 'global' | 'project') => ({
-    entries: entries.length,
-    summary_chars: summaryCharsOf(entries),
-    summary_limit: MEMORY_LIMITS.buckets[bucket].summaryChars,
-  });
+    entries.map((entry) => ({ name: entry.name, type: entry.type, mode: memoryMode(entry), rule: entry.rule, aliases: entry.aliases, description: entry.description, content: entry.content, updated: entry.updated }));
   return JSON.stringify({
     range: { from: stamp(args.from), to: stamp(args.to) },
     sessions: sessions.map((session) => ({
@@ -223,10 +230,12 @@ function renderInput(args: DreamInputArgs, sessions: readonly DreamSession[], le
       turns: session.turns.map((turn) => renderTurn(turn, level)),
     })),
     memories: {
-      global: { usage: usage(args.global, 'global'), entries: memory(args.global) },
-      projects: args.projects.map((project) => ({ project: project.name, usage: usage(project.entries, 'project'), entries: memory(project.entries) })),
+      global: { entries: memory(args.global) },
+      projects: args.projects.map((project) => ({ project: project.name, entries: memory(project.entries) })),
     },
-    pending: args.pending.map(pendingLine),
+    pending: args.pending.slice(0, 30).map(pendingLine),
+    retries: (args.retries ?? []).map(({ ref, item }) => ({ retry_ref: ref, op: item.op, bucket: item.bucket, project: item.projectName, name: item.name,
+      description: item.description ?? item.before?.description, content: item.content ?? item.before?.content, remove: item.remove?.map(({ name }) => name), evidence: item.evidence })),
     persona: args.persona,
     mood: args.mood ? { day: args.mood.day, text: args.mood.text } : null,
     want_mood: args.wantMood,
@@ -276,13 +285,17 @@ export type DreamContext = {
   personaBasis: string | null;
   wantMood: boolean;
   moodDay: string;
+  retries?: readonly LegacyMemoryRetry[];
 };
+
+type DreamCoverage = { label: string; entry: MemoryEntry; projectKey: string | null; revision: string; retryRef?: string };
 
 export type ParsedDream = {
   summary: string;
   items: DreamItemDraft[];
   /** 丢掉的提议和原因，打日志用。 */
   dropped: string[];
+  covered: readonly DreamCoverage[];
 };
 
 /** 取出整理结果。整体不是约定格式时返回 undefined；单条不合规的丢掉，原因放进 dropped。 */
@@ -292,9 +305,27 @@ export function parseDream(raw: string, context: DreamContext): ParsedDream | un
   const record = value as Record<string, unknown>;
   if (!('memory' in record) && !('persona' in record) && !('mood' in record)) return undefined;
   const dropped: string[] = [];
+  const covered = new Map<string, DreamCoverage>();
   const items: DreamItemDraft[] = [];
   const seen = new Set<string>();
-  for (const item of Array.isArray(record.memory) ? record.memory : []) {
+  for (const item of Array.isArray(record.memory) ? record.memory.slice(0, 30) : []) {
+    const project = context.projects.find((entry) => entry.name === item?.project || entry.key === item?.project);
+    const retry = context.retries?.find(({ ref, item: old }) => ref === item?.retry_ref && old.bucket === item.bucket && old.projectKey === (item.bucket === 'global' ? null : project?.key));
+    if (item?.retry_ref && !retry) continue;
+    if (item?.op === 'covered') {
+      const entries = item.bucket === 'global' ? context.global : item.bucket === 'project' ? project?.entries : undefined;
+      const old = entries?.find(({ name }) => name === item.name);
+      if (old && retry?.item.op !== 'delete') {
+        const repo = old.bucket === 'project' ? project : undefined;
+        covered.set(`${old.bucket}/${repo?.key}/${old.name}/${retry?.ref ?? ''}`, {
+          label: repo ? `${repo.name} · ${old.description}` : old.description,
+          entry: old, projectKey: repo?.key ?? null, revision: memoryRevision(old), ...(retry ? { retryRef: retry.ref } : {}),
+        });
+      }
+      continue;
+    }
+    if (retry && (item.op === 'delete' || retry.item.op === 'delete') &&
+      (item.op !== 'delete' || retry.item.op !== 'delete' || retry.item.name !== item.name)) continue;
     if (items.length >= DREAM_LIMITS.memoryItems) {
       dropped.push(`超过 ${DREAM_LIMITS.memoryItems} 条`);
       break;
@@ -311,7 +342,9 @@ export function parseDream(raw: string, context: DreamContext): ParsedDream | un
       continue;
     }
     for (const key of touched) seen.add(key);
-    items.push(parsed);
+    items.push(retry ? { ...parsed, retryRef: retry.ref, evidence: retry.item.evidence,
+      ...(retry.item.op !== 'save' && !retry.item.autoError?.includes('摘要已经到上限') ? { needsReview: true } : {}),
+    } : parsed);
   }
   const persona = parsePersona(record.persona, context);
   if (typeof persona === 'string') dropped.push(persona);
@@ -319,7 +352,11 @@ export function parseDream(raw: string, context: DreamContext): ParsedDream | un
   const mood = context.wantMood ? parseMoodItem(record.mood, context.moodDay) : undefined;
   if (typeof mood === 'string') dropped.push(mood);
   else if (mood) items.push(mood);
-  return { summary: typeof record.summary === 'string' ? clip(oneLine(record.summary), DREAM_LIMITS.summaryChars) : '', items, dropped };
+  const replacedRetries = new Set(items.flatMap((item) => item.kind === 'memory' && item.retryRef ? [item.retryRef] : []));
+  return {
+    summary: typeof record.summary === 'string' ? clip(oneLine(record.summary), DREAM_LIMITS.summaryChars) : '',
+    items, dropped, covered: [...covered.values()].filter((coverage) => !coverage.retryRef || !replacedRetries.has(coverage.retryRef)),
+  };
 }
 
 function parseMemoryItem(value: unknown, context: DreamContext): Extract<DreamItemDraft, { kind: 'memory' }> | string {
@@ -350,7 +387,8 @@ function parseMemoryItem(value: unknown, context: DreamContext): Extract<DreamIt
     name,
     reason: clip(oneLine(stringOr(item.reason)), DREAM_LIMITS.reasonChars),
     evidence: evidenceOf(item.evidence),
-    before: existing ? { description: existing.description, content: existing.content } : null,
+    before: existing ? { description: existing.description, content: existing.content, revision: memoryRevision(existing), mode: memoryMode(existing), rule: existing.rule } : null,
+    ...(item.needs_review === true ? { needsReview: true } : {}),
   };
   if (op === 'delete') {
     if (!existing) return `${name}：要删的记忆不存在`;
@@ -362,16 +400,23 @@ function parseMemoryItem(value: unknown, context: DreamContext): Extract<DreamIt
   if (!(MEMORY_TYPES as readonly string[]).includes(type as string)) return `${name}：type 不认识`;
   if (!description || description.length > MEMORY_LIMITS.descriptionChars) return `${name}：摘要为空或太长`;
   if (!content || content.length > MEMORY_LIMITS.contentChars) return `${name}：内容为空或太长`;
-  if (looksLikeSecret(`${name}\n${description}\n${content}`)) return `${name}：像是密钥，不提`;
-  if (existing && existing.type === type && existing.description === description && existing.content === content) return `${name}：和现有的一样`;
-  const saved = { ...base, type: type as MemoryType, description, content };
+  const loading = parseMemoryLoading(item);
+  if (loading.mode === 'always' && (!loading.rule || loading.rule.length > MEMORY_LIMITS.ruleChars)) return `${name}：常驻缺少完整短规则`;
+  if (looksLikeSecret(`${name}\n${description}\n${content}\n${loading.rule ?? ''}`)) return `${name}：像是密钥，不提`;
+  const saved = { ...base, type: type as MemoryType, description, content, ...loading };
   if (op === 'save') return saved;
   if (!existing) return `${name}：合并要留下的那条不存在`;
   const names = Array.isArray(item.remove) ? [...new Set(item.remove.filter((entry): entry is string => typeof entry === 'string').map((entry) => entry.trim()))] : [];
   const remove = names.filter((entry) => entry !== name).flatMap((entry) => entries.filter((candidate) => candidate.name === entry));
   if (remove.length === 0 || remove.length !== names.filter((entry) => entry !== name).length) return `${name}：合并要并掉的记忆不存在`;
   if (remove.length > DREAM_LIMITS.mergeRemoves) return `${name}：一次最多并掉 ${DREAM_LIMITS.mergeRemoves} 条`;
-  return { ...saved, remove: remove.map((entry) => ({ name: entry.name, description: entry.description, content: entry.content })) };
+  try {
+    return { ...saved, ...preserveMergeRules([existing, ...remove], loading),
+      remove: remove.map((entry) => ({ name: entry.name, description: entry.description, content: entry.content, revision: memoryRevision(entry) })) };
+  } catch (error) {
+    if (!(error instanceof MemoryConflictError)) throw error;
+    return `${name}：${error.message}`;
+  }
 }
 
 function parsePersona(value: unknown, context: DreamContext): DreamItemDraft | string | undefined {
@@ -417,7 +462,7 @@ function evidenceOf(value: unknown): string[] {
 
 /** 采用之后要撤回用的东西。只存在磁盘上，不给界面。 */
 type Applied = { kind: 'memory'; historyId: string; writeId: string } | { kind: 'persona'; changeId: string } | { kind: 'mood'; previous: Mood | null };
-type StoredItem = DreamItemView & { applied?: Applied };
+type StoredItem = DreamItemView & { applied?: Applied; retryCommitted?: true };
 type StoredReport = Omit<DreamReportView, 'items'> & { items: StoredItem[] };
 type DreamState = { processedUntil?: string; lastRunAt?: string; lastError?: string; lastErrorAt?: string };
 
@@ -488,6 +533,32 @@ export class DreamStore {
     return (await this.reports(now)).flatMap((report) => report.items.filter((item) => item.state === 'pending'));
   }
 
+  async retryStillPending(ref: string): Promise<boolean> {
+    const [reportId, itemId] = ref.split('/');
+    if (!REPORT_ID.test(reportId) || !ITEM_ID.test(itemId)) return false;
+    const item = (await this.#read(reportId))?.items.find((item) => item.id === itemId);
+    return Boolean(item && memoryRecheckReason(item));
+  }
+
+  async finishRetry(ref: string, state: 'covered' | 'superseded', now: Date, verify?: (commit: () => Promise<void>) => Promise<boolean>): Promise<boolean> {
+    const [reportId, itemId] = ref.split('/');
+    if (!REPORT_ID.test(reportId) || !ITEM_ID.test(itemId)) return false;
+    return this.#locked(async () => {
+      const report = await this.#read(reportId);
+      const item = report?.items.find((entry) => entry.id === itemId);
+      if (!report || !item || !memoryRecheckReason(item)) return false;
+      const commit = async () => {
+        item.state = state;
+        item.decidedAt = now.toISOString();
+        delete item.autoError;
+        await this.#write(report);
+      };
+      if (verify) return verify(commit);
+      await commit();
+      return true;
+    });
+  }
+
   /** 读、改、写一份更新记录，串行。fn 抛错时什么都不写。 */
   async update<T>(reportId: string, fn: (report: StoredReport) => Promise<T>): Promise<T> {
     if (!REPORT_ID.test(reportId)) throw new DreamDecisionError(404, '找不到这份更新记录');
@@ -550,7 +621,7 @@ export class DreamStore {
 }
 
 function toView(report: StoredReport): DreamReportView {
-  return { ...report, items: report.items.map(({ applied: _applied, ...item }) => item as DreamItemView) };
+  return { ...report, items: report.items.map(({ applied: _applied, retryCommitted: _retryCommitted, ...item }) => item as DreamItemView) };
 }
 
 export function statusView(state: DreamState, running: boolean): DreamStatusView {
@@ -570,9 +641,15 @@ export async function autoAcceptReport(deps: DecisionDeps, reportId: string, now
   return deps.dreams.update(reportId, async (report) => {
     for (const item of report.items) {
       if (item.state !== 'pending') continue;
+      if (item.kind === 'memory' && item.needsReview) {
+        item.autoError = '新旧约定有冲突，无法从原话确定哪条为准';
+        continue;
+      }
       try {
-        item.applied = await applyItem(deps, report.id, item, now, {});
-        item.state = 'accepted';
+        const applied = await applyItem(deps, report.id, item, now, {});
+        if (applied) item.applied = applied;
+        if (item.kind === 'memory' && item.retryRef) item.retryCommitted = true;
+        item.state = applied ? 'accepted' : 'covered';
         item.auto = true;
         item.decidedAt = now.toISOString();
         delete item.autoError;
@@ -599,23 +676,31 @@ export async function decideDreamItem(
   now = new Date(),
   options: DreamDecisionOptions = {},
 ): Promise<DreamReportView> {
-  return deps.dreams.update(reportId, async (report) => {
+  const decided = await deps.dreams.update(reportId, async (report) => {
     const item = findItem(report, itemId);
-    if (item.state !== 'pending') throw new DreamDecisionError(409, item.state === 'accepted' ? '这条已经采用了' : '这条已经不要了');
+    if (item.state !== 'pending') throw new DreamDecisionError(409, item.state === 'accepted' ? '这条已经采用了' : '这条已经处理过了');
     if (decision === 'reject') {
+      const legacy = Boolean(memoryRecheckReason(item));
       item.state = 'rejected';
       item.decidedAt = now.toISOString();
-      delete item.autoError;
+      if (!legacy) delete item.autoError;
       return toView(report);
     }
-    item.applied = await applyItem(deps, report.id, item, now, options);
-    item.state = 'accepted';
+    const applied = await applyItem(deps, report.id, item, now, options);
+    if (applied) item.applied = applied;
+    if (item.kind === 'memory' && item.retryRef) item.retryCommitted = true;
+    item.state = applied ? 'accepted' : 'covered';
     item.decidedAt = now.toISOString();
     // 手动点的采用：不再是「自动更新」的那一条。
     delete item.auto;
     delete item.autoError;
     return toView(report);
   });
+  const item = decided.items.find((candidate) => candidate.id === itemId);
+  if (item?.kind === 'memory' && item.retryRef && (item.state === 'accepted' || item.state === 'covered')) {
+    await deps.dreams.finishRetry(item.retryRef, item.state === 'covered' ? 'covered' : 'superseded', now);
+  }
+  return decided;
 }
 
 /**
@@ -662,8 +747,10 @@ export async function undoDreamItem(deps: DecisionDeps, reportId: string, itemId
   return deps.dreams.update(reportId, async (report) => {
     const item = findItem(report, itemId);
     if (item.state === 'pending') throw new DreamDecisionError(409, '这条还没决定');
+    if (item.state === 'covered' || item.state === 'superseded') throw new DreamDecisionError(409, '这条没有独立改动，不需要撤回');
     if (item.state === 'accepted') {
       await revertItem(deps, item, now);
+      if (item.kind === 'memory' && item.retryRef) item.retryCommitted = true;
       delete item.applied;
       delete item.decidedAt;
       // 自动更新过的，撤回就是不要了，不再挂回待定；手动采用的照旧回到待定，可以再决定。
@@ -685,7 +772,9 @@ function findItem(report: StoredReport, itemId: string): StoredItem {
   return item;
 }
 
-async function applyItem(deps: DecisionDeps, reportId: string, item: StoredItem, now: Date, options: DreamDecisionOptions): Promise<Applied> {
+async function applyItem(deps: DecisionDeps, reportId: string, item: StoredItem, now: Date, options: DreamDecisionOptions): Promise<Applied | undefined> {
+  const recheck = memoryRecheckReason(item);
+  if (recheck) throw new DreamDecisionError(409, `${recheck}，先点「现在整理」重新比对`);
   if (item.kind === 'persona') {
     // 明确要覆盖：拿现在的性格当基准，写进去之后撤回也回到这一版。
     if (options.overwrite) {
@@ -713,30 +802,33 @@ async function applyItem(deps: DecisionDeps, reportId: string, item: StoredItem,
     await deps.self.setMood(item.day, item.text, now);
     return { kind: 'mood', previous };
   }
+  if (item.retryRef && !item.retryCommitted && !await deps.dreams.retryStillPending(item.retryRef)) throw new DreamDecisionError(409, '原提议已经处理过，这条没有写入');
   const historyId = `review-${reportId}`;
   const { actions, expected } = memoryActions(item);
   try {
-    const result = await deps.memory.applyReviewed(historyId, item.projectKey, actions, expected, now);
+    const result = await deps.memory.applyReviewed(historyId, item.projectKey, actions, expected, now, { merge: item.op === 'merge' });
     if (!result.write?.changes.length) {
+      if (result.covered?.length) return undefined;
       const blocked = result.write?.blocked?.[0];
-      if (blocked) throw new DreamDecisionError(409, `这个目录的摘要已经到上限了（${blocked.used}/${blocked.limit} 字），先采用合并或删除的提议腾个位置`);
+      if (blocked) throw new DreamDecisionError(409, `常驻规则超过预算（${blocked.used}/${blocked.limit} 字）`);
       throw new DreamDecisionError(400, result.rejected[0] ?? '没有要写的改动');
     }
     return { kind: 'memory', historyId, writeId: result.write.id };
   } catch (error) {
     if (error instanceof MemoryConflictError) throw new DreamDecisionError(409, `${error.message}，这条提议是照着旧内容写的；不要它，或者等下一次整理`);
-    if (error instanceof MemoryFullError) throw new DreamDecisionError(409, `${error.message}，先采用合并或删除的提议腾个位置`);
+    if (error instanceof MemoryFullError) throw new DreamDecisionError(409, error.message);
     throw error;
   }
 }
 
 /** 一条记忆提议要做的写入，和每个文件提议时的样子（采用前拿它核对）。合并先删后写，腾出位置。 */
-export function memoryActions(item: DreamMemoryItemView): { actions: MemoryAction[]; expected: Map<string, string | null> } {
-  const expected = new Map<string, string | null>([[`${item.bucket}/${item.name}`, item.before?.content ?? null]]);
+export function memoryActions(item: DreamMemoryItemView): { actions: MemoryAction[]; expected: Map<string, MemoryExpectation> } {
+  const expectation = (entry: { content: string; revision?: string } | null): MemoryExpectation => entry?.revision ? { revision: entry.revision } : entry?.content ?? null;
+  const expected = new Map<string, MemoryExpectation>([[`${item.bucket}/${item.name}`, expectation(item.before)]]);
   if (item.op === 'delete') return { actions: [{ op: 'delete', bucket: item.bucket, name: item.name }], expected };
-  const save: MemoryAction = { op: 'save', bucket: item.bucket, name: item.name, type: item.type!, description: item.description!, content: item.content! };
+  const save: MemoryAction = { op: 'save', bucket: item.bucket, name: item.name, type: item.type!, description: item.description!, content: item.content!, mode: item.mode, rule: item.rule, aliases: item.aliases };
   if (item.op === 'save') return { actions: [save], expected };
-  for (const entry of item.remove ?? []) expected.set(`${item.bucket}/${entry.name}`, entry.content);
+  for (const entry of item.remove ?? []) expected.set(`${item.bucket}/${entry.name}`, expectation(entry));
   return { actions: [...(item.remove ?? []).map((entry) => ({ op: 'delete' as const, bucket: item.bucket, name: entry.name })), save], expected };
 }
 

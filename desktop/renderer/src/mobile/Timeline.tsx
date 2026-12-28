@@ -3,7 +3,7 @@ import Markdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { Brain, Check, ChevronRight, CircleAlert, Globe, LoaderCircle } from 'lucide-react';
 import { remarkAutolinkBoundary } from '../../../../src/desktop/markdown-autolinks.ts';
-import { MEMORY_SCOPE_LABELS, memoryBlockedText, memoryScopes } from '../../../../src/desktop/memory-text.ts';
+import { MEMORY_SCOPE_LABELS, memoryNoticeText, memoryScopes } from '../../../../src/desktop/memory-text.ts';
 import type { TimelineItem } from '../../../../src/desktop/protocol.ts';
 import { groupTimeline, visibleTimeline, type RailStep, type TimelineBlock } from '../timeline.ts';
 import { CodeBlock } from '../CodeBlock.tsx';
@@ -107,7 +107,7 @@ function Entry({
       return <p className={`m-notice${item.tone === 'error' ? ' is-error' : ''}`}>{item.text}</p>;
     case 'memory': {
       // 没有改动、只有被拦下的：手机上也要说一声，不然这条记忆就悄悄丢了。
-      if (item.changes.length === 0 && item.blocked?.length) return <p className="m-notice is-error">{memoryBlockedText(item.blocked)}</p>;
+      if (item.changes.length === 0 && (item.blocked?.length || item.failure)) return <p className="m-notice is-error">{memoryNoticeText(item)}</p>;
       const where = memoryScopes(item.changes).map((scope) => MEMORY_SCOPE_LABELS[scope].text).join('、');
       return (
         <p className="m-notice">

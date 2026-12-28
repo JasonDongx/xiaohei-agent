@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
-import { DreamStore } from '../memory-dream.ts';
+import { DreamStore, decideDreamItem } from '../memory-dream.ts';
 import { MemoryStore, projectKey } from '../memory.ts';
 import { NoteStore } from '../memory-notes.ts';
 import { SelfStore } from '../memory-self.ts';
@@ -106,7 +106,7 @@ describe('gatherDreamMaterial', () => {
         diary: '定了提交的口径',
         mood: { tone: 'neutral', why: '' },
         candidates: [],
-      });
+      }, new Date(t(10, 2)));
       const sessions = await gatherDreamMaterial({ dataDir, catalog, notes, from: new Date(t(4)), to: new Date(t(4, 0, 15)) });
       assert.equal(sessions.length, 1);
       assert.deepEqual(sessions[0].project, { key: projectKey(REPO), name: 'my-agent' });
@@ -182,6 +182,59 @@ describe('Dreamer', () => {
       assert.equal((await fixture.memory.listAt('global', null))[0]?.name, 'note-said');
       assert.equal((await fixture.self.persona())?.text, '主人刚改的性格');
       assert.equal((await fixture.dreams.pending(night)).length, 1);
+    }));
+
+  for (const change of ['unchanged', 'delete', 'promote'] as const) it(`复核覆盖依据（${change}）：只查同仓，必须仍是模型看到的版本`, () =>
+    withFixture([], async (fixture) => {
+      const key = projectKey(REPO);
+      const old = await fixture.dreams.create({
+        createdAt: night.toISOString(), from: t(7), to: t(8), trigger: 'night', summary: '', stats: { turns: 0, sessions: 0, unnoted: 0 },
+        items: [{ kind: 'memory', op: 'save', name: 'renderer-change-needs-repackage', bucket: 'project', projectName: 'my-agent', projectKey: key,
+          type: 'project', description: '渲染层改了要重新打包', content: '窗口重新打开不会生效。', before: null, reason: '纠正', evidence: ['重启没用'] }],
+      }, night);
+      await fixture.dreams.update(old.id, async (report) => { report.items[0].autoError = '这个目录的摘要已经到上限了（4963/5000 字）'; });
+      const action = { op: 'save', bucket: 'project', name: 'app-update', type: 'project', description: '应用更新：重新打包并安装', content: '重启只加载旧包；重新打包并安装后改动才生效。' } as const;
+      await fixture.memory.apply('s', REPO, [action], night);
+      await fixture.memory.apply('other', '/fake/other', [{ ...action, content: '不应传给模型的其他仓库正文' }], night);
+      const dreamer = new Dreamer({ ...fixture, activeRunStarts: () => [], now: () => night, ask: async (input) => {
+        assert.match(input, /重启只加载旧包/);
+        assert.doesNotMatch(input, /不应传给模型/);
+        if (change === 'delete') await fixture.memory.apply('concurrent', REPO, [{ op: 'delete', bucket: 'project', name: 'app-update' }], night);
+        if (change === 'promote') await fixture.memory.apply('concurrent', REPO, [{ ...action, mode: 'always', rule: '打包前先确认。' }], night);
+        return JSON.stringify({ memory: [{ op: 'covered', bucket: 'project', project: 'my-agent', name: 'app-update', retry_ref: `${old.id}/i1` }] });
+      } });
+      assert.equal((await dreamer.check())?.kind, 'report');
+      const reports = await fixture.dreams.reports(night);
+      assert.equal(reports.find((report) => report.id === old.id)?.items[0]?.state, change === 'unchanged' ? 'covered' : 'pending');
+      assert.match(reports.find((report) => report.id !== old.id)?.notes?.[0] ?? '', change === 'unchanged' ? /已有记忆覆盖/ : /未关闭原提议/);
+      assert.deepEqual((await fixture.memory.listAt('project', key)).map(({ name }) => name), change === 'delete' ? [] : ['app-update']);
+      assert.equal((await fixture.dreams.pending(night)).length, change === 'unchanged' ? 0 : 1);
+    }));
+
+  it('缺版本的旧删除会重新比对，只有新版提议能手动采用', () =>
+    withFixture([], async (fixture) => {
+      const action = { op: 'save', bucket: 'global', name: 'old-rule', type: 'feedback', description: '旧约定', content: '旧正文' } as const;
+      await fixture.memory.apply('s', null, [action], night);
+      const old = await fixture.dreams.create({
+        createdAt: night.toISOString(), from: t(7), to: t(8), trigger: 'night', summary: '', stats: { turns: 0, sessions: 0, unnoted: 0 },
+        items: [{ kind: 'memory', op: 'delete', bucket: 'global', projectKey: null, projectName: null, name: action.name,
+          before: { description: action.description, content: action.content }, reason: '', evidence: ['删掉旧约定'] }],
+      }, night);
+      const dreamer = new Dreamer({ ...fixture, activeRunStarts: () => [], now: () => night, ask: async (input) => {
+        assert.match(input, /"retries":\[.*"op":"delete"/);
+        assert.match(input, /"global":\{"entries":\[\{"name":"old-rule"/);
+        return JSON.stringify({ memory: [{ op: 'delete', bucket: 'global', name: action.name, retry_ref: `${old.id}/i1` }] });
+      } });
+      const outcome = await dreamer.check();
+      assert.equal(outcome?.kind, 'report');
+      if (outcome?.kind !== 'report') return;
+      const retry = outcome.report.items[0];
+      assert.equal(retry.state, 'pending');
+      assert.ok(retry.kind === 'memory' && retry.before?.revision);
+      assert.equal((await fixture.memory.list('global', null)).length, 1);
+      await decideDreamItem(fixture, outcome.report.id, retry.id, 'accept', night);
+      assert.equal((await fixture.memory.list('global', null)).length, 0);
+      assert.equal((await fixture.dreams.pending(night)).length, 0);
     }));
 
   it('没有对话就不问模型，只挪进度；失败了记下原因，半小时内不再自动试', () =>
