@@ -187,13 +187,17 @@ export function InAppSelection({ onHandoff, onQuote }: InAppSelectionProps) {
           role="toolbar"
           aria-label="选中文字后的操作"
         >
-          <button type="button" onClick={() => open('ask')} title="弹个窗口问这段，不带仓库">
-            <Icon name="chat" />
-            问小黑
+          <button type="button" onClick={() => open('explain')} title="直接解释这段，带上它所在的内容作参考">
+            <Icon name="explain" />
+            解释
           </button>
           <button type="button" onClick={() => open('translate')} title="翻译这段，中文译成英文，其余译成中文">
             <Icon name="translate" />
             翻译
+          </button>
+          <button type="button" onClick={() => open('ask')} title="针对这段追问：写下你的问题再问，不带仓库">
+            <Icon name="chatPlus" />
+            追问
           </button>
           <button type="button" onClick={quote} title="把这段作为引用加到输入框，接着写你的问题">
             <Icon name="quote" />

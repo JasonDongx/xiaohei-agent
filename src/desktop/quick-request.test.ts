@@ -64,6 +64,23 @@ describe('parseQuickRequest：解释的窗口标题', () => {
   });
 });
 
+describe('parseQuickRequest：解释的所在区域', () => {
+  it('解释收下所在区域的内容并去掉首尾空白', () => {
+    const request = parseQuickRequest({ action: 'explain', text: 'UPS', windowTitle: '接入指南', context: ' 整段 UPS 说明 ' });
+    assert.equal(request.context, '整段 UPS 说明');
+    assert.equal(request.windowTitle, '接入指南');
+  });
+
+  it('没给或只有空白时不带；超过上限拒绝', () => {
+    assert.equal(parseQuickRequest({ action: 'explain', text: 'UPS' }).context, undefined);
+    assert.equal(parseQuickRequest({ action: 'explain', text: 'UPS', context: '  \n ' }).context, undefined);
+    assert.throws(
+      () => parseQuickRequest({ action: 'explain', text: 'UPS', context: 'x'.repeat(6001) }),
+      /所在区域的内容超过/,
+    );
+  });
+});
+
 describe('parseQuickRequest：原有动作不受影响', () => {
   it('ask 和 translate 仍然要求选中文字', () => {
     assert.throws(() => parseQuickRequest({ action: 'ask', question: 'q' }), /text/);

@@ -29,12 +29,26 @@ describe('quickUserContent', () => {
     assert.doesNotMatch(content, /所在区域的内容：/);
   });
 
-  it('翻译和解释不带所在区域', () => {
-    for (const action of ['translate', 'explain'] as const) {
-      const content = quickUserContent({ action, text: 'hello', context: '整段 hello world' });
-      assert.doesNotMatch(content, /所在区域的内容：/, action);
-      assert.equal(content.includes('问题：'), false, action);
-    }
+  it('翻译不带所在区域，解释带上', () => {
+    const translate = quickUserContent({ action: 'translate', text: 'hello', context: '整段 hello world' });
+    assert.doesNotMatch(translate, /所在区域的内容：/);
+    assert.equal(translate.includes('问题：'), false);
+
+    const explain = quickUserContent({
+      action: 'explain',
+      text: '这句什么意思',
+      context: '上一段。\n这句什么意思。\n下一段。',
+    });
+    const quote = explain.indexOf('选中文字：');
+    const context = explain.indexOf('所在区域的内容：');
+    assert.ok(quote >= 0 && context > quote, explain);
+    assert.match(explain, /上一段。/);
+    assert.equal(explain.includes('问题：'), false);
+  });
+
+  it('解释的所在区域只有空白时不算数', () => {
+    const content = quickUserContent({ action: 'explain', text: 'UPS', context: '  \n ' });
+    assert.doesNotMatch(content, /所在区域的内容：/);
   });
 
   it('解释带上窗口标题当上下文，翻译和提问不带', () => {
@@ -127,9 +141,11 @@ describe('quickSystemPrompt', () => {
     assert.match(quickSystemPrompt({ action: 'translate', text: '你好' }), /translation engine/);
   });
 
-  it('解释的 prompt 说明窗口标题只用来判断语境，回答里不提到', () => {
+  it('解释的 prompt 说明窗口标题和所在区域只用来判断语境', () => {
     const prompt = quickSystemPrompt({ action: 'explain', text: 'UPS' });
     assert.match(prompt, /窗口标题/);
     assert.match(prompt, /回答里不要提到/);
+    assert.match(prompt, /所在的那块内容/);
+    assert.match(prompt, /不要整段复述/);
   });
 });

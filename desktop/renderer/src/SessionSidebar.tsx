@@ -157,6 +157,8 @@ type SessionSidebarProps = {
   /** 可更新到的自动版本号；算不出来时按钮只写「发现新版本」。 */
   appUpdateVersion?: string;
   onAppUpdate(): void;
+  /** 关掉左下角的更新提示：状态没变之前不再显示。 */
+  onDismissAppUpdate(): void;
   /** 打开「定时」页：定时任务的收件箱和任务列表。 */
   onOpenSchedule(): void;
   scheduleActive: boolean;
@@ -689,16 +691,27 @@ export function SessionSidebar(props: SessionSidebarProps) {
       </div>
       <div className="sidebar-bottom">
         {props.appUpdateAvailable ? (
-          <button
-            type="button"
-            className="sidebar-update"
-            title={`发现${props.appUpdateVersion ? ` v${props.appUpdateVersion}` : '新版本'}，点击进入关于页并自动打包更新；更新后会重启小黑`}
-            onClick={props.onAppUpdate}
-          >
-            <Icon name="update" />
-            <strong>{props.appUpdateVersion ? `发现 v${props.appUpdateVersion}` : '发现新版本'}</strong>
-            <span>更新并重启</span>
-          </button>
+          <div className="sidebar-update">
+            <button
+              type="button"
+              className="sidebar-update-main"
+              title={`发现${props.appUpdateVersion ? ` v${props.appUpdateVersion}` : '新版本'}，点击进入关于页并自动打包更新；更新后会重启小黑`}
+              onClick={props.onAppUpdate}
+            >
+              <Icon name="update" />
+              <strong>{props.appUpdateVersion ? `发现 v${props.appUpdateVersion}` : '发现新版本'}</strong>
+              <span>更新并重启</span>
+            </button>
+            <button
+              type="button"
+              className="sidebar-update-close"
+              title="关闭提示"
+              aria-label="关闭更新提示"
+              onClick={props.onDismissAppUpdate}
+            >
+              <Icon name="close" />
+            </button>
+          </div>
         ) : null}
         <div className="sidebar-footer">
           <div className="sidebar-brand">

@@ -21,6 +21,8 @@ import {
   type RunResult,
 } from '../../desktop/app-update.ts';
 import type { AppUpdateProgress } from './protocol.ts';
+import { hasAppUpdate } from './app-update-state.ts';
+import { computeWorktreeHash } from './worktree-hash.ts';
 
 const execFileAsync = promisify(execFile);
 
@@ -702,6 +704,88 @@ describe('AppUpdateService', () => {
       assert.equal(checked.behind, 0);
       assert.equal(checked.ahead, 1);
       assert.equal(checked.appDiverged, true);
+    } finally {
+      await cleanup(repos.root);
+      await cleanup(userData);
+    }
+  });
+
+  it('工作区改动已打进运行构建时不算新更新，改动变了才提示', async () => {
+    const repos = await makeRepos();
+    const userData = await mkdtemp(path.join(tmpdir(), 'xiaohei-userdata-'));
+    try {
+      const runningCommit = (await git(repos.local, 'rev-parse', 'HEAD')).trim();
+      await writeFile(path.join(repos.local, 'README.md'), 'first\nwip\n');
+      const worktreeHash = await computeWorktreeHash(
+        repos.local,
+        async (args) => await git(repos.local, ...args),
+      );
+      const service = new AppUpdateService({
+        userDataDir: userData,
+        packaged: true,
+        defaultRepoPath: repos.local,
+        runningCommit,
+        runningDirty: true,
+        runningWorktreeHash: worktreeHash,
+        run: fakeRunner([], '/tmp/never'),
+        nodeTools: async () => FAKE_TOOLS,
+      });
+
+      // 打包后重启：工作区还是那些改动，指纹和打包时一致，不算新更新
+      const same = await service.check();
+      assert.equal(same.dirty, true);
+      assert.equal(same.worktreeHash, worktreeHash);
+      assert.equal(same.worktreeSameAsBuild, true);
+      assert.equal(hasAppUpdate(same), false);
+      const view = await service.view();
+      assert.equal(view.worktreeSameAsBuild, true);
+      assert.equal(hasAppUpdate(view), false);
+
+      // git add 同一份改动不改变指纹
+      await git(repos.local, 'add', 'README.md');
+      const staged = await service.check();
+      assert.equal(staged.worktreeSameAsBuild, true);
+
+      // 再改一点内容，指纹变了，重新提示
+      await writeFile(path.join(repos.local, 'README.md'), 'first\nwip\nmore\n');
+      const changed = await service.check();
+      assert.equal(changed.dirty, true);
+      assert.notEqual(changed.worktreeHash, worktreeHash);
+      assert.equal(changed.worktreeSameAsBuild, false);
+      assert.equal(hasAppUpdate(changed), true);
+    } finally {
+      await cleanup(repos.root);
+      await cleanup(userData);
+    }
+  });
+
+  it('关闭更新提示后状态不变不再提示，状态变了重新提示', async () => {
+    const repos = await makeRepos();
+    const userData = await mkdtemp(path.join(tmpdir(), 'xiaohei-userdata-'));
+    try {
+      await writeFile(path.join(repos.local, 'README.md'), 'first\nwip\n');
+      const service = new AppUpdateService({
+        userDataDir: userData,
+        packaged: true,
+        defaultRepoPath: repos.local,
+        run: fakeRunner([], '/tmp/never'),
+        nodeTools: async () => FAKE_TOOLS,
+      });
+
+      const first = await service.checkLocal();
+      assert.equal(first.dismissed, undefined);
+      assert.ok(first.signature);
+      await service.dismiss(first.signature);
+
+      const again = await service.checkLocal();
+      assert.equal(again.signature, first.signature);
+      assert.equal(again.dismissed, true);
+
+      // 工作区又改了，签名变了，重新提示
+      await writeFile(path.join(repos.local, 'README.md'), 'first\nwip\nmore\n');
+      const changed = await service.checkLocal();
+      assert.notEqual(changed.signature, first.signature);
+      assert.equal(changed.dismissed, undefined);
     } finally {
       await cleanup(repos.root);
       await cleanup(userData);

@@ -147,12 +147,14 @@ export function UpdateSettings({ active = true, autoStart = 0, onCheck, buildInf
   const appDiverged = check ? Boolean(check.appDiverged) : Boolean(view?.appDiverged);
   const dirty = check ? check.dirty : Boolean(view?.dirty);
   const dirtyFiles = check ? check.dirtyFiles : (view?.dirtyFiles ?? 0);
+  const worktreeSameAsBuild = check ? check.worktreeSameAsBuild : view?.worktreeSameAsBuild;
   const hasUpdate = hasAppUpdate({
     behind,
     appBehindLocal,
     appBehindUpstream,
     appDiverged,
     dirty,
+    worktreeSameAsBuild,
   });
   const diverged = Boolean(ahead > 0 && behind > 0);
   // 已是最新也可以重新打包；本地未提交的改动会自动 stash、分叉的提交会自动变基，都不拦。
@@ -477,11 +479,17 @@ function statusText(input: {
     }
     if (view.dirty) {
       const files = view.dirtyFiles ?? 0;
-      parts.push(
-        parts.length > 0
-          ? `另有 ${files} 个未提交改动。`
-          : `工作区有 ${files} 个未提交改动，可以更新。`,
-      );
+      if (view.worktreeSameAsBuild) {
+        parts.push(
+          `工作区有 ${files} 个未提交改动，已经包含在当前运行的小黑${view.appCommit ? `（${view.appCommit}）` : ''}里，不用重新打包。`,
+        );
+      } else {
+        parts.push(
+          parts.length > 0
+            ? `另有 ${files} 个未提交改动。`
+            : `工作区有 ${files} 个未提交改动，可以更新。`,
+        );
+      }
     }
     if (parts.length > 0) {
       if (checking) parts.push(remoteChecking ? '正在顺便检查远端…' : '正在检查本地…');
@@ -491,10 +499,18 @@ function statusText(input: {
   }
 
   if (!hasUpdate) {
+    const parts: string[] = [];
     if (check.ahead > 0) {
-      return `当前运行的小黑已是最新本地代码（${check.head}，比 ${check.upstream} 多 ${check.ahead} 个未推送提交）。`;
+      parts.push(`当前运行的小黑已是最新本地代码（${check.head}，比 ${check.upstream} 多 ${check.ahead} 个未推送提交）。`);
+    } else {
+      parts.push(`本地与 ${check.upstream} 的现有记录一致（${check.head}）。`);
     }
-    return `本地与 ${check.upstream} 的现有记录一致（${check.head}）。`;
+    if (check.dirty && check.worktreeSameAsBuild) {
+      parts.push(
+        `工作区有 ${check.dirtyFiles} 个未提交改动，已经包含在当前运行的小黑（${check.appCommit ?? '当前版本'}）里，不用重新打包。`,
+      );
+    }
+    return parts.join('');
   }
 
   const parts: string[] = [];

@@ -529,28 +529,39 @@
 .no-results {
   margin: 14px 10px;
 }
-/* 底部：更新入口（有才显示）+ 品牌 + 浏览器 / 记忆 / 定时 / 设置。 */
+/* 底部：更新入口（有才显示，带关闭按钮）+ 品牌 + 浏览器 / 记忆 / 定时 / 设置。 */
 .sidebar-bottom {
   flex: none;
   border-top: 1px solid var(--line);
 }
 .sidebar-update {
   display: flex;
+  align-items: stretch;
+  gap: 2px;
   width: calc(100% - 20px);
-  min-height: 34px;
-  align-items: center;
-  gap: 7px;
   margin: 10px 10px 0;
-  padding: 7px 10px;
-  border: 0;
+  padding: 2px;
   border-radius: 9px;
   background: var(--accent-soft);
   color: var(--accent);
-  cursor: pointer;
   font-size: 12px;
+}
+.sidebar-update-main {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 30px;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
   text-align: left;
 }
-.sidebar-update:hover {
+.sidebar-update-main:hover {
   background: color-mix(in srgb, var(--accent-soft) 78%, var(--accent));
 }
 .sidebar-update .icon {
@@ -562,11 +573,30 @@
   font-weight: 600;
   white-space: nowrap;
 }
-.sidebar-update span {
+.sidebar-update-main span {
   margin-left: auto;
   color: var(--ink-2);
   font-size: 10px;
   white-space: nowrap;
+}
+.sidebar-update-close {
+  display: grid;
+  flex: none;
+  width: 26px;
+  place-items: center;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ink-3);
+  cursor: pointer;
+}
+.sidebar-update-close:hover {
+  background: color-mix(in srgb, var(--accent-soft) 78%, var(--accent));
+  color: var(--ink-2);
+}
+.sidebar-update-close .icon {
+  width: 13px;
+  height: 13px;
 }
 .sidebar-footer {
   display: flex;

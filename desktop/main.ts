@@ -226,6 +226,7 @@ void app
       ...(builtInfo.commit ? { runningCommit: builtInfo.commit } : {}),
       ...(builtInfo.version ? { runningVersion: builtInfo.version } : {}),
       ...(builtInfo.dirty !== undefined ? { runningDirty: builtInfo.dirty } : {}),
+      ...(builtInfo.worktreeHash ? { runningWorktreeHash: builtInfo.worktreeHash } : {}),
       // 开发模式下仓库就是启动服务的当前目录；打包版默认留空，由用户在设置里手动选。
       ...(app.isPackaged ? {} : { defaultRepoPath: process.cwd() }),
     });
@@ -1036,6 +1037,12 @@ function registerIpc(): void {
     return await requireAppUpdate().checkDaily();
   });
 
+  ipcMain.handle('app-update:dismiss', async (event, signature: unknown) => {
+    assertOwnedEvent(event);
+    if (typeof signature !== 'string' || !signature.trim()) throw new Error('更新状态不对，先重新检查一次');
+    await requireAppUpdate().dismiss(signature);
+  });
+
   // 拉代码、构建、打包：进度按阶段推给设置页。真正替换 .app 在 install 里。
   ipcMain.handle('app-update:prepare', async (event) => {
     assertOwnedEvent(event);
@@ -1683,7 +1690,7 @@ function errorText(error: unknown): string {
 }
 
 /** 读构建时写入 dist/desktop/build-info.json 的快照；老构建没有这文件或字段时缺省。 */
-async function readBuildInfo(): Promise<{ commit?: string; version?: string; dirty?: boolean }> {
+async function readBuildInfo(): Promise<{ commit?: string; version?: string; dirty?: boolean; worktreeHash?: string }> {
   try {
     const parsed = JSON.parse(await readFile(path.join(distDir, 'build-info.json'), 'utf8')) as unknown;
     if (!isRecord(parsed)) return {};
@@ -1695,10 +1702,13 @@ async function readBuildInfo(): Promise<{ commit?: string; version?: string; dir
           : undefined;
     const version = typeof parsed.version === 'string' && parsed.version.trim() ? parsed.version.trim() : undefined;
     const dirty = typeof parsed.dirty === 'boolean' ? parsed.dirty : undefined;
+    const worktreeHash =
+      typeof parsed.worktreeHash === 'string' && parsed.worktreeHash.trim() ? parsed.worktreeHash.trim() : undefined;
     return {
       ...(commit ? { commit } : {}),
       ...(version ? { version } : {}),
       ...(dirty !== undefined ? { dirty } : {}),
+      ...(worktreeHash ? { worktreeHash } : {}),
     };
   } catch {
     // 没构建过或旧版打包没有 build-info.json

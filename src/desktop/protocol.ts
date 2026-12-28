@@ -841,6 +841,8 @@ export type DesktopBridge = {
   checkLocalAppUpdate(): Promise<AppUpdateCheck>;
   /** 每个自然日最多自动 fetch 一次；今天已查过就只重算本地。 */
   checkDailyAppUpdate(): Promise<AppUpdateCheck>;
+  /** 关闭左下角的更新提示：记住这次更新状态的签名，状态变了再提示。 */
+  dismissAppUpdate(signature: string): Promise<void>;
   /** 拉最新代码、构建并打包，准备安装。过程中用 onAppUpdateProgress 推阶段。 */
   prepareAppUpdate(): Promise<AppUpdatePrepareResult>;
   /** 启动独立安装进程并退出应用；新版本装好后会自动重启。 */
@@ -909,6 +911,10 @@ export type AppUpdateView = {
   /** 本地工作区是否有未提交改动（只读本地 git，打开设置页立刻可见）。 */
   dirty?: boolean;
   dirtyFiles?: number;
+  /** 工作区未提交改动的指纹（见 worktree-hash.ts）；工作区干净时为空。 */
+  worktreeHash?: string;
+  /** 工作区改动和当前运行构建打包时的指纹一致：改动已经在运行版本里，不用重新打包。 */
+  worktreeSameAsBuild?: boolean;
   lastUpdate?: AppUpdateLastResult;
   /** 打包版会替换到这个位置。 */
   installPath: string;
@@ -948,6 +954,14 @@ export type AppUpdateCheck = {
   /** 仓库里有没有未提交的改动；有也可以直接更新（自动暂存、恢复并一起打包）。 */
   dirty: boolean;
   dirtyFiles: number;
+  /** 工作区未提交改动的指纹（见 worktree-hash.ts）；工作区干净时为空。 */
+  worktreeHash?: string;
+  /** 工作区改动和当前运行构建打包时的指纹一致：改动已经在运行版本里，不用重新打包。 */
+  worktreeSameAsBuild?: boolean;
+  /** 这次更新状态的稳定签名；关闭提示后按它记住，状态变了签名跟着变，会重新提示。 */
+  signature: string;
+  /** 这次更新提示已经被用户关闭过（签名和关闭时一致）。 */
+  dismissed?: boolean;
   /** 本地状态本次重算的时间。 */
   checkedAt: string;
   /** 当前仓库和上游最后一次成功 fetch 的时间；今天还没查过时可能更早或为空。 */
@@ -1121,9 +1135,9 @@ export type QuickRequest = {
   /** 选中文字所在窗口的标题（文档名、网页标题），只在 action 为 explain 时用。 */
   windowTitle?: string;
   /**
-   * 选中文字所在的那块内容（整条消息、单个代码块），只在 action 为 ask 时用；
+   * 选中文字所在的那块内容（整条消息、单个代码块），只在 action 为 explain 或 ask 时用；
    * action 为 page 时是页面正文节选。
-   * 应用内划词问答时带上，让模型知道这句在上下文里指什么；外部划词没有这块信息。
+   * 应用内划词时带上，让模型知道这句在上下文里指什么；外部划词没有这块信息。
    */
   context?: string;
   /** action 为 ask 或 page 时必填。 */

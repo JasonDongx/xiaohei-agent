@@ -116,6 +116,7 @@ const bridge: DesktopBridge = {
   checkAppUpdate: () => ipcRenderer.invoke('app-update:check') as Promise<AppUpdateCheck>,
   checkLocalAppUpdate: () => ipcRenderer.invoke('app-update:check-local') as Promise<AppUpdateCheck>,
   checkDailyAppUpdate: () => ipcRenderer.invoke('app-update:check-daily') as Promise<AppUpdateCheck>,
+  dismissAppUpdate: (signature) => ipcRenderer.invoke('app-update:dismiss', signature) as Promise<void>,
   prepareAppUpdate: () => ipcRenderer.invoke('app-update:prepare') as Promise<AppUpdatePrepareResult>,
   installAppUpdate: () => ipcRenderer.invoke('app-update:install') as Promise<void>,
   onAppUpdateProgress: (listener) => {

@@ -1518,6 +1518,12 @@ export function parseQuickRequest(body: Record<string, unknown>): QuickRequest {
   if (action === 'explain') {
     const windowTitle = body.windowTitle === undefined ? '' : stringField(body, 'windowTitle').trim();
     if (windowTitle) request.windowTitle = windowTitle.slice(0, QUICK_LIMITS.windowTitle);
+    // 应用内划词的解释带上选中文字所在的那块内容，帮模型理解这句在说什么。
+    const context = body.context === undefined ? '' : stringField(body, 'context').trim();
+    if (context.length > QUICK_LIMITS.context) {
+      throw new HttpError(400, `所在区域的内容超过 ${QUICK_LIMITS.context} 字`);
+    }
+    if (context) request.context = context;
     return request;
   }
   if (action !== 'ask' && !isPage) return request;

@@ -1263,6 +1263,19 @@ export function App() {
     setView('settings');
   }
 
+  /** 关掉左下角的更新提示：记下这次更新状态，状态没变就不再提示。 */
+  function dismissAppUpdate() {
+    const bridge = window.xiaoheiDesktop;
+    const check = appUpdateCheck;
+    if (!bridge || !check || check.dismissed) return;
+    setAppUpdateCheck({ ...check, dismissed: true });
+    void bridge.dismissAppUpdate(check.signature).catch(() => {
+      setAppUpdateCheck((current) =>
+        current && current.signature === check.signature ? { ...current, dismissed: false } : current,
+      );
+    });
+  }
+
   /** 应用里的 http(s) 链接：切到浏览器页，在新标签里打开；第一次点开时顺手把浏览器页建起来。 */
   function openWebUrl(url: string): void {
     const href = linkHttpUrl(url);
@@ -1626,11 +1639,14 @@ export function App() {
           webActive={view === 'web'}
           onOpenSettings={() => setView('settings')}
           settingsActive={view === 'settings'}
-          appUpdateAvailable={Boolean(packaged && appUpdateCheck && hasAppUpdate(appUpdateCheck))}
+          appUpdateAvailable={Boolean(
+            packaged && appUpdateCheck && !appUpdateCheck.dismissed && hasAppUpdate(appUpdateCheck),
+          )}
           {...(appUpdateCheck?.targetVersion && appUpdateCheck.targetVersion !== appUpdateCheck.appVersion
             ? { appUpdateVersion: appUpdateCheck.targetVersion }
             : {})}
           onAppUpdate={openAppUpdate}
+          onDismissAppUpdate={dismissAppUpdate}
           onOpenSchedule={() => setView('schedule')}
           scheduleActive={view === 'schedule'}
           onOpenMemory={() => setView('memory')}

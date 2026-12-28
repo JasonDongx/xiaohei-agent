@@ -46,9 +46,10 @@ const translateToEnglish = [
 ].join('\n');
 
 const explainPrompt = [
-  '用户在其他应用里选中了一个词或一句话，请用中文解释它。',
+  '用户选中了一个词或一句话，请用中文解释它。',
   '- 第一句直接说清它是什么。再补一两句关键背景或用法。总共不超过 150 字。',
   '- 会给出选中文字所在的应用名，有时还有窗口标题（文档名、网页标题）。只用它们判断领域和语境（例如在代码编辑器或终端里优先按编程含义解释，在某个文档里按这篇文档的主题理解），回答里不要提到应用名和窗口标题。',
+  '- 可能还会给出选中文字所在的那块内容：只用它理解语意和指代，回答仍然围绕选中的文字，不要整段复述。',
   '- 有几种常见含义时，先按语境最可能的一种解释；语境也判断不了再分条简要列出。',
   '- 不要复述原文，不要客套。',
 ].join('\n');
@@ -92,10 +93,11 @@ export function quickUserContent(request: QuickRequest): string {
     request.text,
     '"""',
   ];
+  // 解释和提问都可以带上选中文字所在的那块内容（应用内划词才有）；翻译不看上下文。
+  if ((request.action === 'explain' || request.action === 'ask') && request.context?.trim()) {
+    parts.push('', '所在区域的内容：', '"""', request.context.trim(), '"""');
+  }
   if (request.action === 'ask') {
-    if (request.context?.trim()) {
-      parts.push('', '所在区域的内容：', '"""', request.context.trim(), '"""');
-    }
     const history = request.history ?? [];
     if (history.length > 0) {
       parts.push('', '之前的问答：', ...history.flatMap(formatTurn));

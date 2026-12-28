@@ -26,10 +26,10 @@ export type Answer = {
   meta?: DoneMeta;
 };
 
-type Turn = { id: number; action: 'ask' | 'translate'; question: string; answer: Answer };
+type Turn = { id: number; action: 'ask' | 'translate' | 'explain'; question: string; answer: Answer };
 
-/** 浮窗打开时做什么：ask 等用户提问，translate 马上翻译选中的文字。 */
-export type AskMode = 'ask' | 'translate';
+/** 浮窗打开时做什么：ask 等用户提问（追问），translate 马上翻译选中的文字，explain 马上解释选中的文字。 */
+export type AskMode = 'ask' | 'translate' | 'explain';
 
 export type AskTarget = {
   /** 选中的文字：这次对话只看它和它的所在区域。 */
@@ -58,8 +58,9 @@ const CARD_WIDTH = 380;
 const EDGE = 12;
 /** 复制回答后「已复制」停留多久恢复。 */
 const COPIED_MS = 1200;
-/** 翻译那一轮在对话里的问题文字，也是后续追问时带给模型的历史。和全局划词浮窗保持一致。 */
+/** 翻译、解释那一轮在对话里的问题文字，也是后续追问时带给模型的历史。和全局划词浮窗保持一致。 */
 const TRANSLATE_QUESTION = '翻译这段文字';
+const EXPLAIN_QUESTION = '解释这段文字';
 
 export const emptyAnswer = (): Answer => ({ text: '', state: 'streaming' });
 
@@ -70,10 +71,12 @@ export const emptyAnswer = (): Answer => ({ text: '', state: 'streaming' });
  * 交给模型，所以回答快，也不会污染正在跑的会话。要继续带着仓库干活就点「转到小黑」。
  */
 export function SelectionAsk({ target, mode = 'ask', onClose, onHandoff }: SelectionAskProps) {
-  // 翻译模式一打开就有第一轮，id 固定为 1；之后的追问从 2 开始。
-  const [turns, setTurns] = useState<Turn[]>(() =>
-    mode === 'translate' ? [{ id: 1, action: 'translate', question: TRANSLATE_QUESTION, answer: emptyAnswer() }] : [],
-  );
+  // 翻译、解释模式一打开就有第一轮，id 固定为 1；之后的追问从 2 开始。
+  const [turns, setTurns] = useState<Turn[]>(() => {
+    if (mode === 'translate') return [{ id: 1, action: 'translate', question: TRANSLATE_QUESTION, answer: emptyAnswer() }];
+    if (mode === 'explain') return [{ id: 1, action: 'explain', question: EXPLAIN_QUESTION, answer: emptyAnswer() }];
+    return [];
+  });
   const [input, setInput] = useState('');
   const [copied, setCopied] = useState(false);
   const [contextOpen, setContextOpen] = useState(false);
@@ -85,7 +88,7 @@ export function SelectionAsk({ target, mode = 'ask', onClose, onHandoff }: Selec
   const bodyRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const controller = useRef<AbortController | null>(null);
-  const turnSeq = useRef(mode === 'translate' ? 1 : 0);
+  const turnSeq = useRef(mode === 'ask' ? 0 : 1);
 
   const last = turns.at(-1);
   const busy = last?.answer.state === 'streaming';
@@ -99,6 +102,7 @@ export function SelectionAsk({ target, mode = 'ask', onClose, onHandoff }: Selec
     inputRef.current?.focus();
     // StrictMode 下这里会跑两遍：第一遍的请求在清理时被 abort，第二遍重新发，结果只落一份。
     if (mode === 'translate') streamTurn(1, 'translate', TRANSLATE_QUESTION);
+    else if (mode === 'explain') streamTurn(1, 'explain', EXPLAIN_QUESTION);
     return () => controller.current?.abort();
     // 只在打开时跑一次；换一段文字会换 key 重新挂载。
   }, []);
@@ -164,14 +168,21 @@ export function SelectionAsk({ target, mode = 'ask', onClose, onHandoff }: Selec
     const request: QuickRequest =
       action === 'translate'
         ? { action: 'translate', text: target.text, source: '小黑' }
-        : {
-            action: 'ask',
-            text: target.text,
-            source: '小黑',
-            question,
-            history: historyFor(turns.filter((turn) => turn.id !== id)),
-            ...(target.context ? { context: target.context } : {}),
-          };
+        : action === 'explain'
+          ? {
+              action: 'explain',
+              text: target.text,
+              source: '小黑',
+              ...(target.context ? { context: target.context } : {}),
+            }
+          : {
+              action: 'ask',
+              text: target.text,
+              source: '小黑',
+              question,
+              history: historyFor(turns.filter((turn) => turn.id !== id)),
+              ...(target.context ? { context: target.context } : {}),
+            };
 
     controller.current?.abort();
     const current = new AbortController();
@@ -283,9 +294,9 @@ export function SelectionAsk({ target, mode = 'ask', onClose, onHandoff }: Selec
       .catch(() => setCopied(false));
   }
 
-  const title = mode === 'translate' ? '翻译' : '问小黑';
-  // 翻译不看所在区域；等用户追问了才会用到，到那时再显示「带上…作参考」。
-  const usesContext = mode === 'ask' || turns.some((turn) => turn.action === 'ask');
+  const title = mode === 'translate' ? '翻译' : mode === 'explain' ? '解释' : '追问';
+  // 翻译不看所在区域；解释和追问都会用到，有就显示「带上…作参考」。
+  const usesContext = mode !== 'translate' || turns.some((turn) => turn.action === 'ask');
 
   return (
     <div

@@ -31,6 +31,7 @@ import {
   Info,
   Keyboard,
   Languages,
+  Lightbulb,
   ListEnd,
   ListFilter,
   ListTree,
@@ -75,6 +76,8 @@ const shapes = {
   listFilter: ListFilter,
   globe: Globe,
   translate: Languages,
+  /** 应用内划词的「解释」：和全局划词工具栏同一个灯泡图标。 */
+  explain: Lightbulb,
   folder: Folder,
   folderOpen: FolderOpen,
   file: File,

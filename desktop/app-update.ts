@@ -8,6 +8,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { automaticVersion } from '../src/desktop/app-version.ts';
+import { appUpdateSignature } from '../src/desktop/app-update-state.ts';
+import { computeWorktreeHash } from '../src/desktop/worktree-hash.ts';
 import type {
   AppUpdateCheck,
   AppUpdateCommit,
@@ -310,6 +312,8 @@ type StoredAppUpdate = {
   lastUpdate?: AppUpdateLastResult;
   /** 最后一次成功 fetch 的仓库、上游和时间；按自然日限制自动检查，手动检查不受限。 */
   lastRemoteCheck?: StoredRemoteCheck;
+  /** 用户关掉左下角更新提示时的那次状态签名；状态变了签名不同，会重新提示。 */
+  dismissed?: { signature: string; at?: string };
 };
 
 export type AppUpdateServiceOptions = {
@@ -327,6 +331,8 @@ export type AppUpdateServiceOptions = {
   runningVersion?: string;
   /** 当前运行构建是否带未提交改动。 */
   runningDirty?: boolean;
+  /** 当前运行构建打包时的工作区改动指纹（build-info.json 里的 worktreeHash）。 */
+  runningWorktreeHash?: string;
   /** 当前进程 pid，安装脚本等它退出再替换。 */
   pid?: number;
   /** 跑外部命令，测试时可以换成假的。 */
@@ -344,6 +350,7 @@ export class AppUpdateService {
   private readonly runningCommit: string | undefined;
   private readonly runningVersion: string | undefined;
   private readonly runningDirty: boolean | undefined;
+  private readonly runningWorktreeHash: string | undefined;
   private readonly pid: number;
   private readonly run: RunCommand;
   private readonly findTools: () => Promise<NodeTools>;
@@ -365,6 +372,7 @@ export class AppUpdateService {
     this.runningCommit = options.runningCommit?.trim() || undefined;
     this.runningVersion = options.runningVersion?.trim() || undefined;
     this.runningDirty = options.runningDirty;
+    this.runningWorktreeHash = options.runningWorktreeHash?.trim() || undefined;
     this.pid = options.pid ?? process.pid;
     this.run = options.run ?? runProcess;
     this.findTools = options.nodeTools ?? (() => resolveNodeTools());
@@ -393,13 +401,16 @@ export class AppUpdateService {
     const fullHead = await this.gitOptional(inspected.repoPath, ['rev-parse', 'HEAD']);
     const status = await this.gitOptional(inspected.repoPath, ['status', '--porcelain']);
     const dirtyFiles = status ? status.split('\n').filter((line) => line.trim()).length : 0;
-    const appInfo = fullHead ? await this.inspectAppCommit(inspected.repoPath, fullHead) : {};
+    const dirty = dirtyFiles > 0;
+    const worktreeHash = dirty ? await this.currentWorktreeHash(inspected.repoPath) : undefined;
+    const appInfo = fullHead ? await this.inspectAppCommit(inspected.repoPath, fullHead, undefined, worktreeHash) : {};
     return {
       ...base,
       repoPath: inspected.repoPath,
       ...(branch ? { branch } : {}),
       ...(head ? { head } : {}),
-      ...(status !== undefined ? { dirty: dirtyFiles > 0, dirtyFiles } : {}),
+      ...(status !== undefined ? { dirty, dirtyFiles } : {}),
+      ...(worktreeHash ? { worktreeHash } : {}),
       ...appInfo,
     };
   }
@@ -421,6 +432,14 @@ export class AppUpdateService {
   /** 设置页进入时只重算本地与已有远端引用，不访问网络。 */
   async checkLocal(): Promise<AppUpdateCheck> {
     return await this.check({ remote: 'never' });
+  }
+
+  /** 记住用户关掉的这次更新提示；状态变了签名不同，会重新提示。 */
+  async dismiss(signature: string): Promise<void> {
+    const trimmed = typeof signature === 'string' ? signature.trim() : '';
+    if (!trimmed) throw new Error('缺少更新状态，先重新检查一次');
+    const stored = await this.loadStored();
+    await this.saveStored({ ...stored, dismissed: { signature: trimmed, at: this.now().toISOString() } });
   }
 
   /** 每个自然日最多自动 fetch 一次；是否拉过看持久化的成功时间，重启不重复。 */
@@ -465,9 +484,11 @@ export class AppUpdateService {
         : [];
     const status = await this.git(repo, ['status', '--porcelain']);
     const dirtyFiles = status.split('\n').filter((line) => line.trim()).length;
-    const appInfo = await this.inspectAppCommit(repo, fullHead, '@{u}');
+    const dirty = dirtyFiles > 0;
+    const worktreeHash = dirty ? await this.currentWorktreeHash(repo) : undefined;
+    const appInfo = await this.inspectAppCommit(repo, fullHead, '@{u}', worktreeHash);
     const targetVersion = await this.targetVersion(repo, upstream, ahead, behind);
-    return {
+    const result: Omit<AppUpdateCheck, 'signature' | 'dismissed'> = {
       repoPath: repo,
       branch,
       head,
@@ -477,11 +498,15 @@ export class AppUpdateService {
       commits,
       ...appInfo,
       ...(targetVersion ? { targetVersion } : {}),
-      dirty: dirtyFiles > 0,
+      dirty,
       dirtyFiles,
+      ...(worktreeHash ? { worktreeHash } : {}),
       checkedAt: this.now().toISOString(),
       ...(remoteCheck ? { remoteCheckedAt: remoteCheck.at } : {}),
     };
+    const signature = appUpdateSignature(result);
+    const dismissed = stored.dismissed?.signature === signature;
+    return { ...result, signature, ...(dismissed ? { dismissed: true } : {}) };
   }
 
   /** 按这次检查的目标估算自动版本：落后远端时按变基后的提交数，否则按本地 HEAD。 */
@@ -871,6 +896,7 @@ export class AppUpdateService {
     repo: string,
     fullHead: string,
     upstreamRef?: string,
+    worktreeHash?: string,
   ): Promise<{
     appCommit?: string;
     appBehindLocal?: number;
@@ -879,6 +905,7 @@ export class AppUpdateService {
     appCommits?: AppUpdateCommit[];
     appVersion?: string;
     appDirty?: boolean;
+    worktreeSameAsBuild?: boolean;
   }> {
     const runningMeta = {
       ...(this.runningVersion ? { appVersion: this.runningVersion } : {}),
@@ -890,6 +917,11 @@ export class AppUpdateService {
       return { ...runningMeta, appCommit: this.runningCommit.slice(0, 7) };
     }
     const appCommit = (await this.gitOptional(repo, ['rev-parse', '--short', resolved])) ?? resolved.slice(0, 7);
+    // 运行构建就是当前 HEAD，且工作区指纹和打包时一致：这些改动已经打进运行版本，不算新更新。
+    const worktreeSameAsBuild =
+      resolved === fullHead && worktreeHash && this.runningWorktreeHash
+        ? worktreeHash === this.runningWorktreeHash
+        : undefined;
     let appBehindLocal = 0;
     let appDiverged = false;
     let appCommits: AppUpdateCommit[] = [];
@@ -931,8 +963,18 @@ export class AppUpdateService {
       appBehindLocal,
       ...(appBehindUpstream !== undefined ? { appBehindUpstream } : {}),
       appDiverged,
+      ...(worktreeSameAsBuild !== undefined ? { worktreeSameAsBuild } : {}),
       ...(appCommits.length > 0 ? { appCommits } : {}),
     };
+  }
+
+  /** 当前工作区改动指纹；算不出来时返回 undefined，调用方退化为按 dirty 判断。 */
+  private async currentWorktreeHash(repo: string): Promise<string | undefined> {
+    try {
+      return await computeWorktreeHash(repo, (args) => this.git(repo, args));
+    } catch {
+      return undefined;
+    }
   }
 
   private async isAncestor(repo: string, ancestor: string, descendant: string): Promise<boolean> {
@@ -1024,6 +1066,16 @@ export class AppUpdateService {
               repoPath: item.repoPath.trim(),
               upstream: item.upstream.trim(),
               at: item.at,
+            };
+          }
+        }
+        const dismissed = record.dismissed;
+        if (dismissed && typeof dismissed === 'object' && !Array.isArray(dismissed)) {
+          const item = dismissed as Record<string, unknown>;
+          if (typeof item.signature === 'string' && item.signature.trim()) {
+            stored.dismissed = {
+              signature: item.signature.trim(),
+              ...(typeof item.at === 'string' && !Number.isNaN(Date.parse(item.at)) ? { at: item.at } : {}),
             };
           }
         }

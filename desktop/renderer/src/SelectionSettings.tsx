@@ -119,7 +119,7 @@ export function SelectionSettings({ quickModel }: SelectionSettingsProps) {
               <label className="settings-row">
                 <span className="settings-text">
                   <strong>划词模型</strong>
-                  <span>翻译、解释和「问小黑」都用它，跟会话模型分开配。首字越快越好，别选 claude-kr-*。</span>
+                  <span>翻译、解释和追问都用它，跟会话模型分开配。首字越快越好，别选 claude-kr-*。</span>
                 </span>
                 <ModelSelect
                   value={quickModel.value}

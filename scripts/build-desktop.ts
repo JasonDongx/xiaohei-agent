@@ -5,6 +5,7 @@ import { promisify } from 'node:util';
 import { build } from 'esbuild';
 import { writeIcoFromPng } from './png-ico.ts';
 import { automaticVersion } from '../src/desktop/app-version.ts';
+import { computeWorktreeHash } from '../src/desktop/worktree-hash.ts';
 
 const execFileAsync = promisify(execFile);
 const root = path.resolve(import.meta.dirname, '..');
@@ -68,12 +69,23 @@ async function writeBuildInfo(): Promise<void> {
       return undefined;
     }
   };
+  const gitRaw = async (args: string[]): Promise<string> => {
+    const { stdout } = await execFileAsync('git', ['-C', root, ...args], {
+      timeout: 5000,
+      env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+    });
+    return stdout;
+  };
   const [commit, commitFull, status, commitCountText] = await Promise.all([
     git(['rev-parse', '--short', 'HEAD']),
     git(['rev-parse', 'HEAD']),
     git(['status', '--porcelain']),
     git(['rev-list', '--count', 'HEAD']),
   ]);
+  // 把工作区改动指纹写进构建信息：重启后和当前工作区比对，一致说明改动已经打进这个构建。
+  const worktreeHash = status?.trim()
+    ? await computeWorktreeHash(root, gitRaw).catch(() => undefined)
+    : undefined;
   const pkg = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8')) as { version?: string };
   const baseVersion = pkg.version?.trim() || '0.0.0';
   const parsedCount = Number.parseInt(commitCountText ?? '', 10);
@@ -86,6 +98,7 @@ async function writeBuildInfo(): Promise<void> {
     ...(commit ? { commit } : {}),
     ...(commitFull ? { commitFull } : {}),
     ...(status !== undefined ? { dirty: status.length > 0 } : {}),
+    ...(worktreeHash ? { worktreeHash } : {}),
   };
   await writeFile(path.join(outDir, 'build-info.json'), `${JSON.stringify(info, null, 2)}\n`, 'utf8');
 }
