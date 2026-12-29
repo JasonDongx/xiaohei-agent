@@ -509,7 +509,18 @@ button:focus-visible {
 .m-lights i:nth-child(1) { background: #ff5f57; }
 .m-lights i:nth-child(2) { background: #febc2e; }
 .m-lights i:nth-child(3) { background: #28c840; }
+/* 窗口外观按访问者系统切换：macOS 画左上角红绿灯，Windows 画左上角品牌 + 右上角最小化 / 最大化 / 关闭。 */
+.window[data-os='win'] .os-mac,
+.window[data-os='mac'] .os-win { display: none; }
 .m-titlebar { display: flex; height: 56px; min-height: 56px; flex: none; align-items: center; justify-content: flex-end; padding: 0 10px 0 92px; }
+.window[data-os='win'] .m-titlebar { padding-left: 12px; }
+.m-win-brand { display: flex; min-width: 0; align-items: center; gap: 7px; margin-right: auto; color: var(--ink); font-size: 13px; font-weight: 600; white-space: nowrap; }
+.m-win-brand img { width: 18px; height: 18px; flex: none; border-radius: 5px; }
+.m-win-controls { position: absolute; top: 0; right: 0; z-index: 4; display: flex; height: 34px; }
+.m-win-control { display: grid; width: 46px; height: 34px; place-items: center; color: var(--ink-2); }
+.m-win-control svg { width: 10px; height: 10px; fill: none; stroke: currentColor; stroke-width: 1.1; }
+.window[data-os='win'][data-phase='idle'] .m-head,
+.window[data-os='win'][data-layout='narrow'] .m-head { padding-right: 158px; }
 .m-actions { display: flex; align-items: center; gap: 4px; }
 .m-iconbtn { display: grid; width: 28px; height: 28px; flex: none; place-items: center; border-radius: 7px; color: var(--ink-2); }
 .m-iconbtn .icon { width: 16px; height: 16px; }
@@ -696,6 +707,8 @@ button:focus-visible {
 
 /* 跑着时的小黑：右侧栏最上面，宽 212（应用的 --xh-size），底边藏在仓库卡片后面 */
 .m-dog-panel { position: absolute; top: 6px; right: 52px; width: 212px; }
+/* Windows 的窗口按钮占着右上角 34px，小黑让下去一点，别被盖住耳朵。 */
+.window[data-os='win'] .m-dog-panel { top: 36px; }
 .window[data-layout='narrow'] .m-dog-panel { z-index: 2; top: 1px; right: 8px; left: auto; width: 56px; }
 .window[data-layout='narrow'] .m-round { margin-right: 56px; }
 
@@ -1065,11 +1078,12 @@ button:focus-visible {
 
     <div class="player" id="player">
       <div class="frame" id="frame">
-        <div class="window" id="win" data-layout="wide" data-phase="idle" aria-hidden="true">
+        <div class="window" id="win" data-layout="wide" data-phase="idle" data-os="win" aria-hidden="true">
 
           <aside class="m-side">
-            <span class="m-lights"><i></i><i></i><i></i></span>
+            <span class="m-lights os-mac"><i></i><i></i><i></i></span>
             <div class="m-titlebar">
+              <span class="m-win-brand os-win"><img src="icon.png" alt=""><strong>小黑</strong></span>
               <div class="m-actions">
                 <span class="m-iconbtn"><svg class="icon" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.34-4.34"/></svg></span>
                 <span class="m-iconbtn"><svg class="icon" viewBox="0 0 24 24"><path d="M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z"/><path d="M12 8v6"/><path d="M9 11h6"/></svg></span>
@@ -1235,7 +1249,7 @@ button:focus-visible {
                   </span>
                 </div>
               </div>
-              <p class="m-hint" id="m-hint"><span id="m-hint-idle"><kbd>Enter</kbd> 发送 · <kbd>Shift + Enter</kbd> 换行 · <kbd>/</kbd> 调用 skill</span><span id="m-hint-run" hidden><kbd>Enter</kbd> 插入 · <kbd>⌥ Enter</kbd> 做完再发 · <kbd>Shift + Enter</kbd> 换行 · 点方块停止</span></p>
+              <p class="m-hint" id="m-hint"><span id="m-hint-idle"><kbd>Enter</kbd> 发送 · <kbd>Shift + Enter</kbd> 换行 · <kbd>/</kbd> 调用 skill</span><span id="m-hint-run" hidden><kbd>Enter</kbd> 插入 · <span class="os-mac"><kbd>⌥ Enter</kbd></span><span class="os-win"><kbd>Alt + Enter</kbd></span> 做完再发 · <kbd>Shift + Enter</kbd> 换行 · 点方块停止</span></p>
             </div>
           </div>
 
@@ -1246,7 +1260,7 @@ button:focus-visible {
                 <strong>my-agent</strong>
                 <span class="m-place-btn"><svg class="icon" viewBox="0 0 24 24"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg></span>
               </div>
-              <p class="m-path">~/Code/testCode/my-agent</p>
+              <p class="m-path"><span class="os-mac">~/Code/testCode/my-agent</span><span class="os-win">D:\Code\my-agent</span></p>
               <div class="m-branch"><svg class="icon" viewBox="0 0 24 24"><path d="M15 6a9 9 0 0 0-9 9V3"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/></svg><code>main</code><span class="m-branch-sync">已同步</span></div>
               <div class="m-changes"><svg class="icon" viewBox="0 0 24 24"><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/><path d="M9 10h6"/><path d="M12 13V7"/><path d="M9 17h6"/></svg><span class="m-add">+659</span><span class="m-del">−229</span></div>
             </section>
@@ -1279,6 +1293,12 @@ button:focus-visible {
               <video class="clip" data-clip="level-up" src="../xiaohei-avatar/level-up.mp4" muted loop playsinline preload="none" disablepictureinpicture disableremoteplayback tabindex="-1"></video>
               <img class="still" src="../xiaohei-avatar/xiaohei.png.webp" alt="">
             </div>
+          </div>
+
+          <div class="m-win-controls os-win">
+            <span class="m-win-control"><svg viewBox="0 0 10 10"><path d="M0 5h10"/></svg></span>
+            <span class="m-win-control"><svg viewBox="0 0 10 10"><path d="M0.5 0.5h9v9h-9z"/></svg></span>
+            <span class="m-win-control is-close"><svg viewBox="0 0 10 10"><path d="M0.5 0.5l9 9M9.5 0.5l-9 9"/></svg></span>
           </div>
 
         </div>
@@ -1614,6 +1634,8 @@ button:focus-visible {
   const player = $('#player');
   const frame = $('#frame');
   const win = $('#win');
+  /* 演示窗口照访问者当前系统画：macOS 红绿灯，其它（Windows / Linux）自绘窗口按钮。 */
+  win.dataset.os = /Mac/i.test(navigator.userAgent) ? 'mac' : 'win';
   const playBtn = $('#play');
   const chapters = $$('.chapter');
   const fills = chapters.map((chapter) => $('.bar i', chapter));
