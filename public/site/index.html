@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>小黑，一个桌面端 Agent</title>
-<meta name="description" content="小黑，一个桌面端 Agent：Windows 和 macOS 都能用，代码开源，每个人都能改成自己的。">
+<meta name="description" content="小黑，一个桌面端 Agent：macOS 和 Windows 都适配好了，代码开源，每个人都能改成自己的。">
 <meta name="theme-color" content="#f4f7f4">
 <link rel="icon" type="image/png" href="icon.png">
 <link rel="apple-touch-icon" href="icon.png">
@@ -1028,7 +1028,7 @@ button:focus-visible {
         <a class="button" href="#start">把小黑领回家</a>
         <a class="more" href="#app">看它跑一轮<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></a>
       </div>
-      <p class="hero-note">macOS 和 Windows 都已经适配好了</p>
+      <p class="hero-note">macOS 和 Windows 都适配好了，挑顺手的用</p>
     </div>
   </section>
 
@@ -1455,7 +1455,7 @@ button:focus-visible {
     <div class="section-head" data-reveal>
       <p class="eyebrow">开始用</p>
       <h2 class="h2" id="start-title">把小黑领回家</h2>
-      <p class="section-lead">拿去用，或者改成你自己的；macOS 和 Windows 都适配好了，需要 Node.js 22.19 以上</p>
+      <p class="section-lead">拿去用，或者改成你自己的；macOS、Windows 双端可用，需要 Node.js 22.19 以上</p>
     </div>
 
     <div class="setup">
@@ -1483,13 +1483,13 @@ button:focus-visible {
             </button>
           </div>
 <pre class="commands" data-platform="mac"><span class="prompt">$ </span>npm install
-<span class="prompt">$ </span>npm run desktop:cert   <span class="comment"># 只跑一次：在钥匙串里建本机签名证书</span>
+<span class="prompt">$ </span>npm run desktop:cert   <span class="comment"># 只跑一次：在钥匙串里建本机签名证书（需输入一次登录密码）</span>
 <span class="prompt">$ </span>npm run desktop:pack   <span class="comment"># 打包成 小黑.app，装进「应用程序」</span></pre>
 <pre class="commands" data-platform="win" hidden><span class="prompt">$ </span>npm install
 <span class="prompt">$ </span>npm run desktop:pack:win   <span class="comment"># 打包到 release/小黑-win32-x64/</span></pre>
         </div>
-        <p class="setup-note" data-platform="mac">第一次打包后按提示授予辅助功能权限，划词才能用。</p>
-        <p class="setup-note" data-platform="win" hidden>需要先装 Git for Windows（命令工具走 Git Bash）；打包后双击 <code>Xiaohei.exe</code> 就能用。不签名，首次运行 SmartScreen 可能提示「未知发布者」，点「仍要运行」即可。</p>
+        <p class="setup-note" data-platform="mac">首次打包后按提示到「系统设置 → 隐私与安全性」授予辅助功能权限，划词才能用；截图 / OCR 如弹权限也请允许。不想建签名证书的话，可以直接跑 <code>npm run desktop:pack</code>，会改用临时签名（每次重打包后需重新授权）。</p>
+        <p class="setup-note" data-platform="win" hidden>需要先装 Git for Windows（命令工具走 Git Bash）；打包后双击 <code>Xiaohei.exe</code> 就能用。未签名，首次运行 SmartScreen 可能提示「未知发布者」，点「仍要运行」即可。</p>
       </div>
 
       <div class="setup-block" data-reveal>
