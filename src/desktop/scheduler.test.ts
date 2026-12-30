@@ -61,6 +61,9 @@ async function withScheduler(
       notify: (notice) => notices.push(notice),
       onError: (error) => errors.push(error),
     });
+    // Scheduler 里的定时器和单次超时都 unref 了；测试进程没有 Electron 的事件循环兜底，
+    // 等超时类 Promise 时事件循环会提前结束，Node 会把没结果的测试判成 cancelledByParent。
+    const keepAlive = setInterval(() => undefined, 1000);
     try {
       await check({
         store,
@@ -72,6 +75,7 @@ async function withScheduler(
         finish: (name, outcome = { result: 'done' }) => waiting.get(name)?.(outcome),
       });
     } finally {
+      clearInterval(keepAlive);
       await scheduler.stop();
     }
   } finally {
