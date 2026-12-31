@@ -1,0 +1,23 @@
+src/desktop/ui-prefs.ts
+  s_a56f3e73e4f850::t_c2aad599b6b920 12
+src/desktop/ui-prefs.test.ts
+  s_a56f3e73e4f850::t_e1214109e4b8cc 12
+desktop/renderer/src/Conversation.tsx
+  s_a56f3e73e4f850::t_c3689406b10d0e 426
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.57-trip",
+  "base_commit_sha": "a4a8a4929027b85475319490efae459ee5122611",
+  "prompts": {},
+  "sessions": {
+    "s_a56f3e73e4f850": {
+      "agent_id": {
+        "tool": "xiaohei",
+        "id": "01a2c6f4-511f-7552-b46d-731387bedf7e",
+        "model": "kimi-k3.2-flash"
+      },
+      "human_author": "JasonDongx <65858302+JasonDongx@users.noreply.github.com>"
+    }
+  }
+}
