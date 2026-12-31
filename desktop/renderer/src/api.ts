@@ -3,6 +3,7 @@ import type {
   ApprovalDecision,
   ApprovalMode,
   ApprovalRuleView,
+  BrowserNav,
   ContextPartKey,
   ContextSourceView,
   DesktopBridge,
@@ -20,6 +21,7 @@ import type {
   TimelineItem,
   WorkspaceView,
 } from '../../../src/desktop/protocol.ts';
+import { cleanBrowserNav } from '../../../src/desktop/browser-nav.ts';
 import { DEFAULT_APPEARANCE } from './appearance.ts';
 import { followRunEvents, RunHttpError, type RunEventMeta, type RunFollow } from './run-events.ts';
 
@@ -239,6 +241,17 @@ export async function saveAppearance(patch: Partial<AppearancePrefs>): Promise<v
   await request('/api/prefs', { method: 'PUT', body: JSON.stringify(patch) });
 }
 
+/** 「浏览器」页新标签页的导航：快捷入口和最近打开的网站。Host 还没升级（没有这个字段）时是空的。 */
+export async function getBrowserNav(): Promise<BrowserNav> {
+  const { prefs } = await request<{ prefs: { browserNav?: unknown } }>('/api/prefs');
+  return cleanBrowserNav(prefs.browserNav);
+}
+
+/** 整块存下导航数据；Host 会再清洗一遍。 */
+export async function saveBrowserNav(browserNav: BrowserNav): Promise<void> {
+  await request('/api/prefs', { method: 'PUT', body: JSON.stringify({ browserNav }) });
+}
+
 /** 输入框上一次选的模型，新对话从它开始。没选过、或 Host 还没升级（没有这个字段）时是空字符串。 */
 export async function getLastModel(): Promise<string> {
   return (await request<{ prefs: { lastModel?: string } }>('/api/prefs')).prefs.lastModel ?? '';
@@ -252,10 +265,18 @@ export async function deleteSession(sessionId: string): Promise<void> {
   await request(`/api/sessions/${encodeURIComponent(sessionId)}`, { method: 'DELETE' });
 }
 
-export async function loadTimeline(sessionId: string): Promise<TimelineItem[]> {
-  return (await request<{ items: TimelineItem[] }>(
-    `/api/sessions/${encodeURIComponent(sessionId)}/messages`,
-  )).items;
+export type LoadedTimeline = {
+  items: TimelineItem[];
+  /** 载入时会话的 updatedAt：界面拿它判断切回缓存着的时间线时，会话在别处有没有更新过。 */
+  updatedAt?: string;
+};
+
+/** 读整段对话。图片只要引用，内容走 /api/sessions/:id/images 单独取，不把 base64 塞进时间线 JSON。 */
+export async function loadTimeline(sessionId: string): Promise<LoadedTimeline> {
+  const body = await request<{ items: TimelineItem[]; updatedAt?: string }>(
+    `/api/sessions/${encodeURIComponent(sessionId)}/messages?images=ref`,
+  );
+  return { items: body.items, ...(body.updatedAt ? { updatedAt: body.updatedAt } : {}) };
 }
 
 export async function streamChat(

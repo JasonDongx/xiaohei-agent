@@ -15,6 +15,7 @@ import { compactNumber } from './format.ts';
 import { Icon } from './Icon.tsx';
 import { ImageLightbox } from './ImageLightbox.tsx';
 import { splitQuotes } from './quote.ts';
+import { sessionImageUrl } from './session-image-url.ts';
 import { groupTimeline, type ThoughtStep as ThoughtStepItem, type TimelineBlock, type TurnSummary } from './timeline.ts';
 import { stripFailedCommand, toolDetail, toolError, toolExitNote, toolFailed, toolLabel, toolNote, toolPath, toolStopped } from './tool-labels.ts';
 
@@ -45,6 +46,8 @@ type ConversationProps = {
   onDismissInterrupted(): void;
   /** 从这条回复分叉：把到这一轮结束为止的对话另存成新会话，之后各聊各的。 */
   onFork(item: Extract<TimelineItem, { kind: 'assistant' }>): void;
+  /** 点提问气泡下的「编辑」：把这句原话放回输入框，改完可以重新发送。 */
+  onEdit(item: Extract<TimelineItem, { kind: 'user' }>): void;
   /** 点「已分叉 N 次」跳到那个会话。 */
   onOpenFork(sessionId: string): void;
   /** 浏览器卡片：重新打开收起来的网页 / 关掉正在显示的网页。 */
@@ -76,7 +79,7 @@ const UP_KEYS = new Set(['ArrowUp', 'PageUp', 'Home']);
  *   内容变短、图片加载这类页面自己引起的滚动不算。翻回底部附近再接上，或点「回到底部」。
  * - 用户发出新消息（含插话）、出现要确认的操作时，不管翻到哪儿都回到底部。
  */
-export function Conversation(props: ConversationProps) {
+export const Conversation = memo(function Conversation(props: ConversationProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   /** 是否跟着新内容滚到底。只在滚动处理里读写，不触发渲染。 */
   const stickRef = useRef(true);
@@ -223,6 +226,7 @@ export function Conversation(props: ConversationProps) {
               onDismissInterrupted={props.onDismissInterrupted}
               onFork={props.onFork}
               onOpenFork={props.onOpenFork}
+              onEdit={props.onEdit}
               running={props.running}
             />
           ),
@@ -239,7 +243,7 @@ export function Conversation(props: ConversationProps) {
       </div>
     </FileLinkContext.Provider>
   );
-}
+});
 
 /** 滚动的是外层的 .conversation-stage。 */
 function scrollerOf(root: HTMLElement | null): HTMLElement | null {
@@ -387,6 +391,7 @@ function TimelineEntry({
   onDismissInterrupted,
   onFork,
   onOpenFork,
+  onEdit,
   running,
 }: {
   item: EntryItem;
@@ -401,6 +406,7 @@ function TimelineEntry({
   onDismissInterrupted(): void;
   onFork(item: Extract<TimelineItem, { kind: 'assistant' }>): void;
   onOpenFork(sessionId: string): void;
+  onEdit(item: Extract<TimelineItem, { kind: 'user' }>): void;
   /** 会话正在跑：这一轮已经在做了，「继续」不用能。 */
   running: boolean;
 }) {
@@ -417,7 +423,7 @@ function TimelineEntry({
     );
   }
   if (item.kind === 'memory') return <MemoryRow item={item} onUndo={onUndoMemory} />;
-  if (item.kind === 'user') return <UserEntry item={item} onOpenFork={onOpenFork} />;
+  if (item.kind === 'user') return <UserEntry item={item} sessionId={sessionId} onOpenFork={onOpenFork} onEdit={onEdit} />;
   if (item.kind === 'notice') {
     return (
       <div className={`notice-row${item.tone === 'error' ? ' is-error' : ''}`} role="status">
@@ -545,14 +551,18 @@ const markdownComponents: Components = {
  * 文字段用 span：这样 /skill 标签和第一段话还在同一行。
  */
 /**
- * 一条提问：气泡下方悬停出「复制」；被分叉过的提问在气泡里留一行小字，点开跳到那个会话。
+ * 一条提问：气泡下方悬停出「复制」「编辑」；被分叉过的提问在气泡里留一行小字，点开跳到那个会话。
  */
 function UserEntry({
   item,
+  sessionId,
   onOpenFork,
+  onEdit,
 }: {
   item: Extract<TimelineItem, { kind: 'user' }>;
+  sessionId: string;
   onOpenFork(sessionId: string): void;
+  onEdit(item: Extract<TimelineItem, { kind: 'user' }>): void;
 }) {
   const [copied, setCopied] = useState(false);
   // 点开预览的那张图，存下标；图片数组是随消息一起下来的，不会变。
@@ -570,13 +580,22 @@ function UserEntry({
 
   const forks = item.forks ?? [];
   const images = item.images ?? [];
+  const refs = item.imageRefs ?? [];
+  // 历史里只带引用（imageRefs），点开看原图时才去取大图；刚发出的本地消息还带着完整内容（images）。
   const previewImage = preview === null ? undefined : images[preview];
+  const previewRef = preview === null || images.length > 0 ? undefined : refs[preview];
   return (
     <article className={`message-row user-row${item.id.startsWith('local-') ? ' is-pending' : ''}`}>
       {previewImage ? (
         <ImageLightbox
           src={`data:${previewImage.mimeType};base64,${previewImage.data}`}
           alt={previewImage.name ?? '图片'}
+          onClose={() => setPreview(null)}
+        />
+      ) : preview !== null && previewRef ? (
+        <ImageLightbox
+          src={sessionImageUrl(sessionId, item.id, preview, 'full')}
+          alt={previewRef.name ?? '图片'}
           onClose={() => setPreview(null)}
         />
       ) : null}
@@ -596,6 +615,26 @@ function UserEntry({
                   <img
                     src={`data:${image.mimeType};base64,${image.data}`}
                     alt={image.name ? `图片：${image.name}` : '图片'}
+                  />
+                </button>
+              ))}
+            </div>
+          ) : refs.length ? (
+            <div className="user-images">
+              {refs.map((ref, index) => (
+                <button
+                  key={index}
+                  type="button"
+                  className="user-image-open"
+                  title="点开看大图"
+                  aria-label={ref.name ? `查看图片：${ref.name}` : '查看图片'}
+                  onClick={() => setPreview(index)}
+                >
+                  <img
+                    src={sessionImageUrl(sessionId, item.id, index, 'thumb')}
+                    alt={ref.name ? `图片：${ref.name}` : '图片'}
+                    loading="lazy"
+                    decoding="async"
                   />
                 </button>
               ))}
@@ -623,6 +662,15 @@ function UserEntry({
           <button type="button" className="message-action" onClick={() => void copy()}>
             <Icon name={copied ? 'check' : 'copy'} />
             {copied ? '已复制' : '复制'}
+          </button>
+          <button
+            type="button"
+            className="message-action"
+            title="放回输入框，修改后重新发送"
+            onClick={() => onEdit(item)}
+          >
+            <Icon name="pencil" />
+            编辑
           </button>
         </div>
       </div>
@@ -678,9 +726,15 @@ function ToolRail({
 }) {
   const [pinned, setPinned] = useState(false);
   const [folded, setFolded] = useState(block.folded);
-  if (folded !== block.folded && (following || !block.folded)) setFolded(block.folded);
+  // 折叠时点开的那一行；收起来时重置，下次再折起来还是从收起的一行开始。
+  const [foldOpen, setFoldOpen] = useState(false);
+  if (folded !== block.folded && (following || !block.folded)) {
+    setFolded(block.folded);
+    if (block.folded) setFoldOpen(false);
+  }
   const waiting = block.items.some((item) => item.kind !== 'thought' && item.approval?.state === 'pending');
-  const list = (
+  // 折叠时连里面的步骤元素都不建：老会话的工序轨里上千个工具和思考，建了 DOM 就是几万个节点。
+  const renderList = () => (
     <ol
       className="rail"
       onClickCapture={(event) => {
@@ -704,16 +758,16 @@ function ToolRail({
       ) : null}
     </ol>
   );
-  if (!folded || pinned) return list;
+  if (!folded || pinned) return renderList();
   return (
     <ol className="rail">
       <li className="step is-fold">
-        <details className="fold">
+        <details className="fold" open={foldOpen} onToggle={(event) => setFoldOpen(event.currentTarget.open)}>
           <summary>
             <span>{foldLabel(block.items)}</span>
             <Icon name="chevron" className="step-caret" />
           </summary>
-          {list}
+          {foldOpen ? renderList() : null}
         </details>
       </li>
     </ol>
@@ -765,6 +819,7 @@ function thoughtPreview(text: string): string {
  */
 function ThoughtStep({ step }: { step: ThoughtStepItem }) {
   const [frozen, setFrozen] = useState<string | null>(null);
+  const [open, setOpen] = useState(false);
   const previewRef = useRef<HTMLSpanElement>(null);
   // frozen 了就不再算预览，长思考每来一个字都要扫一遍全文。
   const preview = frozen ?? thoughtPreview(step.text);
@@ -778,7 +833,7 @@ function ThoughtStep({ step }: { step: ThoughtStepItem }) {
       <i className="node" aria-hidden="true">
         <Icon name="thinking" />
       </i>
-      <details className="step-card">
+      <details className="step-card" open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
         <summary>
           <div className="step-main">
             <span className="step-name">思考</span>
@@ -788,13 +843,14 @@ function ThoughtStep({ step }: { step: ThoughtStepItem }) {
             </span>
           </div>
         </summary>
-        <pre className="thought-text">{step.text}</pre>
+        {open ? <pre className="thought-text">{step.text}</pre> : null}
       </details>
     </li>
   );
 }
 
 function ToolStep({ item, root, onApproval }: { item: ToolItem; root?: string; onApproval: OnApproval }) {
+  const [open, setOpen] = useState(false);
   const approval = item.approval;
   const pending = approval?.state === 'pending';
   if (approval && pending) {
@@ -846,11 +902,15 @@ function ToolStep({ item, root, onApproval }: { item: ToolItem; root?: string; o
         <Icon name={viewState === 'running' ? 'loader' : viewState === 'error' ? 'alert' : 'check'} />
       </i>
       {hasBody ? (
-        <details className="step-card">
+        <details className="step-card" open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
           <summary>{main}</summary>
-          {item.diff ? <DiffBlock text={item.diff} /> : null}
-          {item.args && !item.diff ? <pre className="tool-args">{JSON.stringify(item.args, null, 2)}</pre> : null}
-          {item.output && !item.diff ? <pre className="tool-output">{stripFailedCommand(item.output)}</pre> : null}
+          {open ? (
+            <>
+              {item.diff ? <DiffBlock text={item.diff} /> : null}
+              {item.args && !item.diff ? <pre className="tool-args">{JSON.stringify(item.args, null, 2)}</pre> : null}
+              {item.output && !item.diff ? <pre className="tool-output">{stripFailedCommand(item.output)}</pre> : null}
+            </>
+          ) : null}
         </details>
       ) : (
         main

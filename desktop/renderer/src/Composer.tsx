@@ -69,6 +69,9 @@ type ComposerProps = {
   onQuoteTaken?(): void;
   /** 截图工具条点「发给小黑」带过来的图；nonce 变了才加。 */
   incomingImage?: { image: ImageAttachment; nonce: number } | null;
+  /** 点提问气泡下的「编辑」：把那条消息放回输入框，引用拆回卡片、图还原成预览。取走后要通知 onEditTaken。 */
+  edit?: { text: string; images?: ImageAttachment[]; nonce: number } | null;
+  onEditTaken?(): void;
   /** 打「/」时取这个空间能调用的 skill。不传就没有 skill 菜单。 */
   loadSkills?(): Promise<SkillView[]>;
   onSend(message: string, images?: ImageAttachment[]): Promise<void>;
@@ -127,6 +130,7 @@ export function Composer(props: ComposerProps) {
   const [preparing, setPreparing] = useState(0);
   const lastQuoteNonce = useRef<number | null>(null);
   const lastImageNonce = useRef<number | null>(null);
+  const lastEditNonce = useRef<number | null>(null);
 
   // 没发出去的文字、引用和图按会话各存一份：在 A 里打了一半切到 B 看一眼，B 不带着 A 的字，切回 A 也还在。
   // 渲染期直接换（不先画一帧上一个会话的内容，React 会丢掉这次渲染拿新状态重来）。
@@ -273,6 +277,17 @@ export function Composer(props: ComposerProps) {
     })();
   }, [incomingImage?.nonce]);
 
+  const edit = props.edit;
+  const onEditTaken = props.onEditTaken;
+  useEffect(() => {
+    if (!edit) return;
+    // 开发模式下 StrictMode 会把 effect 跑两遍，按 nonce 去重，同一条消息只放回一次。
+    if (lastEditNonce.current === edit.nonce) return;
+    lastEditNonce.current = edit.nonce;
+    restoreIntoComposer(edit.text, edit.images);
+    onEditTaken?.();
+  }, [edit?.nonce]);
+
   async function submit(event?: FormEvent, mode: RunningMode = 'steer') {
     event?.preventDefault();
     const text = message.trim();
@@ -385,25 +400,46 @@ export function Composer(props: ComposerProps) {
     });
   }
 
-  /** 排队卡片上的「改一下」：从队里拿出来放回输入框。输入框里已有的字和图保留，拿回来的接在后面。 */
-  function editQueued(item: QueuedMessage) {
-    props.onRemoveQueued(item.id);
-    // 排队的是拼好的整条消息：引用拆回卡片，剩下的话回输入框。
-    const restoredText = quotesFromText(item.text);
-    // 带 skill 的排队消息：skill 得留在开头才会被展开，输入框里已经有字时把它提到最前面。
+  /**
+   * 把一条已经拼好的消息放回输入框：引用拆回卡片，带 skill 的留在开头，图还原成预览。
+   * 输入框里已有的字和图不丢，放回来的接在后面。点排队卡片的「改一下」和点提问气泡的「编辑」都走这里。
+   */
+  function restoreIntoComposer(text: string, attachments?: readonly ImageAttachment[]) {
+    // 拼好的整条消息：引用拆回卡片，剩下的话回输入框。
+    const restoredText = quotesFromText(text);
+    // 带 skill 的消息：skill 得留在开头才会被展开，输入框里已经有字时把它提到最前面。
     const restoredSkill = /^\/(?:skill:)?([^\s/:]+)(?:\s|$)/.exec(restoredText.text)?.[1] ?? null;
     if (restoredText.text) {
-      setMessage((current) =>
-        current.trim() ? (restoredSkill ? hoistSkillMention(`${current}\n${restoredText.text}`, restoredSkill) : `${current}\n${restoredText.text}`) : restoredText.text,
-      );
+      setMessage((current) => {
+        if (!current.trim()) return restoredText.text;
+        // 连点两下「编辑」「改一下」：输入框里已经是这句话，不再接一遍。
+        if (current.trim() === restoredText.text) return current;
+        return restoredSkill
+          ? hoistSkillMention(`${current}\n${restoredText.text}`, restoredSkill)
+          : `${current}\n${restoredText.text}`;
+      });
     }
     setPickedSkill((current) => restoredSkill ?? current);
     if (restoredText.quotes.length > 0) setQuotes((current) => restoredText.quotes.reduce(addQuote, current));
-    const restored = (item.images ?? []).map(fromAttachment);
+    // 同一张图已经在输入框里（连点两下）就不再放一份。
+    const existing = new Set(images.map((image) => image.data));
+    const restored = (attachments ?? []).map(fromAttachment).filter((image) => !existing.has(image.data));
     const room = Math.max(0, MAX_IMAGES - images.length - preparingRef.current);
     if (restored.length > room) setPasteError(`最多 ${MAX_IMAGES} 张图，多的已经略过`);
     if (restored.length > 0) setImages((current) => [...current, ...restored.slice(0, room)]);
-    requestAnimationFrame(() => textareaRef.current?.focus());
+    requestAnimationFrame(() => {
+      const textarea = textareaRef.current;
+      if (!textarea || textarea.disabled) return;
+      // 光标放到末尾，接着改或直接回车重发。
+      textarea.focus();
+      textarea.setSelectionRange(textarea.value.length, textarea.value.length);
+    });
+  }
+
+  /** 排队卡片上的「改一下」：从队里拿出来放回输入框。 */
+  function editQueued(item: QueuedMessage) {
+    props.onRemoveQueued(item.id);
+    restoreIntoComposer(item.text, item.images);
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {

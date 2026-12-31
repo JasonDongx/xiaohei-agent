@@ -383,6 +383,28 @@ export type AppearancePrefs = {
   browserPageZoom: number;
 };
 
+/** 「浏览器」页新标签页上的一个快捷入口。 */
+export type BrowserShortcut = {
+  /** 要打开的地址，只认 http/https。 */
+  url: string;
+  /** 卡片上显示的名字；空串时显示域名。 */
+  title: string;
+};
+
+/** 最近打开过的一个网站（按网站去重，同一网站只留最近一次）。 */
+export type BrowserVisit = {
+  url: string;
+  title: string;
+  /** 最后一次访问的时刻（毫秒时间戳）。 */
+  visitedAt: number;
+};
+
+/** 「浏览器」页新标签页的导航数据：固定的快捷入口和最近打开的网站。存在 Host 的 ui-prefs.json。 */
+export type BrowserNav = {
+  shortcuts: BrowserShortcut[];
+  recent: BrowserVisit[];
+};
+
 /** 挂在工具卡片上的一次确认。state 是 pending 时显示按钮。 */
 export type ApprovalView = {
   id: string;

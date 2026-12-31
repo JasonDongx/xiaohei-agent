@@ -1,12 +1,21 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { MAX_WEB_TABS, displayAddress, resolveAddress } from '../../../src/desktop/browser-address.ts';
+import { addBrowserShortcut, recordBrowserVisit, removeBrowserShortcut } from '../../../src/desktop/browser-nav.ts';
 import { BROWSER_PARTITION } from '../../../src/desktop/browser-pane.ts';
-import type { BrowserTabEvent } from '../../../src/desktop/protocol.ts';
+import type { BrowserNav, BrowserTabEvent } from '../../../src/desktop/protocol.ts';
+import { getBrowserNav, saveBrowserNav } from './api.ts';
+import { BrowserNewTab } from './BrowserNewTab.tsx';
 import { BrowserZoomControl } from './BrowserZoomControl.tsx';
 import { logoUrl } from './brand.ts';
 import { Icon } from './Icon.tsx';
 import { SidebarToggle } from './SidebarToggle.tsx';
-import { WebChat } from './WebChat.tsx';
+import { WebChat, type WebChatPage } from './WebChat.tsx';
+
+/** 仓库外的 HTML 在浏览器页打开时附带的本地信息：站点地址前缀和给人看的目录（~/… 或 /…）。 */
+export type WebLocalPage = { base: string; root: string };
+
+/** 从应用里点链接要在浏览器页开的地址。local 只有本机 HTML 才有。 */
+export type WebRequest = { url: string; nonce: number; local?: WebLocalPage };
 
 type WebviewElement = HTMLElement & {
   getWebContentsId(): number;
@@ -30,6 +39,8 @@ type Tab = {
   canForward: boolean;
   /** 主框架加载失败的原因；空串表示没出错。 */
   error: string;
+  /** 本机 HTML：地址栏和标签提示显示文件路径，不露带令牌的内部地址。 */
+  local?: WebLocalPage;
 };
 
 /** 标签背后的网页：不放进 React state，webview 自己有生命周期。 */
@@ -41,6 +52,8 @@ type TabRuntime = {
   ready: boolean;
   /** 还没 ready 时用户要去的地址，ready 后马上加载。 */
   pendingUrl: string;
+  /** 这一次加载主框架失败了：停止加载时不把打不开的地址记进「最近打开」。 */
+  failed: boolean;
 };
 
 /** 选中文字带进对话栏的上限，远小于 Host 的 8000 字限制。 */
@@ -67,7 +80,7 @@ export function BrowserPage({
   /** 现在是不是停在这一页；不是就把整片挪出视口，网页照常活着。 */
   active: boolean;
   /** 从应用里点的链接：nonce 变了就在新标签打开这个地址。 */
-  request: { url: string; nonce: number } | null;
+  request: WebRequest | null;
   /** 网页内容的显示比例，和对话里的浏览器卡片分开记；默认 100%，用户调过就记住。 */
   zoom: number;
   onZoom(zoom: number): void;
@@ -88,12 +101,20 @@ export function BrowserPage({
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState('');
   const [addressError, setAddressError] = useState('');
+  /** 新标签页的快捷入口和最近打开。 */
+  const [nav, setNav] = useState<BrowserNav>({ shortcuts: [], recent: [] });
 
   // 事件回调里要读最新的标签顺序和当前标签，用 ref 镜像一份。
   const tabsRef = useRef(tabs);
   tabsRef.current = tabs;
   const activeRef = useRef(activeId);
   activeRef.current = activeId;
+  const navRef = useRef(nav);
+  navRef.current = nav;
+  /** 用户已经改过导航数据（增删快捷入口、记了访问）：接口晚回来时不再拿旧值盖掉。 */
+  const navDirty = useRef(false);
+  /** 写盘串行：连着改好几次时按顺序发，最后一次一定落盘。 */
+  const navWrite = useRef<Promise<void>>(Promise.resolve());
   /** 已经处理过的打开请求（挂载那次的也算），nonce 相同就不重复开。 */
   const handledRequest = useRef(0);
 
@@ -104,8 +125,26 @@ export function BrowserPage({
     setTabs((current) => current.map((tab) => (tab.id === id ? { ...tab, ...patch } : tab)));
   }
 
+  /** 改导航数据：界面马上变，再串行写进 Host；写失败不打扰用户，下次改动会把整份再写一遍。 */
+  function commitNav(next: BrowserNav): void {
+    navDirty.current = true;
+    navRef.current = next;
+    setNav(next);
+    navWrite.current = navWrite.current
+      .catch(() => undefined)
+      .then(() => saveBrowserNav(next))
+      .catch(() => undefined);
+  }
+
+  /** 页面加载完记一次访问：同一网站只留最近一次，排在最前面。 */
+  function recordVisit(url: string, title: string): void {
+    const current = navRef.current;
+    const recent = recordBrowserVisit(current.recent, url, title, Date.now());
+    if (recent) commitNav({ ...current, recent });
+  }
+
   /** 新开一个标签并切过去。url 为空是空白页，等用户在地址栏输入。 */
-  function openTab(url = ''): void {
+  function openTab(url = '', local?: WebLocalPage): void {
     const host = hostRef.current;
     if (!host || runtimes.current.size >= MAX_WEB_TABS) return;
     const id = ++seq.current;
@@ -117,13 +156,13 @@ export function BrowserPage({
     view.setAttribute('allowpopups', 'true');
     // 先停在空白页：主进程接管（干净 UA）之后才去真正的地址。
     view.setAttribute('src', 'about:blank');
-    const runtime: TabRuntime = { view, contentsId: null, ready: false, pendingUrl: url };
+    const runtime: TabRuntime = { view, contentsId: null, ready: false, pendingUrl: url, failed: false };
     runtimes.current.set(id, runtime);
     wireTab(id, runtime);
     host.appendChild(view);
     setTabs((current) => [
       ...current,
-      { id, url, title: '', loading: Boolean(url), canBack: false, canForward: false, error: '' },
+      { id, url, title: '', loading: Boolean(url), canBack: false, canForward: false, error: '', ...(local ? { local } : {}) },
     ]);
     setActiveId(id);
   }
@@ -135,15 +174,13 @@ export function BrowserPage({
       try {
         const url = view.getURL();
         // 加载失败后 Chromium 会换成它自己的错误页，地址栏和重试要认原来想去的那个地址。
-        if (url.startsWith('chrome-error:')) return;
-        patchTab(id, {
-          url,
-          title: view.getTitle(),
-          canBack: view.canGoBack(),
-          canForward: view.canGoForward(),
-        });
+        if (url.startsWith('chrome-error:')) return null;
+        const title = view.getTitle();
+        patchTab(id, { url, title, canBack: view.canGoBack(), canForward: view.canGoForward() });
+        return { url, title };
       } catch {
         // 还没 dom-ready，或者 webview 正在销毁。
+        return null;
       }
     };
 
@@ -171,10 +208,18 @@ export function BrowserPage({
         .catch(() => undefined)
         .then(start);
     });
-    view.addEventListener('did-start-loading', () => patchTab(id, { loading: true, error: '' }));
+    view.addEventListener('did-start-loading', () => {
+      runtime.failed = false;
+      patchTab(id, { loading: true, error: '' });
+    });
     view.addEventListener('did-stop-loading', () => {
       patchTab(id, { loading: false });
-      read();
+      const page = read();
+      // 加载失败的不记进「最近打开」：打不开的地址再点还是打不开。
+      // 本机 HTML 的地址带令牌，也不记：重启后令牌就失效了，还白白留在列表里。
+      const tab = tabsRef.current.find((item) => item.id === id);
+      const local = tab?.local && page && page.url.startsWith(tab.local.base);
+      if (page && !runtime.failed && !local) actions.current.recordVisit(page.url, page.title);
     });
     view.addEventListener('did-navigate', read);
     view.addEventListener('did-navigate-in-page', read);
@@ -191,6 +236,7 @@ export function BrowserPage({
       };
       // -3 是被新的跳转顶掉，不算失败。
       if (!failure.isMainFrame || failure.errorCode === -3) return;
+      runtime.failed = true;
       patchTab(id, {
         loading: false,
         url: failure.validatedURL || '',
@@ -199,10 +245,10 @@ export function BrowserPage({
     });
   }
 
-  function navigateTab(id: number, url: string): void {
+  function navigateTab(id: number, url: string, local?: WebLocalPage): void {
     const runtime = runtimes.current.get(id);
     if (!runtime) return;
-    patchTab(id, { url, error: '', loading: true });
+    patchTab(id, { url, error: '', loading: true, ...(local ? { local } : {}) });
     if (runtime.ready) loadInto(runtime.view, url);
     else runtime.pendingUrl = url;
   }
@@ -235,6 +281,12 @@ export function BrowserPage({
 
   function submitAddress(event: FormEvent): void {
     event.preventDefault();
+    // 本机 HTML 的地址栏显示的是文件路径：没改动就只是重新加载，别当成搜索词。
+    if (activeTab?.local && draft.trim() === displayUrlOf(activeTab)) {
+      addressRef.current?.blur();
+      viewOfActive()?.reload();
+      return;
+    }
     const result = resolveAddress(draft);
     if (!result.ok) {
       setAddressError(result.reason);
@@ -264,9 +316,12 @@ export function BrowserPage({
     }
     if (tabId === undefined) return;
     if (event.type === 'open-tab') {
+      // 本机 HTML 页里开的站内链接：新标签也按本地页面显示。
+      const source = tabsRef.current.find((item) => item.id === tabId);
+      const local = source?.local && event.url.startsWith(source.local.base) ? source.local : undefined;
       // 标签满了就在原标签里打开，别丢掉用户点的链接。
-      if (runtimes.current.size >= MAX_WEB_TABS) navigateTab(tabId, event.url);
-      else openTab(event.url);
+      if (runtimes.current.size >= MAX_WEB_TABS) navigateTab(tabId, event.url, local);
+      else openTab(event.url, local);
       return;
     }
     const text = event.text.trim().slice(0, SELECTION_LIMIT);
@@ -276,20 +331,28 @@ export function BrowserPage({
   }
 
   /** 从应用里点的链接：新标签打开；标签开满了就在当前标签加载，不把链接弄丢。 */
-  function openRequest(url: string): void {
-    if (runtimes.current.size >= MAX_WEB_TABS) navigateTab(activeRef.current, url);
-    else openTab(url);
+  function openRequest(url: string, local?: WebLocalPage): void {
+    // 本机 HTML 同一个文件已经开着就直接切过去，不重复开标签。
+    if (local) {
+      const existing = tabsRef.current.find((tab) => tab.local && tab.url === url);
+      if (existing) {
+        setActiveId(existing.id);
+        return;
+      }
+    }
+    if (runtimes.current.size >= MAX_WEB_TABS) navigateTab(activeRef.current, url, local);
+    else openTab(url, local);
   }
 
   // 订阅里的回调只会拿到第一次渲染时的函数；这里指向最新的，它们读的都是 ref，不会过期。
-  const actions = useRef({ openTab, openRequest, handleTabEvent });
-  actions.current = { openTab, openRequest, handleTabEvent };
+  const actions = useRef({ openTab, openRequest, handleTabEvent, recordVisit });
+  actions.current = { openTab, openRequest, handleTabEvent, recordVisit };
 
   useEffect(() => {
     if (!desktop) return;
     // 刚挂上时如果是点链接进来的，直接开那个地址，不留一个空白标签。
     if (request) handledRequest.current = request.nonce;
-    actions.current.openTab(request?.url ?? '');
+    actions.current.openTab(request?.url ?? '', request?.local);
     const off = window.xiaoheiDesktop?.onBrowserTabEvent((event) => actions.current.handleTabEvent(event));
     const loaded = runtimes.current;
     return () => {
@@ -302,11 +365,27 @@ export function BrowserPage({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [desktop]);
 
+  // 新标签页的快捷入口和最近打开：进浏览器页时从 Host 读一次；这期间已经记了访问就不覆盖。
+  useEffect(() => {
+    if (!desktop) return;
+    let cancelled = false;
+    void getBrowserNav()
+      .then((value) => {
+        if (cancelled || navDirty.current) return;
+        navRef.current = value;
+        setNav(value);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [desktop]);
+
   // 浏览器页已经在后台挂着时又点了应用里的链接：另开一个标签打开，不覆盖原来的标签。
   useEffect(() => {
     if (!desktop || !request || handledRequest.current === request.nonce) return;
     handledRequest.current = request.nonce;
-    actions.current.openRequest(request.url);
+    actions.current.openRequest(request.url, request.local);
   }, [desktop, request]);
 
   // 只显示当前标签的网页；其余的不用 display:none（会把 webview 尺寸算成 0），而是藏起来不接收点击。
@@ -319,7 +398,7 @@ export function BrowserPage({
     if (active && activeBlank && activeId !== 0) addressRef.current?.focus();
   }, [active, activeId]);
 
-  const shownAddress = editing ? draft : displayAddress(activeTab?.url ?? '');
+  const shownAddress = editing ? draft : displayUrlOf(activeTab);
 
   return (
     <div className={`web-page${active ? '' : ' is-away'}`} aria-hidden={!active}>
@@ -333,7 +412,7 @@ export function BrowserPage({
                 role="tab"
                 aria-selected={tab.id === activeId}
                 className="web-tab-main"
-                title={displayAddress(tab.url) || '新标签页'}
+                title={displayUrlOf(tab) || '新标签页'}
                 onClick={() => setActiveId(tab.id)}
               >
                 {tab.loading ? <Icon name="loader" className="web-tab-spin" /> : <Icon name="globe" />}
@@ -428,7 +507,7 @@ export function BrowserPage({
             disabled={!desktop}
             onFocus={(event) => {
               setEditing(true);
-              setDraft(displayAddress(activeTab?.url ?? ''));
+              setDraft(displayUrlOf(activeTab));
               event.currentTarget.select();
             }}
             onBlur={() => {
@@ -460,15 +539,26 @@ export function BrowserPage({
         <div className="web-body" ref={hostRef}>
           {desktop ? null : <p className="web-fallback">在桌面应用里打开，才能在这里浏览网页。</p>}
           {desktop && activeTab && activeBlank && !activeTab.error ? (
-            <div className="web-overlay">
-              <p className="web-overlay-title">新标签页</p>
-              <p>在上面输入网址，或者直接搜索。</p>
-            </div>
+            <BrowserNewTab
+              nav={nav}
+              onOpen={(url, newTab) => {
+                // 新标签页上普通点击直接在当前空白标签打开；按住 ⌘ / Ctrl 点另开一个。
+                if (newTab && runtimes.current.size < MAX_WEB_TABS) openTab(url);
+                else navigateTab(activeRef.current, url);
+              }}
+              onAddShortcut={(url, title) => {
+                const shortcuts = addBrowserShortcut(navRef.current.shortcuts, url, title);
+                if (shortcuts) commitNav({ ...navRef.current, shortcuts });
+              }}
+              onRemoveShortcut={(url) => {
+                commitNav({ ...navRef.current, shortcuts: removeBrowserShortcut(navRef.current.shortcuts, url) });
+              }}
+            />
           ) : null}
           {activeTab?.error ? (
             <div className="web-overlay is-error" role="alert">
               <p className="web-overlay-title">打不开这个页面</p>
-              <p className="web-overlay-url">{displayAddress(activeTab.url)}</p>
+              <p className="web-overlay-url">{displayUrlOf(activeTab)}</p>
               <p>{activeTab.error}</p>
               <button type="button" className="web-overlay-retry" onClick={() => navigateTab(activeTab.id, activeTab.url)}>
                 重试
@@ -480,7 +570,7 @@ export function BrowserPage({
           {tabs.map((tab) => (
             <div key={tab.id} className="web-chat-pane" hidden={tab.id !== activeId}>
               <WebChat
-                page={{ url: tab.url, title: tab.title }}
+                page={pageOf(tab)}
                 selection={selections[tab.id] ?? ''}
                 onClearSelection={() =>
                   setSelections((current) => {
@@ -509,10 +599,41 @@ function isBlank(url: string): boolean {
   return !url || url === 'about:blank';
 }
 
+/** 地址栏、标签提示里给人看的地址：本机 HTML 显示文件路径（~/.cache/…/x.html），其余就是网址本身。 */
+function displayUrlOf(tab: Tab | undefined): string {
+  if (!tab) return '';
+  const local = tab.local;
+  if (local && tab.url.startsWith(local.base)) {
+    const rest = (tab.url.slice(local.base.length).split(/[?#]/)[0] ?? '');
+    let path = rest;
+    try {
+      path = decodeURIComponent(rest);
+    } catch {
+      // 不是合法的百分号编码就原样显示。
+    }
+    if (!path) return local.root;
+    return local.root.endsWith('/') ? `${local.root}${path}` : `${local.root}/${path}`;
+  }
+  return displayAddress(tab.url);
+}
+
+/** 「问小黑」的页面信息：本机 HTML 用文件路径当页面地址，不把内部令牌地址发给模型。 */
+function pageOf(tab: Tab): WebChatPage {
+  if (tab.local && tab.url.startsWith(tab.local.base)) {
+    const shown = displayUrlOf(tab);
+    return { url: shown, title: tab.title, address: shown };
+  }
+  return { url: tab.url, title: tab.title };
+}
+
 function tabLabel(tab: Tab): string {
   if (isBlank(tab.url)) return '新标签页';
   const title = tab.title.trim();
   if (title) return title;
+  if (tab.local && tab.url.startsWith(tab.local.base)) {
+    const shown = displayUrlOf(tab);
+    return shown.slice(shown.lastIndexOf('/') + 1) || shown;
+  }
   try {
     return new URL(tab.url).host || tab.url;
   } catch {

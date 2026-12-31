@@ -18,7 +18,12 @@ type Turn = {
   withText: boolean;
 };
 
-export type WebChatPage = { url: string; title: string };
+export type WebChatPage = {
+  url: string;
+  title: string;
+  /** 给模型看的页面地址；不传就用 url 去掉查询串。本机 HTML 传文件路径，不带内部令牌地址。 */
+  address?: string;
+};
 
 type WebChatProps = {
   page: WebChatPage;
@@ -51,7 +56,7 @@ export function WebChat({ page, selection, onClearSelection, readPageText, focus
   const controller = useRef<AbortController | null>(null);
   const turnSeq = useRef(0);
 
-  const pageKey = pageAddressForModel(page.url);
+  const pageKey = page.address ?? pageAddressForModel(page.url);
   const canAsk = pageKey !== '';
   const last = turns.at(-1);
   const busy = last?.answer.state === 'streaming';
@@ -190,7 +195,7 @@ export function WebChat({ page, selection, onClearSelection, readPageText, focus
       </header>
 
       <div className="web-chat-context">
-        <p className="web-chat-page" title={page.url}>
+        <p className="web-chat-page" title={page.address ?? page.url}>
           <Icon name="globe" />
           <span>{canAsk ? page.title || pageKey : '先打开一个网页'}</span>
         </p>

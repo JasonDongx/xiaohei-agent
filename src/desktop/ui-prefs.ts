@@ -6,9 +6,10 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { ApprovalMode } from '../agent-guard.ts';
 import { normalizeModelRef } from '../model-config.ts';
+import { cleanBrowserNav } from './browser-nav.ts';
 import { DEFAULT_BROWSER_PAGE_ZOOM, cleanBrowserZoom } from './browser-zoom.ts';
 import { cleanCodeTheme } from './code-themes.ts';
-import type { AppearancePrefs, ChangesView, DarkStyle, DiffLayout, SidebarGroupBy, ThemeMode } from './protocol.ts';
+import type { AppearancePrefs, BrowserNav, ChangesView, DarkStyle, DiffLayout, SidebarGroupBy, ThemeMode } from './protocol.ts';
 import { cleanPageZoom, cleanTypography } from './typography.ts';
 
 export type UiPrefs = AppearancePrefs & {
@@ -24,6 +25,8 @@ export type UiPrefs = AppearancePrefs & {
   zoom: number | null;
   /** 开机启动。默认打开；关掉后才不给系统写启动项。 */
   launchAtLogin: boolean;
+  /** 「浏览器」页新标签页的快捷入口和最近打开的网站。 */
+  browserNav: BrowserNav;
 };
 
 export const DEFAULT_APPROVAL_MODE: ApprovalMode = 'auto';
@@ -64,6 +67,7 @@ export function cleanUiPrefs(value: unknown): UiPrefs {
           changesView?: unknown;
           browserZoom?: unknown;
           browserPageZoom?: unknown;
+          browserNav?: unknown;
         })
       : {};
   const groups = Array.isArray(record.collapsedGroups) ? record.collapsedGroups : [];
@@ -90,6 +94,7 @@ export function cleanUiPrefs(value: unknown): UiPrefs {
     changesView: CHANGES_VIEWS.find((option) => option === record.changesView) ?? 'tree',
     browserZoom: cleanBrowserZoom(record.browserZoom),
     browserPageZoom: cleanBrowserZoom(record.browserPageZoom, DEFAULT_BROWSER_PAGE_ZOOM),
+    browserNav: cleanBrowserNav(record.browserNav),
   };
 }
 

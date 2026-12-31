@@ -15,6 +15,8 @@ import type {
 } from '../../../src/desktop/protocol.ts';
 import { linkHttpUrl } from '../../../src/desktop/app-links.ts';
 import { hasAppUpdate } from '../../../src/desktop/app-update-state.ts';
+import { classifyFile } from '../../../src/desktop/file-kinds.ts';
+import { basenameOf, dirnameOf, localDisplayPath } from '../../../src/desktop/preview-paths.ts';
 import { parseModelRef, resolveEffort, type EffortLevel } from '../../../src/model-config.ts';
 import {
   answerApproval,
@@ -59,8 +61,10 @@ import { ContentHeader } from './ContentHeader.tsx';
 import { ContextPanel, lastContextUsage, usePanelToggle, useScopeContext } from './ContextPanel.tsx';
 import { ContextViewer } from './ContextViewer.tsx';
 import { useGitBranch } from './git-branch.ts';
+import { sessionImageUrl } from './session-image-url.ts';
+import { createSitePreviewUrl } from './files-api.ts';
 import { Conversation } from './Conversation.tsx';
-import { BrowserPage } from './BrowserPage.tsx';
+import { BrowserPage, type WebLocalPage, type WebRequest } from './BrowserPage.tsx';
 import { PreviewPage, type PreviewMode, type PreviewRequest } from './PreviewPage.tsx';
 import { Icon } from './Icon.tsx';
 import { InAppSelection } from './InAppSelection.tsx';
@@ -111,6 +115,8 @@ type LiveRun = {
 
 const NO_ITEMS: TimelineItem[] = [];
 const NO_QUEUE: QueuedMessage[] = [];
+/** 切走的时间线最多留几个没在跑的会话：切回刚看过的直接命中，不用重新加载。 */
+const TIMELINE_CACHE_SIZE = 4;
 let queueSeq = 0;
 
 export function App() {
@@ -140,7 +146,7 @@ export function App() {
   /** 浏览器页同理：第一次点开才建，之后标签一直留着。 */
   const [webMounted, setWebMounted] = useState(false);
   /** 从应用里点的链接要在浏览器页开的地址；nonce 变了才算一次新请求。 */
-  const [webRequest, setWebRequest] = useState<{ url: string; nonce: number } | null>(null);
+  const [webRequest, setWebRequest] = useState<WebRequest | null>(null);
   /**
    * 代码预览页：右栏仓库卡片上的按钮、或者对话里点回复中的路径打开。第一次打开才建，之后标签、展开的目录都留着。
    * previewWorkspace 是正在预览的仓库；从自由对话里点开仓库外的文件、之前又没看过仓库时为 null。
@@ -171,7 +177,7 @@ export function App() {
   const [sessions, setSessions] = useState<SessionView[]>([]);
   const [sessionId, setSessionId] = useState<string | null>(null);
   /**
-   * 按会话存的时间线：只留正在看的会话和正在跑的会话。
+   * 按会话存的时间线：正在看的、正在跑的，外加最近看过的几个（切回秒开）。
    * 跑着的会话切走后事件照样画进去，切回来不用重新加载，等确认的卡片也还在。
    */
   const [timelines, setTimelines] = useState<Record<string, TimelineItem[]>>({});
@@ -185,6 +191,8 @@ export function App() {
   const [quote, setQuote] = useState<{ text: string; nonce: number } | null>(null);
   /** 截图工具条点「发给小黑」带过来的图；nonce 保证同一张图来两次也会各加一次。 */
   const [incomingImage, setIncomingImage] = useState<{ image: ImageAttachment; nonce: number } | null>(null);
+  /** 点提问气泡下的「编辑」待放回输入框的内容。同样取走就清掉，不重复填。 */
+  const [editRequest, setEditRequest] = useState<{ text: string; images?: ImageAttachment[]; nonce: number } | null>(null);
   const desktop = Boolean(window.xiaoheiDesktop);
   /**
    * 侧边栏收不收起来：默认展开，用户点顶栏按钮或 ⌘B / Ctrl+B 切换后记进 Host 的 ui-prefs.json。
@@ -224,6 +232,12 @@ export function App() {
   timelinesRef.current = timelines;
   /** 切到还没加载完的会话时先接着显示上一屏，加载完再换，免得闪一下空页面。 */
   const shownRef = useRef<TimelineItem[]>(NO_ITEMS);
+  /** 这屏时间线属于哪个会话：Conversation 的 key 跟着它，切会话加载中不会拿旧内容重挂载。 */
+  const shownSessionRef = useRef<string | null>(null);
+  /** 最近看过的会话 id，最新的在前：切走时保留这几个的时间线，切回秒开。 */
+  const recentTimelinesRef = useRef<string[]>([]);
+  /** 每条缓存时间线载入时会话的 updatedAt：会话在别处更新过，切回去时后台再拉一次。 */
+  const timelineStampsRef = useRef<Record<string, string>>({});
   /**
    * 按会话排着的消息：这一轮正常做完就自动发下一条，被停掉或失败时留着等你点「发送」。
    * 只存在内存里，关掉应用就没了。ref 是同步副本：自动发发生在上一轮的收尾里，那时的闭包是旧的。
@@ -238,8 +252,54 @@ export function App() {
   const startRunRef = useRef(startRun);
   startRunRef.current = startRun;
 
-  const items = sessionId ? (timelines[sessionId] ?? shownRef.current) : NO_ITEMS;
-  shownRef.current = items;
+  const loadedItems = sessionId ? timelines[sessionId] : undefined;
+  // 切到还没加载完的会话时先接着显示上一屏；这屏数据属于哪个会话，Conversation 的 key 就跟着谁，
+  // 免得把旧会话的条目挂到新会话的组件上重新渲染一遍。
+  const showingSession = sessionId === null ? null : loadedItems !== undefined ? sessionId : shownSessionRef.current;
+  const items = sessionId === null ? NO_ITEMS : (loadedItems ?? shownRef.current);
+  if (sessionId === null || loadedItems !== undefined) {
+    shownRef.current = items;
+    shownSessionRef.current = showingSession;
+  }
+  /**
+   * 传给 Conversation 的回调走一层稳定的转发：App 每次渲染都会给新函数，但对话里几千条消息
+   * 不该因为侧栏、任务状态这些无关状态变化跟着重渲染。ref 每次渲染更新，转发函数永远调最新闭包。
+   */
+  const conversationActions = {
+    onOpenFile: openMentionedPath,
+    onApproval: (_toolCallId: string, approvalId: string, decision: ApprovalDecision, rule?: string): Promise<boolean> =>
+      showingSession ? decideApproval(showingSession, approvalId, decision, rule) : Promise.resolve(false),
+    onUndoMemory: async (memoryId: string): Promise<void> => {
+      if (showingSession) await undoMemoryChange(showingSession, memoryId);
+    },
+    onContinue: (): void => continueInterrupted(showingSession),
+    onDismissInterrupted: (): void => void dismissInterrupted(showingSession),
+    onFork: (item: Extract<TimelineItem, { kind: 'assistant' }>): void => void forkFromReply(item, showingSession),
+    onOpenFork: selectSession,
+    onEdit: editUserMessage,
+    onBrowserReopen: (cardId: string): void => reopenBrowser(cardId, showingSession),
+    onBrowserClose: (cardId: string): void => closeBrowser(cardId, showingSession),
+    onBrowserZoom: (browserZoom: number): void => updateAppearance({ browserZoom }),
+  };
+  const conversationActionsRef = useRef(conversationActions);
+  conversationActionsRef.current = conversationActions;
+  const stableActions = useMemo(
+    () => ({
+      onOpenFile: (target: LocatedPathView, line?: number) => conversationActionsRef.current.onOpenFile(target, line),
+      onApproval: (toolCallId: string, approvalId: string, decision: ApprovalDecision, rule?: string) =>
+        conversationActionsRef.current.onApproval(toolCallId, approvalId, decision, rule),
+      onUndoMemory: (memoryId: string) => conversationActionsRef.current.onUndoMemory(memoryId),
+      onContinue: () => conversationActionsRef.current.onContinue(),
+      onDismissInterrupted: () => conversationActionsRef.current.onDismissInterrupted(),
+      onFork: (item: Extract<TimelineItem, { kind: 'assistant' }>) => conversationActionsRef.current.onFork(item),
+      onOpenFork: (id: string) => conversationActionsRef.current.onOpenFork(id),
+      onEdit: (item: Extract<TimelineItem, { kind: 'user' }>) => conversationActionsRef.current.onEdit(item),
+      onBrowserReopen: (cardId: string) => conversationActionsRef.current.onBrowserReopen(cardId),
+      onBrowserClose: (cardId: string) => conversationActionsRef.current.onBrowserClose(cardId),
+      onBrowserZoom: (zoom: number) => conversationActionsRef.current.onBrowserZoom(zoom),
+    }),
+    [],
+  );
   /**
    * 所有正在显示的浏览器卡片（跨会话）。网页本身挂在 BrowserDock 里，不跟着会话切走：
    * 后台会话的浏览器工具还要用，所以只把位置挪到屏幕外，页面不销毁。
@@ -265,6 +325,12 @@ export function App() {
     () => workspaces.find((item) => item.id === workspaceId),
     [workspaceId, workspaces],
   );
+  /** 对话区这屏数据所属会话的仓库：切到没加载完的会话时先显示上一屏，路径链接按上一屏的仓库算。 */
+  const shownWorkspace = useMemo(() => {
+    if (showingSession === sessionId) return workspace;
+    const shownSession = sessions.find((item) => item.id === showingSession);
+    return shownSession?.workspaceId ? workspaces.find((item) => item.id === shownSession.workspaceId) : undefined;
+  }, [showingSession, sessionId, workspace, sessions, workspaces]);
   /** 当前仓库在界面上的名字：和别的仓库重名时带上父目录。 */
   const scopeName = useMemo(
     () => (workspace ? (workspaceLabels(workspaces).get(workspace.id) ?? workspace.name) : '自由对话'),
@@ -284,8 +350,10 @@ export function App() {
           ? 'memory'
           : view === 'schedule'
             ? 'schedule'
-            : view === 'preview' && previewWorkspace
-              ? `preview:${previewWorkspace.id}`
+            : view === 'preview'
+              ? previewWorkspace
+                ? `preview:${previewWorkspace.id}`
+                : 'preview'
               : null;
   // 切到哪一页就记下那一刻：从哪个入口进去的（左下角图标、仓库分组头、右栏卡片、对话里的路径）都算。
   useEffect(() => {
@@ -564,21 +632,33 @@ export function App() {
   }, [view, sessionId]);
 
   useEffect(() => {
-    // 换了会话，前一个会话没在跑的话就不留它的时间线了，下次打开重新加载。
-    setTimelines((current) => keepTimelines(current, sessionId, runsRef.current));
+    // 换了会话：正在看和最近看过的几个留着（切回秒开），其余没在跑的丢掉，下次打开重新加载。
+    if (sessionId) {
+      recentTimelinesRef.current = [sessionId, ...recentTimelinesRef.current.filter((id) => id !== sessionId)].slice(
+        0,
+        TIMELINE_CACHE_SIZE,
+      );
+    }
+    setTimelines((current) => keepTimelines(current, sessionId, runsRef.current, recentTimelinesRef.current));
     // 先作废还没回来的加载，切去在跑的会话时也一样。
     const version = ++loadVersion.current;
     if (!sessionId) return;
     // 在跑的会话一直在收事件，时间线就是最新的。
     if (runsRef.current[sessionId]) return;
     const target = sessionId;
+    const cached = timelinesRef.current[target];
+    const stamp = sessionsRef.current.find((item) => item.id === target)?.updatedAt;
+    // 缓存着的时间线先直接显示；会话在别处更新过（updatedAt 变了）才在后台再拉一次。
+    if (cached !== undefined && stamp !== undefined && timelineStampsRef.current[target] === stamp) return;
     void loadTimeline(target)
-      .then((loaded) => {
+      .then(({ items: loaded, updatedAt }) => {
         if (version !== loadVersion.current) return;
         setTimelines((current) => ({
           ...current,
           [target]: runsRef.current[target] ? mergeLoaded(loaded, current[target]) : loaded,
         }));
+        const loadedStamp = updatedAt ?? sessionsRef.current.find((item) => item.id === target)?.updatedAt;
+        if (loadedStamp) timelineStampsRef.current[target] = loadedStamp;
         // 中断提示留在 Host 那边不清：用户可能只是点开看一眼又切走，回来还得能找到「继续」。
         // 真正的作废时机是这一轮重新跑起来（见 handleEvent 的 run.started）。
       })
@@ -832,6 +912,38 @@ export function App() {
     setQuote({ text, nonce: performance.now() });
   }
 
+  /**
+   * 点提问气泡下的「编辑」：把那句原话（带引用、带图）放回输入框，改完可以重新发送。
+   * 原消息留在对话里不动；这就是在当前会话里再问一轮。
+   * 历史消息里的图只带了引用（imageRefs），放回输入框前按引用取回原图，和以前一样能带着图重新发。
+   */
+  async function editUserMessage(item: Extract<TimelineItem, { kind: 'user' }>) {
+    let images = item.images;
+    if (!images?.length && item.imageRefs?.length && showingSession) {
+      try {
+        images = await Promise.all(
+          item.imageRefs.map(async (ref, index): Promise<ImageAttachment> => {
+            const response = await fetch(sessionImageUrl(showingSession, item.id, index, 'full'));
+            if (!response.ok) throw new Error('取回原图失败，再点一次编辑试试');
+            return {
+              data: await base64Of(await response.blob()),
+              mimeType: ref.mimeType,
+              ...(ref.name ? { name: ref.name } : {}),
+            };
+          }),
+        );
+      } catch (caught) {
+        showError(caught);
+        return;
+      }
+    }
+    setEditRequest({
+      text: item.text,
+      ...(images && images.length > 0 ? { images } : {}),
+      nonce: performance.now(),
+    });
+  }
+
   /** 输入框里换空间。旧版本留下的空会话已经绑了空间，换的话转成草稿，那个空会话不动。 */
   function selectScope(targetWorkspaceId: string | null) {
     if (targetWorkspaceId === workspaceId) return;
@@ -908,12 +1020,26 @@ export function App() {
    * 从一条回复分叉：Host 把到这一轮结束为止的对话复制成新会话，之后两边各聊各的。
    * 原会话不动，新会话立刻切过去，接着写就行。
    */
-  async function forkFromReply(item: Extract<TimelineItem, { kind: 'assistant' }>) {
-    if (!ready || !sessionId || !item.entryId) return;
+  async function forkFromReply(item: Extract<TimelineItem, { kind: 'assistant' }>, sourceId: string | null = sessionId) {
+    if (!ready || !sourceId || !item.entryId) return;
     try {
-      const created = await forkSession(sessionId, item.entryId, 'after');
+      const created = await forkSession(sourceId, item.entryId, 'after');
       setSessions((current) => [created, ...current]);
-      setTimelines((current) => ({ ...current, [created.id]: [] }));
+      setTimelines((current) => {
+        const source = current[sourceId];
+        const next = { ...current, [created.id]: [] };
+        if (!source) return next;
+        // 原会话里直接标上这次分叉，不用重新加载就能看到「已分叉 N 次」。
+        const fork = { sessionId: created.id, title: created.title };
+        next[sourceId] = source.map((entry) =>
+          (entry.kind === 'user' || entry.kind === 'assistant') && entry.entryId === item.entryId
+            ? { ...entry, forks: [fork, ...(entry.forks ?? [])] }
+            : entry,
+        );
+        return next;
+      });
+      // 原会话的 updatedAt 不会因为分叉变，清掉缓存戳：下次切回去时在后台再拉一次，把别处分叉的也带上。
+      delete timelineStampsRef.current[sourceId];
       setWorkspaceId(created.workspaceId);
       setSessionId(created.id);
       setView('chat');
@@ -957,12 +1083,16 @@ export function App() {
       await deleteSession(id);
       setQueue(id, []);
       delete outcomeRef.current[id];
+      setTimelines((current) => without(current, id));
+      delete timelineStampsRef.current[id];
+      recentTimelinesRef.current = recentTimelinesRef.current.filter((item) => item !== id);
       const next = sessions.filter((item) => item.id !== id);
       setSessions(next);
       if (sessionId === id) {
         const fallback = next.find((item) => !item.archivedAt && !isUnusedSession(item));
         // 删掉的会话不能再当「上一屏」垫着。
         shownRef.current = NO_ITEMS;
+        shownSessionRef.current = null;
         setSessionId(fallback?.id ?? null);
         setWorkspaceId(fallback?.workspaceId ?? null);
       }
@@ -984,6 +1114,7 @@ export function App() {
         const fallback = next.find((item) => !item.archivedAt && !isUnusedSession(item));
         // 归档的会话不能再当「上一屏」垫着。
         shownRef.current = NO_ITEMS;
+        shownSessionRef.current = null;
         setSessionId(fallback?.id ?? null);
         setWorkspaceId(fallback?.workspaceId ?? null);
       }
@@ -1022,8 +1153,7 @@ export function App() {
    * 上次的任务被中断，点提示上的「继续」：照原样再发一条「继续」，模型看着半截的上下文往下做。
    * 提示本身由 run.started 收掉（跟直接发新消息走同一条路），这里只管把话发出去。
    */
-  function continueInterrupted() {
-    const target = sessionId;
+  function continueInterrupted(target: string | null = sessionId) {
     if (!target || runsRef.current[target]) return;
     void startRun(target, '继续');
   }
@@ -1032,8 +1162,7 @@ export function App() {
    * 点提示上的「忽略」：只清掉中断提示和侧栏的叹号，不跑新的一轮。
    * 等 Host 记下来再收：没存上就保留提示并报错，不然下次重开又冒出来。
    */
-  async function dismissInterrupted() {
-    const target = sessionId;
+  async function dismissInterrupted(target: string | null = sessionId) {
     if (!target) return;
     try {
       await clearSessionInterrupted(target);
@@ -1127,8 +1256,9 @@ export function App() {
       [id]: { runId, startedAt: Date.parse(startedAt) || Date.now(), status: '正在接回还在跑的任务' },
     });
     try {
-      const loaded = await loadTimeline(id);
+      const { items: loaded, updatedAt } = await loadTimeline(id);
       setTimelines((current) => ({ ...current, [id]: loaded }));
+      if (updatedAt) timelineStampsRef.current[id] = updatedAt;
     } catch (caught) {
       setRunsNow(without(runsRef.current, id));
       showError(caught);
@@ -1157,7 +1287,11 @@ export function App() {
       if ((await follow(onEvent)) === 'lost') await reloadTimeline(runSessionId);
       // 记忆在这一轮收尾后才在后台整理，不挡下一问：单独去取，到了接在时间线上。
       if (completed && !compact && runId) void showMemory(runSessionId, runId);
-      applySessions(await listSessions());
+      const fetched = await listSessions();
+      applySessions(fetched);
+      // 这一轮的事件已经把时间线画全了，按最新的 updatedAt 记下缓存戳，切回来不用再拉一遍。
+      const stamp = fetched.find((item) => item.id === runSessionId)?.updatedAt;
+      if (stamp) timelineStampsRef.current[runSessionId] = stamp;
     } catch (caught) {
       setError(runError(runSessionId, errorText(caught)));
     } finally {
@@ -1166,9 +1300,14 @@ export function App() {
       outcomeRef.current[runSessionId] = completed ? 'completed' : 'stopped';
       // 正常做完就接着发排队的下一条，它会重新占上运行名额。要在下面丢时间线之前做。
       flushQueue(runSessionId);
-      // 没在看、也没接着跑的会话就不留时间线了，下次打开重新加载。
-      if (viewedSessionRef.current !== runSessionId && !runsRef.current[runSessionId]) {
+      // 没在看、也没接着跑、也不在最近看过的几个里的会话就不留时间线了，下次打开重新加载。
+      if (
+        viewedSessionRef.current !== runSessionId &&
+        !runsRef.current[runSessionId] &&
+        !recentTimelinesRef.current.includes(runSessionId)
+      ) {
         setTimelines((current) => without(current, runSessionId));
+        delete timelineStampsRef.current[runSessionId];
       }
     }
   }
@@ -1177,8 +1316,9 @@ export function App() {
   async function reloadTimeline(id: string): Promise<void> {
     let refreshed = false;
     try {
-      const loaded = await loadTimeline(id);
+      const { items: loaded, updatedAt } = await loadTimeline(id);
       setTimelines((current) => (current[id] ? { ...current, [id]: loaded } : current));
+      if (updatedAt) timelineStampsRef.current[id] = updatedAt;
       refreshed = true;
     } catch (caught) {
       console.warn(`[sessions] 重新读取会话失败：${errorText(caught)}`);
@@ -1277,16 +1417,16 @@ export function App() {
   }
 
   /** 应用里的 http(s) 链接：切到浏览器页，在新标签里打开；第一次点开时顺手把浏览器页建起来。 */
-  function openWebUrl(url: string): void {
+  function openWebUrl(url: string, local?: WebLocalPage): void {
     const href = linkHttpUrl(url);
     if (!href) return;
     setWebMounted(true);
-    setWebRequest({ url: href, nonce: performance.now() });
+    setWebRequest({ url: href, nonce: performance.now(), ...(local ? { local } : {}) });
     setView('web');
   }
 
   /** 导航里点最近看过的仓库：只切回去，不发 request，上次停的模式、标签、展开的目录都留着。 */
-  function openPreviewLast(target: WorkspaceView): void {
+  function openPreviewLast(target: WorkspaceView | null): void {
     setPreviewMounted(true);
     setPreviewWorkspace(target);
     setView('preview');
@@ -1295,6 +1435,7 @@ export function App() {
   /** 导航组里点了一条：切到那一页，上次看到的东西还在。 */
   function openPage(key: string): void {
     if (key === 'web') return openWeb();
+    if (key === 'preview') return openPreviewLast(null);
     if (key === 'settings') return setView('settings');
     if (key === 'schedule') return setView('schedule');
     if (key === 'memory') return setView('memory');
@@ -1329,14 +1470,36 @@ export function App() {
   }
 
   /**
+   * 仓库外的 HTML 文件：在浏览器页新标签打开，导航组里归到「浏览器」。
+   * 地址用 Host 签发的只读站点链接（和预览页的「用电脑浏览器打开」同一条路），脚本、相对资源和本地 fetch 都能跑；
+   * 地址栏显示文件路径（~/…），不显示带令牌的内部地址。
+   */
+  function openLocalHtml(file: string): void {
+    const local = file.replace(/^\/+/, '');
+    const root = localDisplayPath(dirnameOf(local), home);
+    void createSitePreviewUrl('', local)
+      .then((url) => {
+        // 仓库外文件的站点根就是它所在目录，地址末段是文件名；去掉末段就是站点前缀。
+        const base = url.slice(0, url.lastIndexOf('/') + 1);
+        openWebUrl(url, { base, root });
+      })
+      .catch(showError);
+  }
+
+  /**
    * 对话里点了回复中的路径：文件在预览页打开（仓库里的在文件树里定位，仓库外的单开一个标签），
    * 仓库里的目录在文件树里展开，仓库外的目录在访达里显示。
+   * 仓库外的 HTML 页面（自由对话里点的本机网页）例外：在浏览器页打开，导航里归到「浏览器」。
    * 有仓库的会话把预览切到这个仓库；自由对话不动预览页正在看的仓库，仓库外的文件跟着开在那边。
    */
   function openMentionedPath(target: LocatedPathView, line?: number): void {
     const inRepo = target.relative !== undefined && workspace !== undefined;
     if (target.kind === 'dir' && !inRepo) {
       void revealInFinder(target.path).catch(showError);
+      return;
+    }
+    if (target.kind === 'file' && !inRepo && !line && desktop && classifyFile(basenameOf(target.path)) === 'html') {
+      openLocalHtml(target.path);
       return;
     }
     setPreviewMounted(true);
@@ -1358,8 +1521,8 @@ export function App() {
   }
 
   /** 重新打开收起来的网页：卡片先显示出来，再让主进程把地址加载回去。 */
-  function reopenBrowser(cardId: string): void {
-    const id = sessionId;
+  function reopenBrowser(cardId: string, owner: string | null = sessionId): void {
+    const id = owner;
     if (!id) return;
     const card = (timelines[id] ?? []).find((item) => item.kind === 'browser' && item.id === cardId);
     updateTimeline(id, (current) => reopenBrowserCard(current, cardId));
@@ -1369,8 +1532,8 @@ export function App() {
   }
 
   /** 关掉卡片上的网页，留下操作记录。 */
-  function closeBrowser(cardId: string): void {
-    const id = sessionId;
+  function closeBrowser(cardId: string, owner: string | null = sessionId): void {
+    const id = owner;
     if (id) updateTimeline(id, (current) => closeBrowserCard(current, cardId));
   }
 
@@ -1760,19 +1923,20 @@ export function App() {
             <section className="conversation-stage">
               <Conversation
                 // 换会话时重新挂载：滚动状态回到「贴底跟随」，加载完直接停在最底部。
-                key={sessionId ?? ''}
+                // key 跟着实际显示的这屏数据走：切到还没加载完的会话时先留着上一屏，不重挂载、不重解析。
+                key={showingSession ?? ''}
                 items={items}
                 hasSession={Boolean(sessionId)}
-                {...(sessionId ? { sessionId } : {})}
-                {...(workspace ? { root: workspace.path, workspaceId: workspace.id } : {})}
-                onOpenFile={openMentionedPath}
+                {...(showingSession ? { sessionId: showingSession } : {})}
+                {...(shownWorkspace ? { root: shownWorkspace.path, workspaceId: shownWorkspace.id } : {})}
+                onOpenFile={stableActions.onOpenFile}
                 canReveal={desktop}
                 running={Boolean(viewedRun)}
                 status={viewedRun?.status ?? ''}
-                onBrowserReopen={reopenBrowser}
-                onBrowserClose={closeBrowser}
+                onBrowserReopen={stableActions.onBrowserReopen}
+                onBrowserClose={stableActions.onBrowserClose}
                 browserZoom={appearance.browserZoom}
-                onBrowserZoom={(browserZoom) => updateAppearance({ browserZoom })}
+                onBrowserZoom={stableActions.onBrowserZoom}
                 hero={
                   isEmpty ? (
                     <XiaoheiAvatar
@@ -1786,16 +1950,13 @@ export function App() {
                     />
                   ) : undefined
                 }
-                onApproval={(_toolCallId, approvalId, decision, rule) =>
-                  sessionId ? decideApproval(sessionId, approvalId, decision, rule) : Promise.resolve(false)
-                }
-                onUndoMemory={async (memoryId) => {
-                  if (sessionId) await undoMemoryChange(sessionId, memoryId);
-                }}
-                onContinue={continueInterrupted}
-                onDismissInterrupted={() => void dismissInterrupted()}
-                onFork={(item) => void forkFromReply(item)}
-                onOpenFork={selectSession}
+                onApproval={stableActions.onApproval}
+                onUndoMemory={stableActions.onUndoMemory}
+                onContinue={stableActions.onContinue}
+                onDismissInterrupted={stableActions.onDismissInterrupted}
+                onFork={stableActions.onFork}
+                onOpenFork={stableActions.onOpenFork}
+                onEdit={stableActions.onEdit}
               />
             </section>
 
@@ -1836,6 +1997,8 @@ export function App() {
               quote={quote}
               onQuoteTaken={() => setQuote(null)}
               incomingImage={incomingImage}
+              edit={editRequest}
+              onEditTaken={() => setEditRequest(null)}
               loadSkills={() => listSkills(workspace?.id ?? null)}
               onSend={sendMessage}
               onSteer={steer}
@@ -1921,15 +2084,19 @@ export function App() {
   );
 }
 
-/** 只留正在看的会话和正在跑的会话的时间线。 */
+/** 留正在看的、正在跑的，和最近看过的几个会话的时间线；其余丢掉，下次打开重新加载。 */
 function keepTimelines(
   current: Record<string, TimelineItem[]>,
   viewed: string | null,
   running: Record<string, LiveRun>,
+  recent: readonly string[],
 ): Record<string, TimelineItem[]> {
+  const keep = new Set(recent);
+  if (viewed) keep.add(viewed);
+  for (const id of Object.keys(running)) keep.add(id);
   const next: Record<string, TimelineItem[]> = {};
   for (const [id, items] of Object.entries(current)) {
-    if (id === viewed || running[id]) next[id] = items;
+    if (keep.has(id)) next[id] = items;
   }
   return next;
 }
@@ -1961,6 +2128,17 @@ function withoutMarks(session: SessionView): SessionView {
 
 function errorText(caught: unknown): string {
   return caught instanceof Error ? caught.message : String(caught);
+}
+
+/** 二进制响应转成 base64：编辑历史消息时把原图放回输入框用。 */
+async function base64Of(blob: Blob): Promise<string> {
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  let binary = '';
+  const chunk = 0x8000;
+  for (let index = 0; index < bytes.length; index += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(index, index + chunk));
+  }
+  return btoa(binary);
 }
 
 /** 最后一次提问之后跑了几圈模型响应：一条回复算一圈，并发几个工具调用也只算一圈。 */

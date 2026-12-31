@@ -37,6 +37,7 @@ import { CatalogStore } from './catalog.ts';
 import { phoneSessions } from './phone-sessions.ts';
 import { SESSION_SEARCH_QUERY_LIMIT } from './protocol.ts';
 import { SessionQuestionIndex } from './session-search.ts';
+import { SessionTimelineCache } from './session-timeline-cache.ts';
 import { THUMBNAIL_SKIP_BYTES, type Thumbnailer } from './thumbnail.ts';
 import { MAX_TURNS, recentTurns, withImageRefs } from './timeline-window.ts';
 import { UiPrefsStore } from './ui-prefs.ts';
@@ -48,7 +49,7 @@ import {
   ForkSessionError,
   openChatSession,
 } from './chat-sessions.ts';
-import { contextBreakdown, contextSource } from './context-breakdown.ts';
+import { contextSource } from './context-breakdown.ts';
 import { readGitStatus } from './git-status.ts';
 import {
   HttpError,
@@ -89,7 +90,6 @@ import {
   assistantThinking,
   clip,
   compactionNotice,
-  entriesToTimeline,
   interruptedNotice,
   isTruncatedToolResult,
   joinThinking,
@@ -198,6 +198,8 @@ type ServerState = {
   mcp: McpAdmin;
   /** 侧栏搜索：在会话里的提问记录中找。解析过的提问按会话文件缓存。 */
   sessionQuestions: SessionQuestionIndex;
+  /** 会话时间线：对话、图片和右栏上下文共用一份按文件时间戳缓存的解析结果。 */
+  timelines: SessionTimelineCache;
   /**
    * 每问跑完后在后台整理记忆，按运行 id 放结果。界面收到 run.completed 后来取一次，取走就删；
    * 没人来取的过一阵自己清掉（结果已经写进记忆历史，下次打开会话照样看得到）。
@@ -277,6 +279,7 @@ export async function startDesktopServer(options: DesktopServerOptions): Promise
     }),
     mcp: new McpAdmin({ agentDir, cwd: path.join(options.dataDir, 'scratch') }),
     sessionQuestions: new SessionQuestionIndex(options.dataDir),
+    timelines: new SessionTimelineCache(options.dataDir),
     memoryJobs: new Map(),
     schedules,
     scheduler,
@@ -585,6 +588,7 @@ async function routeApi(
     const removed = await catalog.removeSession(sessionId);
     if (!removed) throw new HttpError(404, '会话不存在');
     await deleteChatSession(options.dataDir, sessionId);
+    state.timelines.forget(sessionId);
     await state.memory.forgetSession(sessionId);
     state.grants.delete(sessionId);
     sendJson(res, 200, { ok: true });
@@ -642,7 +646,7 @@ async function routeApi(
   const messagesMatch = url.pathname.match(/^\/api\/sessions\/([A-Za-z0-9_-]+)\/messages$/);
   if (messagesMatch && req.method === 'GET') {
     const session = await requiredSession(catalog, messagesMatch[1]);
-    const manager = await openChatSession(options.dataDir, session.id, await sessionCwd(state, session));
+    const timeline = await state.timelines.read(session.id, await sessionCwd(state, session));
     const memories = await state.memory.timeline(session.id);
     // 从这条会话分出去的其他会话：标回分叉点那条提问上，原会话里能看到「已分叉 N 次」。
     const forks = new Map<string, { sessionId: string; title: string }[]>();
@@ -653,18 +657,22 @@ async function routeApi(
       if (list) list.push({ sessionId: other.id, title: other.title });
       else forks.set(from.entryId, [{ sessionId: other.id, title: other.title }]);
     }
-    const items = mergeMemoryItems(withForks(entriesToTimeline(manager.getBranch()), forks), memories);
+    let items = mergeMemoryItems(withForks(timeline, forks), memories);
     // 上一轮没跑完就退出了：末尾说一句，不然打开会话只看到半截，不知道发生了什么。
-    if (session.interruptedAt) items.push(interruptedNotice(session.interruptedAt, session.interruptedReason));
+    if (session.interruptedAt) items = [...items, interruptedNotice(session.interruptedAt, session.interruptedReason)];
     // 不带参数就是整段对话，和以前一样（桌面界面用）。手机带 turns 只取最近几轮、带 images=ref 不发图片内容。
-    let body: { items: TimelineItem[]; hasMore?: boolean; olderTurns?: number } = { items };
+    // updatedAt 跟着返回：界面拿它判断切回缓存着的时间线时，会话在别处有没有更新过。
+    let body: { items: TimelineItem[]; hasMore?: boolean; olderTurns?: number; updatedAt: string } = {
+      items,
+      updatedAt: session.updatedAt,
+    };
     const turnsParam = url.searchParams.get('turns');
     if (turnsParam !== null) {
       const turns = Number(turnsParam);
       if (!Number.isInteger(turns) || turns < 1 || turns > MAX_TURNS) throw new HttpError(400, `turns 要是 1 到 ${MAX_TURNS} 的整数`);
       const window = recentTurns(items, turns, url.searchParams.get('before') ?? undefined);
       if (!window) throw new HttpError(404, '找不到这条消息，会话可能已经变了，刷新一下');
-      body = window;
+      body = { ...window, updatedAt: session.updatedAt };
     }
     if (url.searchParams.get('images') === 'ref') body = { ...body, items: withImageRefs(body.items) };
     sendJson(res, 200, body);
@@ -677,8 +685,8 @@ async function routeApi(
     const size = url.searchParams.get('size') ?? 'full';
     if (size !== 'thumb' && size !== 'full') throw new HttpError(400, 'size 只能是 thumb 或 full');
     const session = await requiredSession(catalog, imageMatch[1]);
-    const manager = await openChatSession(options.dataDir, session.id, await sessionCwd(state, session));
-    const item = entriesToTimeline(manager.getBranch()).find((candidate) => candidate.id === imageMatch[2]);
+    const items = await state.timelines.read(session.id, await sessionCwd(state, session));
+    const item = items.find((candidate) => candidate.id === imageMatch[2]);
     const image = item?.kind === 'user' ? item.images?.[Number(imageMatch[3])] : undefined;
     if (!image) throw new HttpError(404, '找不到这张图');
     // 会话里的类型字段不能信：只给上传时认的这几种出图，svg 之类同源直接打开会执行脚本。
@@ -1585,8 +1593,7 @@ async function sessionCwd(state: ServerState, session: SessionView): Promise<str
 /** 右栏的上下文分项。只是辅助信息：读不了会话记录时给 null，不连累分支和变更。 */
 async function sessionBreakdown(state: ServerState, session: SessionView): Promise<ContextBreakdownView | null> {
   try {
-    const manager = await openChatSession(state.options.dataDir, session.id, await sessionCwd(state, session));
-    return contextBreakdown(manager.getBranch(), Boolean(session.workspaceId));
+    return await state.timelines.breakdown(session.id, await sessionCwd(state, session), Boolean(session.workspaceId));
   } catch (error) {
     console.error(`[context] 读不了会话 ${session.id} 的记录：${error instanceof Error ? error.message : String(error)}`);
     return null;

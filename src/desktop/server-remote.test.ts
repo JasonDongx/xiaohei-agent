@@ -185,7 +185,7 @@ describe('手机远程入口（真 Host + 假网关）', () => {
       }
     });
 
-    type Page = { items: { id: string; kind: string; images?: unknown[]; imageRefs?: { bytes: number; mimeType: string }[] }[]; hasMore?: boolean; olderTurns?: number };
+    type Page = { items: { id: string; kind: string; images?: unknown[]; imageRefs?: { bytes: number; mimeType: string }[] }[]; hasMore?: boolean; olderTurns?: number; updatedAt?: string };
     const page = async (query: string, through: typeof asPhone | typeof asLocal = asPhone) =>
       json<Page>(await through(`/api/sessions/${sessionId}/messages${query}`));
 
@@ -194,6 +194,11 @@ describe('手机远程入口（真 Host + 假网关）', () => {
       assert.equal(all.items.length, 16);
       assert.equal(all.hasMore, undefined);
       assert.equal(all.items.find((item) => item.id === userId(3))?.images?.length, 2, '图片内容还在');
+    });
+
+    it('带回会话的 updatedAt：桌面端拿它判断缓存的时间线还新不新', async () => {
+      const session = await sessionOf(sessionId);
+      assert.equal((await page('', asLocal)).updatedAt, session.updatedAt);
     });
 
     it('turns=3：最近三轮，告诉手机前面还有几轮；before 往前翻，翻到头 hasMore 为 false', async () => {

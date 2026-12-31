@@ -9,7 +9,7 @@ import { DEFAULT_TYPOGRAPHY } from './typography.ts';
 import { cleanUiPrefs, UiPrefsStore } from './ui-prefs.ts';
 
 /** 外观相关字段、手动缩放和开机启动的默认值，下面比较整份偏好时拼在后面。 */
-const LOOKS = { sidebarOpen: true, theme: 'system', darkStyle: 'gray', typography: DEFAULT_TYPOGRAPHY, codeTheme: DEFAULT_CODE_THEME, diffLayout: 'split', changesView: 'tree', browserZoom: DEFAULT_BROWSER_ZOOM, browserPageZoom: DEFAULT_BROWSER_PAGE_ZOOM, zoom: null, launchAtLogin: true } as const;
+const LOOKS = { sidebarOpen: true, theme: 'system', darkStyle: 'gray', typography: DEFAULT_TYPOGRAPHY, codeTheme: DEFAULT_CODE_THEME, diffLayout: 'split', changesView: 'tree', browserZoom: DEFAULT_BROWSER_ZOOM, browserPageZoom: DEFAULT_BROWSER_PAGE_ZOOM, browserNav: { shortcuts: [], recent: [] }, zoom: null, launchAtLogin: true } as const;
 
 async function withDir(check: (dataDir: string) => Promise<void>): Promise<void> {
   const dataDir = await mkdtemp(path.join(tmpdir(), 'xiaohei-prefs-'));
@@ -134,6 +134,24 @@ describe('cleanUiPrefs 的字体', () => {
     assert.equal(cleanUiPrefs({ darkStyle: 'gray' }).darkStyle, 'gray');
     for (const darkStyle of ['green', '', 1, null, undefined]) {
       assert.equal(cleanUiPrefs({ darkStyle }).darkStyle, 'gray');
+    }
+  });
+
+  it('新标签页导航：快捷入口和最近打开原样留下，非 http 的地址丢掉', () => {
+    const nav = cleanUiPrefs({
+      browserNav: {
+        shortcuts: [{ url: 'https://github.com/', title: 'GitHub' }, { url: 'about:blank', title: '空白页' }],
+        recent: [
+          { url: 'https://example.com/a', title: 'A', visitedAt: 200 },
+          { url: 'https://example.com/b', title: 'B', visitedAt: 100 },
+          { url: 'chrome-error://chromewebdata/', title: '错误页', visitedAt: 300 },
+        ],
+      },
+    }).browserNav;
+    assert.deepEqual(nav.shortcuts, [{ url: 'https://github.com/', title: 'GitHub' }]);
+    assert.deepEqual(nav.recent, [{ url: 'https://example.com/a', title: 'A', visitedAt: 200 }]);
+    for (const browserNav of ['nav', 1, null, {}]) {
+      assert.deepEqual(cleanUiPrefs({ browserNav }).browserNav, { shortcuts: [], recent: [] });
     }
   });
 });

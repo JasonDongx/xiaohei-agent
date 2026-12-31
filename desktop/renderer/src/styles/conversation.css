@@ -49,7 +49,7 @@
   white-space: pre-wrap;
   word-break: break-word;
 }
-/* 气泡下方悬停出来的两个小按钮：复制、从这里分叉。绝对定位，不占行高。 */
+/* 气泡下方悬停出来的小按钮：复制、编辑。绝对定位，不占行高。 */
 .message-actions {
   position: absolute;
   top: calc(100% + 2px);
