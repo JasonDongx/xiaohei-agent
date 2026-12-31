@@ -1,0 +1,27 @@
+desktop/renderer/src/App.tsx
+  s_d223cfd42949fb::t_f834b1ebdebbf5 98,100,106
+src/model-runtime.ts
+  s_d223cfd42949fb::t_1eda7efc584542 26-30,36,39,44-45,129-133,165-168
+src/desktop/server.ts
+  s_d223cfd42949fb::t_4990237da44044 1380-1381
+src/desktop/commander-models.ts
+  s_d223cfd42949fb::t_04e06ac51749c1 1-56
+src/desktop/commander-models.test.ts
+  s_d223cfd42949fb::t_84d7dbd8caee69 6-63
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.57-trip",
+  "base_commit_sha": "e3c2cd6e2cdd18c0ef80088af20519025e56dff0",
+  "prompts": {},
+  "sessions": {
+    "s_d223cfd42949fb": {
+      "agent_id": {
+        "tool": "xiaohei",
+        "id": "01a2cb3a-d559-7033-beed-d985d5f72f09",
+        "model": "claude-auto"
+      },
+      "human_author": "JasonDongx <65858302+JasonDongx@users.noreply.github.com>"
+    }
+  }
+}
