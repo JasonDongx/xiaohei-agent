@@ -1115,6 +1115,13 @@ button {
   outline: none;
 }
 
+/* 提示语只放一行：窄屏或特大字体下宁可截断末尾，也不折行把输入框撑高（正文照常换行）。 */
+.m-input::placeholder {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .m-send {
   display: grid;
   width: 44px;

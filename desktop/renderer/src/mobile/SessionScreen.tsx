@@ -548,13 +548,13 @@ function MobileComposer({ running, starting, restore, onSend, onStop }: MobileCo
     if (restore) setText((current) => (current === '' ? restore.text : current));
   }, [restore]);
 
-  // 随内容长高，最多到 INPUT_MAX_HEIGHT，再多在里面滚。
+  // 随内容长高，最多到 INPUT_MAX_HEIGHT，再多在里面滚。placeholder 切换时也算一次，免得高度停在旧状态。
   useLayoutEffect(() => {
     const element = field.current;
     if (!element) return;
     element.style.height = 'auto';
     element.style.height = `${Math.min(element.scrollHeight, INPUT_MAX_HEIGHT)}px`;
-  }, [text]);
+  }, [text, running]);
 
   /**
    * 选好（或粘贴）的图：先把缩略图摆出来，再在后台压。
@@ -682,7 +682,7 @@ function MobileComposer({ running, starting, restore, onSend, onStop }: MobileCo
             event.preventDefault();
             void attach(files);
           }}
-          placeholder={running ? '补充说明，小黑做完这步会看到' : '告诉小黑你想做什么'}
+          placeholder={running ? '补充一句，小黑会看到' : '告诉小黑你想做什么'}
           enterKeyHint="send"
           autoComplete="off"
         />

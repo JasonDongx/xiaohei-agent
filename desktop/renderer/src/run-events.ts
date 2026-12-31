@@ -15,6 +15,11 @@ export type RunEventMeta = {
  */
 export type RunFollow = 'finished' | 'lost';
 
+/** follow 收尾时能不能清 runs 表里这个会话的占位：只清这次 follow 自己占的那一格，不动中途接回来的运行。 */
+export function ownsRunSlot(current: { runId: string | null } | undefined, followedRunId: string | null): boolean {
+  return current !== undefined && current.runId === followedRunId;
+}
+
 /** 响应不是 2xx 时抛这个。status 用来区分「运行已经结束」（404）和别的错误。 */
 export class RunHttpError extends Error {
   constructor(

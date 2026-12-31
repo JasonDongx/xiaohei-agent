@@ -22,6 +22,7 @@ import {
   File,
   FileDiff,
   FileText,
+  Flag,
   Folder,
   FolderOpen,
   FolderPlus,
@@ -141,6 +142,8 @@ const shapes = {
   capture: Camera,
   /** 设置页「关于」分组：版本和应用更新。 */
   info: Info,
+  /** 指挥官：侧栏入口和派单。 */
+  flag: Flag,
 } satisfies Record<string, LucideIcon>;
 
 export type IconName = keyof typeof shapes;

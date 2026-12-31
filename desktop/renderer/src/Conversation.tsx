@@ -4,8 +4,9 @@ import Markdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { remarkAutolinkBoundary } from '../../../src/desktop/markdown-autolinks.ts';
 import { MEMORY_SCOPE_LABELS, memoryChangesText, memoryNoticeText, memoryScopes } from '../../../src/desktop/memory-text.ts';
-import type { ApprovalDecision, ApprovalView, LocatedPathView, TimelineItem } from '../../../src/desktop/protocol.ts';
+import type { ApprovalDecision, ApprovalView, CommanderTaskView, LocatedPathView, TimelineItem } from '../../../src/desktop/protocol.ts';
 import { ApprovalRuleForm } from './ApprovalRuleForm.tsx';
+import { commanderLogo } from './agent-logos.ts';
 import { logoUrl } from './brand.ts';
 import { BrowserCard } from './BrowserCard.tsx';
 import { CodeBlock } from './CodeBlock.tsx';
@@ -16,7 +17,15 @@ import { Icon } from './Icon.tsx';
 import { ImageLightbox } from './ImageLightbox.tsx';
 import { splitQuotes } from './quote.ts';
 import { sessionImageUrl } from './session-image-url.ts';
-import { groupTimeline, type ThoughtStep as ThoughtStepItem, type TimelineBlock, type TurnSummary } from './timeline.ts';
+import { TaskGroupCard } from './TaskGroupCard.tsx';
+import { isTaskReport, liveTaskGroups, taskGroupOfReport } from './task-groups.ts';
+import {
+  groupTimeline,
+  quietBlocks,
+  type ThoughtStep as ThoughtStepItem,
+  type TimelineBlock,
+  type TurnSummary,
+} from './timeline.ts';
 import { stripFailedCommand, toolDetail, toolError, toolExitNote, toolFailed, toolLabel, toolNote, toolPath, toolStopped } from './tool-labels.ts';
 
 type ConversationProps = {
@@ -56,6 +65,10 @@ type ConversationProps = {
   /** 浏览器网页的显示比例（只影响看，不影响 AI 读页面和点击）。 */
   browserZoom: number;
   onBrowserZoom(zoom: number): void;
+  /** 指挥官对话只留人话：不画思考、工具步骤（等确认的除外）和每轮用量统计。 */
+  human?: boolean;
+  /** 指挥官的任务列表（SSE 实时更新）：并行派单的进度和结果卡读它。 */
+  tasks?: CommanderTaskView[];
   /** 还没开始对话时放在欢迎语上面的形象（小黑）。不给就用 logo。 */
   hero?: ReactNode;
 };
@@ -92,9 +105,19 @@ export const Conversation = memo(function Conversation(props: ConversationProps)
   /** 已经处理过的「刚发出的消息」和「等确认」，避免同一条反复把人拉回底部。 */
   const seenRef = useRef<Set<string>>(new Set());
   const [showJump, setShowJump] = useState(false);
-  const blocks = useMemo(() => groupTimeline(props.items, props.running), [props.items, props.running]);
-  const showList = props.hasSession && blocks.length > 0;
-  const working = props.running && !hasVisibleProgress(props.items);
+  const human = Boolean(props.human);
+  const grouped = useMemo(() => groupTimeline(props.items, props.running), [props.items, props.running]);
+  // 指挥官对话只留人话：思考、工具步骤、用量统计都从对话里拿掉（待确认的闸门留着）。
+  const blocks = useMemo(() => (human ? quietBlocks(grouped) : grouped), [grouped, human]);
+  const showList = props.hasSession && grouped.length > 0;
+  // 还在跑的并行批次挂到对话末尾；结果通知一来它就换成对话里那张卡，不会重复。
+  const liveGroups = useMemo(
+    () => liveTaskGroups(props.tasks ?? [], props.sessionId, props.items),
+    [props.tasks, props.sessionId, props.items],
+  );
+  // 人话模式不画工具步骤，所以除了等确认之外，运行中就一直显示「正在回复」的输入中提示。
+  const waitingForUser = props.items.some((item) => item.kind === 'tool' && item.approval?.state === 'pending');
+  const working = props.running && (human ? !waitingForUser : !hasVisibleProgress(props.items));
   // 回复里的路径链接读这一份。回调走 ref：App 每次渲染都给新函数，不能让所有路径跟着重渲染。
   const openFileRef = useRef(props.onOpenFile);
   openFileRef.current = props.onOpenFile;
@@ -227,11 +250,16 @@ export const Conversation = memo(function Conversation(props: ConversationProps)
               onFork={props.onFork}
               onOpenFork={props.onOpenFork}
               onEdit={props.onEdit}
+              human={human}
+              tasks={props.tasks}
               running={props.running}
             />
           ),
         )}
-        {working ? <WorkingRow status={props.status} /> : null}
+        {liveGroups.map((group) => (
+          <TaskGroupCard key={`live-${group.batchId}`} tasks={group.tasks} />
+        ))}
+        {working ? <WorkingRow status={props.status} human={human} /> : null}
         {showJump ? (
           <div className="jump-anchor">
             <button type="button" className="jump-button" onClick={jumpToBottom}>
@@ -277,8 +305,9 @@ function hasVisibleProgress(items: TimelineItem[]): boolean {
 /**
  * 没有步骤在动、也还没出字时的等待提示：模型在思考、工具跑完到下一步之间。
  * 秒数让人知道还活着；高档位思考常常要几十秒。
+ * 指挥官对话（human）不露思考过程和秒数，只说「正在回复」，像真人在输入。
  */
-function WorkingRow({ status }: { status: string }) {
+function WorkingRow({ status, human }: { status: string; human?: boolean }) {
   const [startedAt] = useState(() => Date.now());
   const [now, setNow] = useState(startedAt);
   useEffect(() => {
@@ -288,11 +317,11 @@ function WorkingRow({ status }: { status: string }) {
   const seconds = Math.floor((now - startedAt) / 1000);
   return (
     <div className="message-row assistant-row working-row" role="status">
-      <img className="message-avatar" src={logoUrl} alt="小黑" />
+      <img className="message-avatar" src={human ? commanderLogo : logoUrl} alt={human ? '指挥官' : '小黑'} />
       <div className="working-body">
         <StreamingMark />
-        <span className="working-text">{status || '正在思考'}</span>
-        {seconds >= 3 ? <span className="working-time">{seconds} 秒</span> : null}
+        <span className="working-text">{human ? '正在回复' : status || '正在思考'}</span>
+        {!human && seconds >= 3 ? <span className="working-time">{seconds} 秒</span> : null}
       </div>
     </div>
   );
@@ -392,6 +421,8 @@ function TimelineEntry({
   onFork,
   onOpenFork,
   onEdit,
+  human,
+  tasks,
   running,
 }: {
   item: EntryItem;
@@ -407,6 +438,10 @@ function TimelineEntry({
   onFork(item: Extract<TimelineItem, { kind: 'assistant' }>): void;
   onOpenFork(sessionId: string): void;
   onEdit(item: Extract<TimelineItem, { kind: 'user' }>): void;
+  /** 指挥官对话只留人话：用量统计和分叉入口也不画。 */
+  human: boolean;
+  /** 任务列表：并行派单的结果通知能按批次画成一张卡。 */
+  tasks?: CommanderTaskView[];
   /** 会话正在跑：这一轮已经在做了，「继续」不用能。 */
   running: boolean;
 }) {
@@ -423,7 +458,16 @@ function TimelineEntry({
     );
   }
   if (item.kind === 'memory') return <MemoryRow item={item} onUndo={onUndoMemory} />;
-  if (item.kind === 'user') return <UserEntry item={item} sessionId={sessionId} onOpenFork={onOpenFork} onEdit={onEdit} />;
+  if (item.kind === 'user') {
+    // 任务跑完系统自动发回的结果通知：不当成用户气泡。
+    // 同一轮派出的多个任务（[并行任务]）画成一张汇总卡；单个任务还是原来的小卡片。
+    if (isTaskReport(item.text)) {
+      const group = taskGroupOfReport(item.text, tasks ?? []);
+      if (group) return <TaskGroupCard tasks={group.tasks} />;
+      return <TaskReportRow item={item} />;
+    }
+    return <UserEntry item={item} sessionId={sessionId} onOpenFork={onOpenFork} onEdit={onEdit} />;
+  }
   if (item.kind === 'notice') {
     return (
       <div className={`notice-row${item.tone === 'error' ? ' is-error' : ''}`} role="status">
@@ -448,11 +492,11 @@ function TimelineEntry({
   const forks = item.forks ?? [];
   return (
     <article className={`message-row assistant-row is-${item.state}`}>
-      <img className="message-avatar" src={logoUrl} alt="小黑" />
+      <img className="message-avatar" src={human ? commanderLogo : logoUrl} alt={human ? '指挥官' : '小黑'} />
       <div className="assistant-content">
         {item.text ? <MarkdownText text={item.text} /> : null}
         {item.error ? <p className="message-error">{item.error}</p> : null}
-        {summary ? (
+        {summary && !human ? (
           <div className="message-meta">
             <UsageLine summary={summary} />
             {item.entryId ? (
@@ -553,6 +597,35 @@ const markdownComponents: Components = {
 /**
  * 一条提问：气泡下方悬停出「复制」「编辑」；被分叉过的提问在气泡里留一行小字，点开跳到那个会话。
  */
+/**
+ * 任务跑完后系统自动发回发起派单会话的结果通知（以 `[任务完成]` / `[任务失败]` / `[并行任务]` 开头的用户消息）。
+ * 不当成用户气泡：单个任务画成一张可展开的小卡片，点「看结果」看 worker 的完整结果；
+ * 并行批次在 Conversation 里按任务 id 找回整批，画成汇总卡（这一张是拿不到任务列表时的兼容展示）。
+ */
+function TaskReportRow({ item }: { item: Extract<TimelineItem, { kind: 'user' }> }) {
+  const [open, setOpen] = useState(false);
+  const failed = item.text.startsWith('[任务失败]');
+  const parallel = item.text.startsWith('[并行任务]');
+  const lines = item.text.split('\n');
+  const head = lines[0].replace(/^\[(?:任务(?:完成|失败)|并行任务)\]\s*/, '');
+  const body = lines
+    .slice(1)
+    .filter((line) => !line.startsWith('这是系统自动发出的任务结果通知'))
+    .join('\n')
+    .replace(/^(?:结果|原因)：\n?/, '')
+    .trim();
+  return (
+    <div className={`task-report${failed ? ' is-failed' : ''}`} role="status">
+      <button type="button" className="task-report-head" onClick={() => setOpen((value) => !value)} aria-expanded={open}>
+        <span className="task-report-tag">{parallel ? '并行任务' : failed ? '任务失败' : '任务完成'}</span>
+        <span className="task-report-title">{head}</span>
+        <span className="task-report-toggle">{open ? '收起' : '看结果'}</span>
+      </button>
+      {open ? <div className="task-report-body">{body || '（没有文字结果）'}</div> : null}
+    </div>
+  );
+}
+
 function UserEntry({
   item,
   sessionId,

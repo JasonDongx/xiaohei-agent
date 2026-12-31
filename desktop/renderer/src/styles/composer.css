@@ -698,3 +698,12 @@
     animation: picker-up 120ms ease-out;
   }
 }
+
+/* 空间胶囊里的指挥官 logo（代替文件夹 / 对话图标）。 */
+.composer-scope-icon.composer-scope-logo {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  border-radius: 3px;
+  object-fit: contain;
+}

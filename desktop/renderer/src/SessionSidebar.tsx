@@ -2,7 +2,9 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEve
 import { createPortal } from 'react-dom';
 import { SESSION_SEARCH_QUERY_LIMIT, type SessionSearchHit, type SessionView, type SidebarGroupBy, type WorkspaceView } from '../../../src/desktop/protocol.ts';
 import { getSidebarPrefs, saveCollapsedGroups, saveSidebarGroupBy, searchSessionQuestions } from './api.ts';
+import { commanderLogo } from './agent-logos.ts';
 import { logoUrl } from './brand.ts';
+import type { WorkLiveMark, WorkMarks } from './commander-work.ts';
 import { groupPage } from './group-page.ts';
 import { Icon, type IconName } from './Icon.tsx';
 import { platformKeys } from './platform-keys.ts';
@@ -16,8 +18,9 @@ export type RunMark = 'running' | 'waiting';
 /**
  * 跑完但还没点开看过的会话：done 是正常结束，failed 是这一轮失败了。
  * 只是提醒「这里有个结果等你」，点进会话或者在里面接着发问就清掉，不落盘。
+ * label 是悬停提示里的说法：不说时按 kind 用默认的「做完了，点开看看」。
  */
-export type DoneMark = { kind: 'done' | 'failed'; at: number };
+export type DoneMark = { kind: 'done' | 'failed'; at: number; label?: string };
 
 /** 最近打开过的应用内页面：key 是哪一页，at 是最近一次进入的时间。只在这次运行里记。 */
 export type PageVisit = { key: string; at: number };
@@ -31,6 +34,12 @@ const SEARCH_DEBOUNCE_MS = 150;
 export function doneMarkOf(session: SessionView): DoneMark | undefined {
   if (!session.finishedAt) return undefined;
   return { kind: session.finishedKind ?? 'done', at: Date.parse(session.finishedAt) || Date.now() };
+}
+
+/** 会话自己的运行状态和派出去任务的状态合一下：等你确认最要紧，其次是正在跑。 */
+function mergeRunMark(run: RunMark | undefined, work: WorkLiveMark | undefined): RunMark | undefined {
+  if (run === 'waiting' || work === 'waiting') return 'waiting';
+  return run ?? work;
 }
 
 /** 打开着的行菜单：点「…」在按钮下面弹，右键在鼠标位置弹。 */
@@ -64,6 +73,8 @@ type MenuEntry = {
 type GroupMenu = {
   /** 这个组的仓库，null 是自由对话；时间 / 状态分组没有归属的仓库，不给就是不能建。 */
   workspaceId?: string | null;
+  /** 指挥官组：右键「创建」= 新建指挥官对话草稿。 */
+  commander?: boolean;
   x: number;
   y: number;
 };
@@ -89,16 +100,19 @@ const SCHEDULE_KEY = 'schedule';
 const SCHEDULE_NAME = '定时任务';
 /** 「导航」分组的键：列最近打开过的应用内页面，不是会话。 */
 const NAV_KEY = 'nav';
+/** 「指挥官」分组的键：固定在「导航」下面，里面的子对话都是指挥官会话（带 commander 标记）。 */
+const COMMANDER_KEY = 'commander';
 /** 导航最多列几条：最近打开的页面，再多也没用。 */
 const NAV_LIMIT = 10;
 /** 仓库代码页的键前缀，后面接仓库 id；其它页面的键是固定名字。 */
 const PREVIEW_KEY_PREFIX = 'preview:';
-/** 非仓库页面的名字和图标：浏览器、设置页、记忆、定时。 */
+/** 非仓库页面的名字和图标：浏览器、设置页、记忆、定时，以及没有仓库的预览页。 */
 const PAGE_NAMES: Record<string, { name: string; icon: IconName }> = {
   web: { name: '浏览器', icon: 'globe' },
   settings: { name: '设置页', icon: 'settings' },
   memory: { name: '记忆', icon: 'memory' },
   schedule: { name: '定时', icon: 'clock' },
+  preview: { name: '预览', icon: 'code' },
 };
 
 /** 分组方式菜单的选项，顺序照 Claude 客户端：时间、状态、仓库。 */
@@ -136,6 +150,8 @@ type SessionSidebarProps = {
   active: boolean;
   /** 正在跑任务的会话，按会话 id。在跑的不能删；其余会话照常切换、新建。 */
   runMarks: Record<string, RunMark>;
+  /** 会话派出去的指挥官任务状态（按发起会话）：有 agent 在干活亮绿点、等确认亮琥珀点、全收工打勾。 */
+  workMarks?: Readonly<Record<string, WorkMarks>>;
   onCreateSession(workspaceId: string | null): void;
   onSelectSession(id: string): void;
   onRenameSession(id: string, title: string): void;
@@ -175,6 +191,10 @@ type SessionSidebarProps = {
   onOpenPage(key: string): void;
   /** 打包好的应用不标「预览」。 */
   packaged: boolean;
+  /** 在「指挥官」组头点「+」或右键「创建」：开一个新的指挥官草稿（默认四人队伍，不立即建会话）。 */
+  onCreateCommanderSession(): void;
+  /** 当前是不是指挥官草稿（已选「指挥官」空间还没发消息）：在组里占一行高亮的草稿行。 */
+  draftCommander?: boolean;
 };
 
 type SessionGroup = {
@@ -236,7 +256,8 @@ export function SessionSidebar(props: SessionSidebarProps) {
     () =>
       makeGroups(
         props.workspaces,
-        props.sessions,
+        // 指挥官会话单独归「指挥官」组，不参与仓库 / 时间 / 状态分组。
+        props.sessions.filter((session) => !session.commander),
         query,
         (session) =>
           session.id === selectedSessionId || Boolean(runMarks[session.id]) || Boolean(session.pinnedAt),
@@ -250,8 +271,40 @@ export function SessionSidebar(props: SessionSidebarProps) {
       ),
     [props.workspaces, props.sessions, query, selectedSessionId, runMarks, groupBy, hits],
   );
+  /**
+   * 「指挥官」组里的子对话：固定放在「导航」下面，不跟着分组方式变。
+   * 搜索时按标题 / 提问命中筛；平时按最近更新在前。没问过的空会话不列（和普通会话一致）。
+   */
+  const commanderSessions = useMemo(() => {
+    const normalized = query.trim().toLocaleLowerCase();
+    return props.sessions
+      .filter((session) => Boolean(session.commander) && !session.archivedAt)
+      .filter(
+        (session) =>
+          session.id === selectedSessionId ||
+          Boolean(runMarks[session.id]) ||
+          !isUnusedSession(session),
+      )
+      .filter(
+        (session) =>
+          !normalized ||
+          session.title.toLocaleLowerCase().includes(normalized) ||
+          hits.has(session.id),
+      )
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  }, [props.sessions, query, selectedSessionId, runMarks, hits]);
   /** 菜单对应的会话。会话被删掉或者列表里没了，菜单就跟着消失。 */
   const menuSession = menu ? props.sessions.find((session) => session.id === menu.sessionId) : undefined;
+  /** 指挥官组的折叠和分页，和其它组用同一套。 */
+  const commanderClosed = collapsed.has(COMMANDER_KEY) && !query;
+  const commanderPage = groupPage({
+    total: commanderSessions.length,
+    limit: GROUP_LIMIT,
+    selectedIndex: commanderSessions.findIndex((session) => session.id === selectedSessionId),
+    wanted: wantedCounts.get(COMMANDER_KEY),
+    searching: Boolean(query),
+  });
+  const commanderShown = commanderSessions.slice(0, commanderPage.shown);
 
   useEffect(() => {
     void getSidebarPrefs().then(
@@ -365,10 +418,16 @@ export function SessionSidebar(props: SessionSidebarProps) {
         key: 'create',
         label: '创建',
         icon: 'plus',
-        disabled: menu.workspaceId === undefined,
+        disabled: !menu.commander && menu.workspaceId === undefined,
         // 时间 / 状态分组没有归属的仓库，只能用顶部的「+」建在正在看的仓库里。
-        hint: menu.workspaceId === undefined ? '按仓库分组时才知道建在哪个仓库，先用顶部的「+」' : undefined,
-        run: () => props.onCreateSession(menu.workspaceId ?? null),
+        hint:
+          !menu.commander && menu.workspaceId === undefined
+            ? '按仓库分组时才知道建在哪个仓库，先用顶部的「+」'
+            : undefined,
+        run: () => {
+          if (menu.commander) props.onCreateCommanderSession();
+          else props.onCreateSession(menu.workspaceId ?? null);
+        },
       },
       {
         key: 'groupBy',
@@ -391,12 +450,17 @@ export function SessionSidebar(props: SessionSidebarProps) {
     const pinned = Boolean(session.pinnedAt);
     const stopHint = live ? STOP_HINT : undefined;
     return [
-      {
-        key: 'pin',
-        label: pinned ? '取消置顶' : '置顶',
-        icon: pinned ? 'pinOff' : 'pin',
-        run: () => props.onPinSession(session.id, !pinned),
-      },
+      // 指挥官的子对话固定归在「指挥官」组，不参与置顶区，所以不提供置顶。
+      ...(session.commander
+        ? []
+        : [
+            {
+              key: 'pin',
+              label: pinned ? '取消置顶' : '置顶',
+              icon: pinned ? ('pinOff' as const) : ('pin' as const),
+              run: () => props.onPinSession(session.id, !pinned),
+            },
+          ]),
       { key: 'rename', label: '改名', icon: 'pencil', run: () => setEditingId(session.id) },
       {
         key: 'archive',
@@ -425,6 +489,8 @@ export function SessionSidebar(props: SessionSidebarProps) {
    * 仓库已经不在列表里的会话（只会出现在置顶区）写「未知仓库」，让置顶区的行高一致。
    */
   function ownerOf(session: SessionView, inPinned: boolean): string | undefined {
+    // 指挥官的子对话归在「指挥官」组，行里不写归属（组名已经说了）。
+    if (session.commander) return undefined;
     if (groupBy === 'workspace' && !inPinned) return undefined;
     // 定时会话不归任何仓库，写它所在的组，不写「自由对话」。
     if (session.schedule) return SCHEDULE_NAME;
@@ -434,6 +500,15 @@ export function SessionSidebar(props: SessionSidebarProps) {
 
   /** 一条会话的一行：置顶区、各分组共用，菜单、改名、高亮都一样。 */
   function renderRow(session: SessionView, inPinned = false) {
+    // 会话派出去的指挥官任务：还在干活就把行尾显示成在跑，最近一轮都收工了打勾。
+    const work = props.workMarks?.[session.id];
+    const doneFromWork = work?.done
+      ? {
+          kind: work.done.kind,
+          at: work.done.at,
+          label: work.done.kind === 'failed' ? '派出去的任务没成功，点开看看原因' : '全部工作完成',
+        }
+      : undefined;
     return (
       <SessionRow
         key={session.id}
@@ -442,8 +517,8 @@ export function SessionSidebar(props: SessionSidebarProps) {
         hit={hits.get(session.id)}
         query={query}
         active={session.id === selectedSessionId}
-        mark={runMarks[session.id]}
-        done={doneMarkOf(session)}
+        mark={mergeRunMark(runMarks[session.id], work?.live)}
+        done={doneMarkOf(session) ?? doneFromWork}
         editing={session.id === editingId}
         menuOpen={menu?.sessionId === session.id}
         onSelect={() => props.onSelectSession(session.id)}
@@ -600,6 +675,80 @@ export function SessionSidebar(props: SessionSidebarProps) {
             </div>
           </section>
         ) : null}
+        {/* 指挥官组：固定钉在「导航」下面，不跟着分组方式变；组名左边是 logo，组头「+」新建指挥官草稿。 */}
+        <section
+          className={`session-group session-group-commander${commanderClosed ? ' is-closed' : ''}`}
+          key={COMMANDER_KEY}
+        >
+          <div
+            className={`session-group-head${props.draftCommander ? ' is-current' : ''}`}
+            onContextMenu={(event) => openGroupMenu(event, { commander: true })}
+          >
+            <button
+              className="session-group-toggle"
+              type="button"
+              aria-expanded={!commanderClosed}
+              onClick={() => toggleGroup(COMMANDER_KEY)}
+            >
+              <img className="session-group-logo" src={commanderLogo} alt="" />
+              <strong>指挥官</strong>
+              <Icon name="chevron" className="session-group-caret" />
+            </button>
+            <button
+              className="icon-button is-small session-group-new"
+              type="button"
+              title="新建指挥官对话"
+              aria-label="在 指挥官 中新建对话"
+              onClick={() => props.onCreateCommanderSession()}
+            >
+              <Icon name="plus" />
+            </button>
+          </div>
+          {commanderClosed ? null : (
+            <div className="session-group-list">
+              {props.draftCommander ? (
+                <div className="session-row has-owner is-active is-draft">
+                  <button className="session-select" type="button" title="新的指挥官对话（草稿）· 还没发送">
+                    <span className="session-lines">
+                      <span className="session-line">
+                        <span className="session-title">新的指挥官对话</span>
+                      </span>
+                      <span className="session-owner">草稿 · 还没发送</span>
+                    </span>
+                  </button>
+                </div>
+              ) : null}
+              {commanderShown.map((session) => renderRow(session))}
+              {commanderPage.more > 0 || commanderPage.less > 0 ? (
+                <div className="session-group-pager">
+                  {commanderPage.more > 0 ? (
+                    <button
+                      type="button"
+                      className="session-group-more"
+                      onClick={() => showCount(COMMANDER_KEY, commanderPage.shown + commanderPage.more)}
+                    >
+                      {commanderPage.hidden > commanderPage.more
+                        ? `再显示 ${commanderPage.more} 条（还有 ${commanderPage.hidden} 条）`
+                        : `显示剩下 ${commanderPage.more} 条`}
+                    </button>
+                  ) : null}
+                  {commanderPage.less > 0 ? (
+                    <button
+                      type="button"
+                      className="session-group-more"
+                      onClick={() => showCount(COMMANDER_KEY, commanderPage.shown - commanderPage.less)}
+                    >
+                      收起 {commanderPage.less} 条
+                    </button>
+                  ) : null}
+                </div>
+              ) : null}
+              {commanderSessions.length === 0 && !props.draftCommander ? (
+                <p className="empty-group">暂无会话</p>
+              ) : null}
+            </div>
+          )}
+        </section>
         {groups.map((group) => {
           const key = group.key;
           const workspaceId = group.workspaceId;
@@ -685,7 +834,7 @@ export function SessionSidebar(props: SessionSidebarProps) {
             </section>
           );
         })}
-        {pinned.length === 0 && groups.length === 0 && navItems.length === 0 ? (
+        {pinned.length === 0 && groups.length === 0 && navItems.length === 0 && commanderSessions.length === 0 && !props.draftCommander ? (
           <p className="no-results">没有匹配的会话</p>
         ) : null}
       </div>
@@ -824,7 +973,7 @@ function SessionRow(props: SessionRowProps) {
   const live = Boolean(mark);
   const liveLabel = mark === 'waiting' ? '等你确认' : '正在运行';
   // 可能隔了一夜才重新打开应用，不说「刚做完」。
-  const doneLabel = done?.kind === 'failed' ? '这轮没成功，点开看看原因' : '做完了，点开看看';
+  const doneLabel = done?.label ?? (done?.kind === 'failed' ? '这轮没成功，点开看看原因' : '做完了，点开看看');
   /** 上次那一轮没跑完就退出了（应用被关掉、Host 崩了）：小黑重启后要靠这个标识把话说清楚。 */
   const interrupted = !live && !done && Boolean(session.interruptedAt);
   const interruptedLabel = '上次的任务被中断了，点开看看';

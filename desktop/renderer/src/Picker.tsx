@@ -10,6 +10,7 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { Icon, type IconName } from './Icon.tsx';
+import { placePicker, type PickerPlacement } from './picker-place.ts';
 
 /**
  * 自绘的下拉选择。原生 select 在 macOS 上会把当前项盖在按钮上弹出，位置跟着选中项上下跳，
@@ -24,6 +25,8 @@ export type PickerOption<T extends string> = {
   group?: string;
   hint?: string;
   icon?: IconName;
+  /** 自定义图片图标（比如指挥官 logo）；给了就优先于 icon。 */
+  image?: string;
   title?: string;
   /** 一排小色块，放在名字前面（代码配色菜单用）：第一个是底色，后面几个画在它上面。 */
   swatches?: readonly string[];
@@ -47,9 +50,6 @@ type PickerProps<T extends string> = {
   children: ReactNode;
 };
 
-/** 菜单和按钮之间的空隙、离窗口边的最小距离。 */
-const GAP = 6;
-const MARGIN = 8;
 const ITEM_SELECTOR = '[role="menuitemradio"], [role="menuitem"]';
 
 export function Picker<T extends string>(props: PickerProps<T>) {
@@ -125,28 +125,23 @@ function PickerMenu<T extends string>(props: {
 }) {
   const menuRef = useRef<HTMLDivElement>(null);
   /** 量出实际尺寸前先藏起来，不然会在左上角闪一下。 */
-  const [at, setAt] = useState<{ left: number; top: number; maxHeight: number; up: boolean } | null>(null);
+  const [at, setAt] = useState<PickerPlacement | null>(null);
   const { anchor, onClose } = props;
 
   useLayoutEffect(() => {
     const menu = menuRef.current;
     if (!menu || !anchor) return;
     const rect = anchor.getBoundingClientRect();
-    const { width, height } = menu.getBoundingClientRect();
-    const roomAbove = rect.top - GAP - MARGIN;
-    const roomBelow = window.innerHeight - rect.bottom - GAP - MARGIN;
-    // 默认往上开；上面放不下、下面又更宽敞时才往下开。都放不下就在宽的那边滚动。
-    const up = height <= roomAbove || roomAbove >= roomBelow;
-    const maxHeight = Math.max(0, up ? roomAbove : roomBelow);
-    const shown = Math.min(height, maxHeight);
-    // 左边和按钮对齐；右边出窗口就改成右边对齐，最后再夹在窗口里。
-    const left = rect.left + width > window.innerWidth - MARGIN ? rect.right - width : rect.left;
-    setAt({
-      left: Math.max(MARGIN, Math.min(left, window.innerWidth - width - MARGIN)),
-      top: up ? rect.top - GAP - shown : rect.bottom + GAP,
-      maxHeight,
-      up,
-    });
+    const style = getComputedStyle(menu);
+    // 菜单身上挂着 CSS 的 max-height，被截住时量到的高度只有上限那么多；
+    // 自然高度得看 scrollHeight（含 padding，不含边框），不然按截短的高度定 top，
+    // 菜单实际长回去就会往下压住按钮、一路顶到窗口顶。
+    const border = (Number.parseFloat(style.borderTopWidth) || 0) + (Number.parseFloat(style.borderBottomWidth) || 0);
+    const natural = menu.scrollHeight + border;
+    // 高度上限由 CSS 的 --picker-cap 定（看不到就是没有上限）。
+    const cap = Number.parseFloat(style.getPropertyValue('--picker-cap')) || Number.POSITIVE_INFINITY;
+    const { width } = menu.getBoundingClientRect();
+    setAt(placePicker(rect, natural, width, { width: window.innerWidth, height: window.innerHeight }, cap));
   }, [anchor]);
 
   // 摆好位置再把焦点放到当前项上（藏着的元素拿不到焦点），上下键可以直接走。
@@ -235,7 +230,11 @@ function PickerMenu<T extends string>(props: {
               title={option.title}
               onClick={() => props.onPick(option.value)}
             >
-              {option.icon ? <Icon name={option.icon} /> : null}
+              {option.image ? (
+                <img className="picker-item-image" src={option.image} alt="" />
+              ) : option.icon ? (
+                <Icon name={option.icon} />
+              ) : null}
               {option.swatches ? <Swatches colors={option.swatches} /> : null}
               <span className="picker-item-text">
                 <span className="picker-item-label">{option.label}</span>

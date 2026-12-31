@@ -4,9 +4,13 @@ import { mkdir, readFile, realpath, rename, stat, writeFile } from 'node:fs/prom
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { normalizeModelRef } from '../model-config.ts';
+import { DEFAULT_COMMANDER_SQUAD, type CommanderDispatchModels } from './commander-squad.ts';
 import type { ForkedFromView, ScheduledRunMeta, SessionView, WorkspaceView } from './protocol.ts';
 
 const execFileAsync = promisify(execFile);
+
+/** 指挥官对话的老会话 id：第一版唯一的指挥官会话。新会话用普通 session id，它作为老的子对话保留。 */
+export const COMMANDER_SESSION_ID = 'commander';
 
 type CatalogData = {
   version: 1;
@@ -29,7 +33,110 @@ export class CatalogStore {
 
   async listWorkspaces(): Promise<WorkspaceView[]> {
     const data = await this.#readAfterWrites();
-    return data.workspaces.slice().sort((a, b) => b.lastOpenedAt.localeCompare(a.lastOpenedAt));
+    // 指挥官任务的独立 worktree 只是会话的工作目录，不在侧栏的仓库列表里露面。
+    return data.workspaces.filter((item) => !item.worktree).slice().sort((a, b) => b.lastOpenedAt.localeCompare(a.lastOpenedAt));
+  }
+
+  /**
+   * 指挥官任务在独立 worktree 里跑小黑会话时，给那个 worktree 登记一个不列进侧栏的仓库。
+   * 同一个目录已经登记过就复用。
+   */
+  async addWorktreeWorkspace(dir: string, name: string): Promise<WorkspaceView> {
+    const root = await workspaceRoot(dir);
+    return this.#update((data) => {
+      const now = new Date().toISOString();
+      const existing = data.workspaces.find((item) => item.path === root);
+      if (existing) return existing;
+      const workspace: WorkspaceView = {
+        id: makeId('ws'),
+        name,
+        path: root,
+        createdAt: now,
+        lastOpenedAt: now,
+        worktree: true,
+      };
+      data.workspaces.push(workspace);
+      return workspace;
+    });
+  }
+
+  /**
+   * 老的指挥官会话（固定 id `commander`）：Host 启动时没有就建一个，作为「指挥官」组里的第一条子对话。
+   * 后面新建的指挥官会话都走 createCommanderSession（普通随机 id，带 commander 标记）。
+   */
+  async ensureCommanderSession(): Promise<SessionView> {
+    return this.#update((data) => {
+      const existing = data.sessions.find((item) => item.id === COMMANDER_SESSION_ID) ?? data.sessions.find((item) => item.commander);
+      if (existing) {
+        existing.commander = true;
+        // 老会话没有队伍配置：补上默认四人（四类各 1 人，和引入队伍编排之前一致）。
+        if (!Array.isArray(existing.commanderSquad)) existing.commanderSquad = [...DEFAULT_COMMANDER_SQUAD];
+        return existing;
+      }
+      const now = new Date().toISOString();
+      const session: SessionView = {
+        id: COMMANDER_SESSION_ID,
+        workspaceId: null,
+        title: '指挥官',
+        titleSource: 'manual',
+        createdAt: now,
+        updatedAt: now,
+        commander: true,
+        commanderSquad: [...DEFAULT_COMMANDER_SQUAD],
+      };
+      data.sessions.push(session);
+      return session;
+    });
+  }
+
+  /**
+   * 新建一个指挥官会话（对应草稿发出的第一条消息）：普通随机 id，带 commander 标记和这支队伍。
+   * 标题从「新会话」开始，发完第一句后和普通会话一样自动起名。
+   */
+  async createCommanderSession(squad: readonly string[], models: CommanderDispatchModels = {}): Promise<SessionView> {
+    const normalized = squad.slice();
+    const dispatchModels = { ...models };
+    return this.#update((data) => {
+      const now = new Date().toISOString();
+      const session: SessionView = {
+        id: makeId('session'),
+        workspaceId: null,
+        title: '新会话',
+        titleSource: 'auto',
+        createdAt: now,
+        updatedAt: now,
+        commander: true,
+        commanderSquad: normalized,
+        ...(Object.keys(dispatchModels).length > 0 ? { commanderModels: dispatchModels } : {}),
+      };
+      data.sessions.push(session);
+      return session;
+    });
+  }
+
+  /** 改指挥官会话的队伍（调用方已经校验过 squad 合法）。不动 updatedAt：改队伍不算会话里有了新动静。 */
+  async setCommanderSquad(id: string, squad: readonly string[]): Promise<SessionView | undefined> {
+    return this.#update((data) => {
+      const session = data.sessions.find((item) => item.id === id);
+      if (!session || !session.commander) return undefined;
+      session.commanderSquad = squad.slice();
+      return session;
+    });
+  }
+
+  /**
+   * 改指挥官会话的派单模型（调用方已经校验并规范化过）。空对象就是把自定义全清掉，全走默认 auto。
+   * 不动 updatedAt：改模型不算会话里有了新动静。
+   */
+  async setCommanderModels(id: string, models: CommanderDispatchModels): Promise<SessionView | undefined> {
+    return this.#update((data) => {
+      const session = data.sessions.find((item) => item.id === id);
+      if (!session || !session.commander) return undefined;
+      const next = { ...models };
+      if (Object.keys(next).length > 0) session.commanderModels = next;
+      else delete session.commanderModels;
+      return session;
+    });
   }
 
   async addWorkspace(selectedPath: string): Promise<WorkspaceView> {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { chatToolNames, BASH_DEFAULT_TIMEOUT_MS, BASH_IDLE_TIMEOUT_MS, FAILED_COMMAND_NOTE, systemPromptFor, trackedBashOperations } from './agent.ts';
+import { chatToolNames, COMMANDER_TOOL_NAMES, enabledToolNames, BASH_DEFAULT_TIMEOUT_MS, BASH_IDLE_TIMEOUT_MS, FAILED_COMMAND_NOTE, systemPromptFor, trackedBashOperations } from './agent.ts';
 
 async function run(command: string): Promise<{ exitCode: number | null; output: string }> {
   let output = '';
@@ -138,5 +138,36 @@ describe('Chrome 浏览器 MCP 的规则', () => {
     // 没开 chrome-devtools 的 MCP、完全没有 MCP 都不带这段。
     assert.equal(systemPromptFor(true, false, '', undefined, true).includes('Chrome 浏览器 MCP'), false);
     assert.equal(systemPromptFor(true, false).includes('Chrome 浏览器 MCP'), false);
+  });
+});
+
+describe('指挥官会话的工具和提示词', () => {
+  it('工具只留派单四件套和只读的搜索 / 记忆，不声明文件、命令、编辑和浏览器工具', () => {
+    const tools = enabledToolNames(true, true, { commander: true });
+    assert.deepEqual(tools, ['search_web', 'memory_view', 'memory_search']);
+    assert.deepEqual([...COMMANDER_TOOL_NAMES], ['commander_dispatch', 'commander_followup', 'commander_tasks', 'commander_stop']);
+    const all = [...tools, ...COMMANDER_TOOL_NAMES];
+    for (const banned of ['bash', 'read', 'edit', 'write', 'grep', 'find', 'ls', 'browser_open']) {
+      assert.ok(!all.includes(banned), `${banned} 不该出现在指挥官会话`);
+    }
+  });
+
+  it('普通会话和只读任务的工具集保持原样', () => {
+    for (const name of ['bash', 'read', 'edit', 'write']) assert.ok(enabledToolNames(false).includes(name), name);
+    const readOnly = enabledToolNames(true, true, { readOnly: true });
+    assert.ok(readOnly.includes('read'));
+    assert.ok(readOnly.includes('search_web'));
+    assert.ok(!readOnly.includes('bash'));
+    assert.ok(!readOnly.includes('browser_open'));
+  });
+
+  it('指挥官会话的提示词只留角色说明、搜索和记忆，不再写 read / bash 的用法', () => {
+    const prompt = systemPromptFor(false, false, '', '全局记忆（/memories/global）：还没有', false, false, '你是指挥官。', true);
+    assert.match(prompt, /^你是指挥官。/);
+    assert.match(prompt, /search_web/);
+    assert.match(prompt, /全局记忆/);
+    assert.doesNotMatch(prompt, /bash：命令默认没有显式超时/);
+    assert.doesNotMatch(prompt, /读文件用 read/);
+    assert.doesNotMatch(prompt, /工作方式：/);
   });
 });

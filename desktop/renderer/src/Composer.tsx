@@ -17,6 +17,8 @@ import { fromAttachment, fileFromAttachment, imageFilesFrom, MAX_IMAGES, prepare
 import { Picker, type PickerOption } from './Picker.tsx';
 import { addQuote, quotesFromText, withQuotes } from './quote.ts';
 import { applySkill, matchSkills, slashToken } from './skill-menu.ts';
+import { applyMention, atToken, matchMentions, type MentionAgent } from './mention-menu.ts';
+import { agentLogos, commanderLogo } from './agent-logos.ts';
 import { findSkillMention, hoistSkillMention } from '../../../src/skill-mention.ts';
 import { workspaceLabels } from './workspace-labels.ts';
 
@@ -32,6 +34,8 @@ type ComposerProps = {
   sessionKey?: string | null;
   /** 当前会话正在跑：Enter 发出的是插话，停止按钮可用。 */
   running: boolean;
+  /** 指挥官模式：输入框一直能发，运行中发出去的也直接插进当前这一轮，不排队、不显示停止按钮。 */
+  steerOnly?: boolean;
   /** 同时在跑的会话到了上限时，这里不能提问，显示原因。 */
   lockedReason?: string;
   /** 当前会话模型，「来源/模型 id」。 */
@@ -54,13 +58,19 @@ type ComposerProps = {
   onSelectApprovalMode?(mode: ApprovalMode): void;
   scopeLabel: string;
   hasWorkspace: boolean;
+  /** 当前空间是「指挥官」（指挥官草稿或指挥官会话）：空间胶囊前显示指挥官 logo。 */
+  commanderScope?: boolean;
   /** 仓库当前的 git 分支，显示在仓库名旁边；自由对话、不是 git 仓库、HEAD 分离时为 null。 */
   branch?: string | null;
-  /** 还没发过问时可以换项目空间：某个仓库，或者自由对话（null）。不传时只显示当前空间。 */
+  /** 还没发过问时可以换项目空间：某个仓库、「指挥官」，或者自由对话（null）。不传时只显示当前空间。 */
   scopePicker?: {
     workspaces: WorkspaceView[];
     selectedId: string | null;
+    /** 当前选的是「指挥官」这个特殊空间（不是仓库，也不是自由对话）。 */
+    commanderSelected?: boolean;
     onSelect(workspaceId: string | null): void;
+    /** 在下拉里选了「指挥官」：进指挥官草稿。 */
+    onSelectCommander?(): void;
     /** 「添加仓库…」：选目录、绑定后直接选上。 */
     onAdd(): void;
   };
@@ -85,6 +95,10 @@ type ComposerProps = {
   onSendQueued(id: string): void;
   onRemoveQueued(id: string): void;
   onStop(): void;
+  /** 输入框里打 @ 时列出的 worker（派单给小黑 / Claude Code / Codex）。不传就没有 @ 菜单。 */
+  mentionAgents?: MentionAgent[];
+  /** 空输入框时的占位字；不传用默认的那句。 */
+  placeholder?: string;
 };
 
 /** 按会话暂存的草稿：切走时收起来，切回来原样放回输入框。 */
@@ -99,6 +113,8 @@ const MIN_HEIGHT = 44;
 const MAX_HEIGHT = 200;
 /** 空间下拉里「自由对话」的取值；仓库用它的 id。 */
 const FREE_SCOPE = '';
+/** 空间下拉里「指挥官」的取值：不是仓库，也不是自由对话。 */
+const COMMANDER_SCOPE = '__commander__';
 /** 输入框上只显示短名，展开下拉才看得到说明。 */
 const APPROVAL_MODE_LABELS: Record<ApprovalMode, string> = { manual: '手动', auto: '自动', full: '全自动' };
 const APPROVAL_MODE_OPTIONS: PickerOption<ApprovalMode>[] = [
@@ -123,6 +139,7 @@ export function Composer(props: ComposerProps) {
   // 点开预览的那张图，只存 id：图被移除或发出去后预览跟着消失。
   const [previewId, setPreviewId] = useState<string | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const steerOnly = Boolean(props.steerOnly);
   const locked = Boolean(props.lockedReason);
   const editable = props.enabled && !locked;
   // 正在压缩的图计数；大于 0 时不能发，否则会漏掉还在处理的粘贴。
@@ -207,6 +224,74 @@ export function Composer(props: ComposerProps) {
       menu.scrollTop = item.offsetTop + item.offsetHeight - menu.clientHeight;
     }
   }, [active, matches.length]);
+
+  // @ 菜单：打 @ 时列四个 worker（派单用）。skill 菜单开着时不弹，两个菜单不抢。
+  const [mentionDismissed, setMentionDismissed] = useState(false);
+  const [activeMention, setActiveMention] = useState(0);
+  const mentionMenuRef = useRef<HTMLDivElement>(null);
+  const mentionMenuId = useId();
+  const mentionToken =
+    props.mentionAgents && editable && focused && !skillMenuOpen ? atToken(message, caret) : null;
+  const mentionQuery = mentionToken ? mentionToken.query : null;
+  const mentionMenuOpen = mentionQuery !== null && !mentionDismissed;
+  const mentionMatches =
+    mentionMenuOpen && props.mentionAgents ? matchMentions(props.mentionAgents, mentionQuery) : [];
+  const activeMentionIndex = Math.min(activeMention, Math.max(0, mentionMatches.length - 1));
+
+  useEffect(() => {
+    if (mentionQuery === null) setMentionDismissed(false);
+    setActiveMention(0);
+  }, [mentionQuery]);
+
+  useEffect(() => {
+    const menu = mentionMenuRef.current;
+    const item = menu?.querySelector<HTMLElement>('[aria-selected="true"]');
+    if (!menu || !item) return;
+    if (item.offsetTop < menu.scrollTop) menu.scrollTop = item.offsetTop;
+    else if (item.offsetTop + item.offsetHeight > menu.scrollTop + menu.clientHeight) {
+      menu.scrollTop = item.offsetTop + item.offsetHeight - menu.clientHeight;
+    }
+  }, [activeMentionIndex, mentionMatches.length]);
+
+  function pickMention(name: string) {
+    const next = applyMention(message, name, caret);
+    setMessage(next.text);
+    setCaret(next.caret);
+    requestAnimationFrame(() => {
+      const textarea = textareaRef.current;
+      if (!textarea) return;
+      textarea.focus();
+      textarea.setSelectionRange(next.caret, next.caret);
+    });
+  }
+
+  function onMentionMenuKey(event: KeyboardEvent<HTMLTextAreaElement>): boolean {
+    const handled = () => {
+      event.preventDefault();
+      event.stopPropagation();
+      return true;
+    };
+    if (event.key === 'Escape') {
+      setMentionDismissed(true);
+      return handled();
+    }
+    if (mentionMatches.length === 0) return false;
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      const step = event.key === 'ArrowUp' ? -1 : 1;
+      setActiveMention((activeMentionIndex + step + mentionMatches.length) % mentionMatches.length);
+      return handled();
+    }
+    const picked = mentionMatches[activeMentionIndex];
+    if (event.key === 'Tab' && !event.shiftKey) {
+      pickMention(picked.name);
+      return handled();
+    }
+    if (event.key === 'Enter' && !event.shiftKey) {
+      pickMention(picked.name);
+      return handled();
+    }
+    return false;
+  }
 
   function pickSkill(name: string) {
     const next = applySkill(message, name, caret);
@@ -298,7 +383,7 @@ export function Composer(props: ComposerProps) {
     const sentQuotes = quotes;
     // 句中选中的 `/名字` 先挪到开头，再拼引用：引用块不能挤到 skill 前面。
     const value = withQuotes(pickedSkill ? hoistSkillMention(text, pickedSkill) : text, sentQuotes);
-    if (props.running && mode === 'queue') {
+    if (props.running && mode === 'queue' && !steerOnly) {
       // 排队只存 base64，预览用不上了，直接释放。
       setMessage('');
       setQuotes([]);
@@ -444,10 +529,11 @@ export function Composer(props: ComposerProps) {
 
   function onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
     if (skillMenuOpen && !event.nativeEvent.isComposing && onSkillMenuKey(event)) return;
+    if (mentionMenuOpen && !event.nativeEvent.isComposing && onMentionMenuKey(event)) return;
     if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
       event.preventDefault();
-      // 运行中 ⌥ Enter 是「做完再发」；没在跑时和 Enter 一样是发送。
-      void submit(undefined, event.altKey ? 'queue' : 'steer');
+      // 运行中 ⌥ Enter 是「做完再发」；没在跑时和 Enter 一样是发送。指挥官模式不排队，一律插进当前这一轮。
+      void submit(undefined, !steerOnly && event.altKey ? 'queue' : 'steer');
     }
   }
 
@@ -474,9 +560,9 @@ export function Composer(props: ComposerProps) {
       pickSkill(picked.name);
       return handled();
     }
-    // 开头的 `/名字` 已经完整打出来时，Enter 就直接发；还没打全时 Enter 先补全。
-    // 句中的不能直接发：skill 只在消息开头才展开，要先挪过去。
-    if (event.key === 'Enter' && !event.shiftKey && (query !== picked.name || (token?.start ?? 0) > 0)) {
+    // 菜单开着时 Enter 只选中、不发送：名字打全了也一样，按 Enter 是在确认菜单里的这一项。
+    // 句中的选完留在原位，发送前再挪到开头。
+    if (event.key === 'Enter' && !event.shiftKey) {
       pickSkill(picked.name);
       return handled();
     }
@@ -490,9 +576,9 @@ export function Composer(props: ComposerProps) {
     ? '正在连接小黑…'
     : locked
       ? props.lockedReason
-      : props.running
+      : props.running && !steerOnly
         ? '补充说明或纠正方向，小黑在当前这步结束后会看到…'
-        : '告诉小黑你想做什么…';
+        : (props.placeholder ?? '告诉小黑你想做什么…');
 
   return (
     <div className="composer-wrap">
@@ -625,6 +711,33 @@ export function Composer(props: ComposerProps) {
             ) : null}
           </div>
         ) : null}
+        {mentionMenuOpen ? (
+          <div className="skill-menu mention-menu" id={mentionMenuId} role="listbox" aria-label="选择要派给的 Agent" ref={mentionMenuRef}>
+            {mentionMatches.map((agent, index) => (
+              <div
+                key={agent.id}
+                id={`${mentionMenuId}-${index}`}
+                role="option"
+                aria-selected={index === activeMentionIndex}
+                className={`skill-menu-item mention-menu-item${index === activeMentionIndex ? ' is-active' : ''}`}
+                title={agent.detail}
+                onMouseDown={(event) => event.preventDefault()}
+                onMouseMove={() => setActiveMention(index)}
+                onClick={() => pickMention(agent.name)}
+              >
+                {(() => {
+                  const logo = agent.logo ?? agentLogos[agent.id as keyof typeof agentLogos];
+                  return logo ? <img className="mention-logo" src={logo} alt="" /> : null;
+                })()}
+                <span className="skill-menu-name">@{agent.name}</span>
+                <span className="skill-menu-desc">{agent.detail}</span>
+              </div>
+            ))}
+            {mentionMatches.length === 0 ? (
+              <p className="skill-menu-empty">没有叫「{mentionQuery}」的 Agent，Enter 会当普通消息发出去</p>
+            ) : null}
+          </div>
+        ) : null}
         <div className="composer-field">
           {skillMention ? (
             // 一层和输入框字体、字距、换行完全一样的影子文字：只给 `/名字` 画底色，字本身透明。
@@ -648,9 +761,15 @@ export function Composer(props: ComposerProps) {
             disabled={!editable}
             rows={1}
             aria-label="发消息给小黑"
-            aria-autocomplete={props.loadSkills ? 'list' : undefined}
-            aria-controls={skillMenuOpen ? skillMenuId : undefined}
-            aria-activedescendant={matches.length > 0 ? `${skillMenuId}-${active}` : undefined}
+            aria-autocomplete={props.loadSkills || props.mentionAgents ? 'list' : undefined}
+            aria-controls={skillMenuOpen ? skillMenuId : mentionMenuOpen ? mentionMenuId : undefined}
+            aria-activedescendant={
+              skillMenuOpen && matches.length > 0
+                ? `${skillMenuId}-${active}`
+                : mentionMenuOpen && mentionMatches.length > 0
+                  ? `${mentionMenuId}-${activeMentionIndex}`
+                  : undefined
+            }
             placeholder={placeholder}
             onChange={(event) => {
               setMessage(event.target.value);
@@ -677,8 +796,9 @@ export function Composer(props: ComposerProps) {
                 className="scope-chip composer-scope is-picker"
                 label="选择项目空间"
                 title="在哪个仓库里干活；不选仓库就是自由对话"
-                value={props.scopePicker.selectedId ?? FREE_SCOPE}
+                value={props.scopePicker.commanderSelected ? COMMANDER_SCOPE : (props.scopePicker.selectedId ?? FREE_SCOPE)}
                 options={[
+                  { value: COMMANDER_SCOPE, label: '指挥官', image: commanderLogo, hint: '多 Agent 协作与队伍编排' },
                   { value: FREE_SCOPE, label: '自由对话', icon: 'chat' },
                   ...props.scopePicker.workspaces.map((workspace) => ({
                     value: workspace.id,
@@ -689,9 +809,16 @@ export function Composer(props: ComposerProps) {
                 ]}
                 actions={[{ key: 'add', label: '添加仓库…', icon: 'folderPlus', run: () => props.scopePicker?.onAdd() }]}
                 disabled={locked}
-                onChange={(value) => props.scopePicker?.onSelect(value === FREE_SCOPE ? null : value)}
+                onChange={(value) => {
+                  if (value === COMMANDER_SCOPE) props.scopePicker?.onSelectCommander?.();
+                  else props.scopePicker?.onSelect(value === FREE_SCOPE ? null : value);
+                }}
               >
-                <Icon name={props.hasWorkspace ? 'folder' : 'chat'} className="composer-scope-icon" />
+                {props.scopePicker.commanderSelected ? (
+                  <img className="composer-scope-icon composer-scope-logo" src={commanderLogo} alt="" />
+                ) : (
+                  <Icon name={props.hasWorkspace ? 'folder' : 'chat'} className="composer-scope-icon" />
+                )}
                 <span>{props.scopeLabel}</span>
                 <Icon name="chevron" className="picker-chevron" />
               </Picker>
@@ -709,7 +836,11 @@ export function Composer(props: ComposerProps) {
             </span>
           ) : (
             <span className="scope-chip composer-scope">
-              <Icon name={props.hasWorkspace ? 'folder' : 'chat'} />
+              {props.commanderScope ? (
+                <img className="composer-scope-icon composer-scope-logo" src={commanderLogo} alt="" />
+              ) : (
+                <Icon name={props.hasWorkspace ? 'folder' : 'chat'} />
+              )}
               {props.scopeLabel}
             </span>
           )}
@@ -792,7 +923,7 @@ export function Composer(props: ComposerProps) {
               <Icon name="chevron" className="picker-chevron" />
             </Picker>
           ) : null}
-          {props.running && hasDraft ? (
+          {props.running && !steerOnly && hasDraft ? (
             <button
               className="send-button is-queue"
               type="button"
@@ -806,7 +937,7 @@ export function Composer(props: ComposerProps) {
               </span>
             </button>
           ) : null}
-          {props.running && hasDraft ? (
+          {props.running && !steerOnly && hasDraft ? (
             <button
               className="send-button"
               type="submit"
@@ -819,7 +950,7 @@ export function Composer(props: ComposerProps) {
               </span>
             </button>
           ) : null}
-          {props.running ? (
+          {props.running && !steerOnly ? (
             <button className="send-button is-stop" type="button" title="停止" aria-label="停止" onClick={props.onStop}>
               <Icon name="stop" />
             </button>
@@ -845,7 +976,7 @@ export function Composer(props: ComposerProps) {
         />
       ) : null}
       <p className="composer-hint">
-        {props.running ? (
+        {props.running && !steerOnly ? (
           <>
             <kbd>Enter</kbd> 插入 · <kbd>{platformKeys('⌥ Enter')}</kbd> 做完再发 · <kbd>Shift + Enter</kbd> 换行 · 点方块停止
           </>

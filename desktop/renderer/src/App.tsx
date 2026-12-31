@@ -4,6 +4,10 @@ import type {
   AppUpdateCheck,
   ApprovalDecision,
   ApprovalMode,
+  CommanderAgentId,
+  CommanderModelOptions,
+  CommanderTaskView,
+  CommanderView,
   ContextPartKey,
   HostEvent,
   ImageAttachment,
@@ -16,18 +20,22 @@ import type {
 import { linkHttpUrl } from '../../../src/desktop/app-links.ts';
 import { hasAppUpdate } from '../../../src/desktop/app-update-state.ts';
 import { classifyFile } from '../../../src/desktop/file-kinds.ts';
+import { DEFAULT_COMMANDER_SQUAD, squadMembers, squadOf } from '../../../src/desktop/commander-squad.ts';
 import { basenameOf, dirnameOf, localDisplayPath } from '../../../src/desktop/preview-paths.ts';
 import { parseModelRef, resolveEffort, type EffortLevel } from '../../../src/model-config.ts';
 import {
   answerApproval,
+  answerCommanderApproval,
   archiveSession,
   attachRun,
   bindWorkspace,
   cancelRun,
   clearSessionFinished,
   clearSessionInterrupted,
+  createCommanderSession,
   createSession,
   deleteSession,
+  fetchCommanderModels,
   fetchRunMemory,
   forkSession,
   getApprovalMode,
@@ -40,6 +48,7 @@ import {
   listWorkspaces,
   loadTimeline,
   loadBrowser,
+  mergeCommanderTask,
   pickWorkspace,
   pinSession,
   renameSession,
@@ -50,18 +59,25 @@ import {
   saveAppearance,
   setSessionModel,
   steerRun,
+  stopCommanderTask,
   streamChat,
   streamCompact,
   undoMemory,
+  updateCommanderModels,
+  updateCommanderSquad,
 } from './api.ts';
 import { BrowserDock, type DockBrowser } from './BrowserDock.tsx';
 import { ApprovalInbox, type RemoteApproval } from './ApprovalInbox.tsx';
+import { CommanderRail } from './CommanderRail.tsx';
+import { COMMANDER_RAIL_WIDTH, FALLBACK_COMMANDER_AGENTS } from './commander-rail.ts';
+import { agentLogos } from './agent-logos.ts';
 import { Composer, type QueuedMessage } from './Composer.tsx';
 import { ContentHeader } from './ContentHeader.tsx';
 import { ContextPanel, lastContextUsage, usePanelToggle, useScopeContext } from './ContextPanel.tsx';
 import { ContextViewer } from './ContextViewer.tsx';
 import { useGitBranch } from './git-branch.ts';
 import { sessionImageUrl } from './session-image-url.ts';
+import { conversationViewFor } from './session-view.ts';
 import { createSitePreviewUrl } from './files-api.ts';
 import { Conversation } from './Conversation.tsx';
 import { BrowserPage, type WebLocalPage, type WebRequest } from './BrowserPage.tsx';
@@ -79,13 +95,15 @@ import { useAvatarMood } from './use-avatar-mood.ts';
 import { XiaoheiAvatar } from './XiaoheiAvatar.tsx';
 import { useXiaoheiFlight } from './xiaohei-flight.tsx';
 import { DEFAULT_APPEARANCE, applyBrowserPageZoom, applyBrowserZoom, applyTheme, applyTypography, codeThemeFor, watchSystemTheme, withMatchingCodeTheme } from './appearance.ts';
-import type { RunEventMeta, RunFollow } from './run-events.ts';
+import { ownsRunSlot, type RunEventMeta, type RunFollow } from './run-events.ts';
 import { isUnusedSession, SessionSidebar, type PageVisit, type RunMark } from './SessionSidebar.tsx';
+import { hideSeenWorkDone, sessionWorkMarks } from './commander-work.ts';
 import type { SettingsGroupId } from './SettingsGroups.tsx';
 import {
   addMemoryItem,
   applyHostEvent,
   closeBrowserCard,
+  dropLocalUserItem,
   localUserItem,
   mergeLoaded,
   patchBrowserCard,
@@ -140,7 +158,9 @@ export function App() {
   /** 外观（三种字体、代码配色、预览页的显示方式），存在 Host 的 ui-prefs.json。还没读到时先用默认。 */
   const [appearance, setAppearance] = useState<AppearancePrefs>(DEFAULT_APPEARANCE);
   /** 右侧显示会话、设置页（模型、划词等），还是浏览器页（web）。 */
-  const [view, setView] = useState<'chat' | 'settings' | 'web' | 'preview' | 'schedule' | 'memory'>('chat');
+  const [view, setView] = useState<'chat' | 'settings' | 'web' | 'preview' | 'schedule' | 'memory' | 'commander'>('chat');
+  /** 指挥官的任务列表、worker 可用性和指挥官会话 id（SSE 实时更新）。 */
+  const [commanderView, setCommanderView] = useState<CommanderView | null>(null);
   /** 还没更新上、等着看的条数（自动更新没写成的、被撤回的）：侧栏「记忆」按钮上的数字。 */
   const [memoryPending, setMemoryPending] = useState(0);
   /** 浏览器页同理：第一次点开才建，之后标签一直留着。 */
@@ -176,6 +196,14 @@ export function App() {
   const [workspaceId, setWorkspaceId] = useState<string | null>(null);
   const [sessions, setSessions] = useState<SessionView[]>([]);
   const [sessionId, setSessionId] = useState<string | null>(null);
+  /** 指挥官草稿：空间下拉选了「指挥官」、还没发第一条消息（sessionId 仍为 null）。 */
+  const [draftCommander, setDraftCommander] = useState(false);
+  /** 指挥官草稿的队伍：每次新建都回到默认四人（1B）。 */
+  const [draftSquad, setDraftSquad] = useState<string[]>([...DEFAULT_COMMANDER_SQUAD]);
+  /** 指挥官草稿的派单模型：只存改过的角色，没改的全走默认 auto。 */
+  const [draftModels, setDraftModels] = useState<Partial<Record<CommanderAgentId, string>>>({});
+  /** 派单时四类角色各自可选的模型（打开指挥官会话 / 草稿时从 Host 取一次）。 */
+  const [dispatchModelOptions, setDispatchModelOptions] = useState<Partial<CommanderModelOptions>>({});
   /**
    * 按会话存的时间线：正在看的、正在跑的，外加最近看过的几个（切回秒开）。
    * 跑着的会话切走后事件照样画进去，切回来不用重新加载，等确认的卡片也还在。
@@ -183,6 +211,8 @@ export function App() {
   const [timelines, setTimelines] = useState<Record<string, TimelineItem[]>>({});
   /** 正在跑的会话，按会话 id。不同会话可以同时跑；同一个会话同一时间只有一个运行，Host 也这么限制。 */
   const [runs, setRuns] = useState<Record<string, LiveRun>>({});
+  /** 已经看过的指挥官任务完成勾：会话 id → 看过的那个完成时刻（毫秒）。不落盘，点开看过就收。 */
+  const [seenWorkDone, setSeenWorkDone] = useState<Record<string, number>>({});
   /** Host 的构建时刻和启动时刻，设置页显示出来：改完代码没重新构建 / 没重启时一眼能看出来。 */
   const [buildInfo, setBuildInfo] = useState<{ builtAt: string; startedAt: string } | null>(null);
   const [error, setError] = useState('');
@@ -217,6 +247,8 @@ export function App() {
   /** 打包好的应用为 true；开发时的预览（含浏览器预览）为 false。 */
   const [packaged, setPackaged] = useState(false);
   const loadVersion = useRef(0);
+  /** 已经处理过「任务完成要回传结果」的任务（taskId:status），免得重复拉会话列表。 */
+  const reportedTasksRef = useRef<Set<string>>(new Set());
   const viewedSessionRef = useRef<string | null>(null);
   viewedSessionRef.current = sessionId;
   /** 事件回调里判断现在停在哪个页：停在设置页时任务跑完，结果其实还没露过面。 */
@@ -331,15 +363,42 @@ export function App() {
     const shownSession = sessions.find((item) => item.id === showingSession);
     return shownSession?.workspaceId ? workspaces.find((item) => item.id === shownSession.workspaceId) : undefined;
   }, [showingSession, sessionId, workspace, sessions, workspaces]);
-  /** 当前仓库在界面上的名字：和别的仓库重名时带上父目录。 */
-  const scopeName = useMemo(
-    () => (workspace ? (workspaceLabels(workspaces).get(workspace.id) ?? workspace.name) : '自由对话'),
-    [workspace, workspaces],
-  );
   const session = useMemo(
     () => sessions.find((item) => item.id === sessionId),
     [sessionId, sessions],
   );
+  /** 当前指挥官会话的队伍（普通会话为 undefined）。 */
+  const currentSquad = session?.commander === true ? squadOf(session.commanderSquad) : undefined;
+  /** 右栏队伍条用的队伍：指挥官会话用会话自己的，草稿用草稿的。 */
+  const shownSquad = currentSquad ?? (draftCommander && !sessionId ? draftSquad : undefined);
+  /** 现在是不是在看指挥官（会话或草稿）：是的话需要拉一次派单模型的候选目录。 */
+  const showCommander = session?.commander === true || (draftCommander && !sessionId);
+  useEffect(() => {
+    if (!showCommander) return;
+    let alive = true;
+    fetchCommanderModels()
+      .then((options) => {
+        if (alive) setDispatchModelOptions(options);
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [showCommander]);
+  /** 当前指挥官会话的任务：按发起会话（originSessionId）过滤，多个子对话互不串。 */
+  const commanderTasks = useMemo(
+    () =>
+      session?.commander === true
+        ? (commanderView?.tasks ?? []).filter((task) => task.originSessionId === session.id)
+        : [],
+    [commanderView, session],
+  );
+  /** 当前仓库在界面上的名字：和别的仓库重名时带上父目录；指挥官草稿 / 指挥官会话显示「指挥官」。 */
+  const scopeName = useMemo(() => {
+    if (session?.commander === true) return '指挥官';
+    if (draftCommander && !sessionId) return '指挥官';
+    return workspace ? (workspaceLabels(workspaces).get(workspace.id) ?? workspace.name) : '自由对话';
+  }, [session, draftCommander, sessionId, workspace, workspaces]);
   /** 现在停在哪一页的键：对话页是 null；仓库代码页带仓库 id。 */
   const pageKey =
     view === 'web'
@@ -370,6 +429,43 @@ export function App() {
     () => sessions.filter((item) => Boolean(item.archivedAt)).sort(byUpdatedAt),
     [sessions],
   );
+  /**
+   * 输入框打 @ 弹出的 worker 列表：
+   * - 指挥官会话 / 指挥官草稿：列当前队伍的成员（多人时带序号，如「小黑 2」），只列入队的；
+   * - 其他会话：四类 worker（SSE 还没连上时先用四个固定的）。
+   */
+  const mentionAgents = useMemo(() => {
+    const activeSession = sessions.find((item) => item.id === sessionId);
+    const squad = activeSession?.commander
+      ? squadOf(activeSession.commanderSquad)
+      : draftCommander && !sessionId
+        ? draftSquad
+        : undefined;
+    if (squad) {
+      return squadMembers(squad).map((member) => {
+        const agent = commanderView?.agents.find((item) => item.id === member.kind);
+        return {
+          id: member.id,
+          name: member.name,
+          detail: agent?.available === false ? '不可用' : (agent?.detail ?? ''),
+          logo: agentLogos[member.kind],
+        };
+      });
+    }
+    return commanderView && commanderView.agents.length > 0
+      ? commanderView.agents.map((agent) => ({
+          id: agent.id,
+          name: agent.name,
+          detail: agent.available ? agent.detail : '不可用',
+          logo: agentLogos[agent.id],
+        }))
+      : FALLBACK_COMMANDER_AGENTS.map((agent) => ({
+          id: agent.id,
+          name: agent.name,
+          detail: agent.detail,
+          logo: agentLogos[agent.id],
+        }));
+  }, [commanderView, sessions, sessionId, draftCommander, draftSquad]);
   const isEmpty = useMemo(() => visibleTimeline(items).length === 0, [items]);
   const avatar = useAvatarMood({ sessionKey: sessionId, running: Boolean(viewedRun), items });
   /** 首页发出第一句话时，中间的小黑飞到右侧栏顶上。 */
@@ -382,8 +478,19 @@ export function App() {
    * 新会话（还没建会话）不给右栏，所以拿 sessionId 当开关；收起时也不用去拉数据。
    */
   const panel = usePanelToggle(Boolean(sessionId));
-  const scopeContext = useScopeContext(workspace?.id ?? null, ready && panel.open, sessionId);
+  /**
+   * 指挥官页的右栏（小队 + 任务）单独记开关：和普通会话的上下文栏互不影响，
+   * 收起一侧不会连带把另一侧也收掉。窄窗口下同样默认收起、打开是浮层。
+   */
+  const squadPanel = usePanelToggle(showCommander);
+  const scopeContext = useScopeContext(workspace?.id ?? null, ready && (panel.open || view === 'commander'), sessionId);
   const contextUsage = useMemo(() => lastContextUsage(items), [items]);
+  /** 正在跑或并发运行的会话已满时，右栏的压缩按钮灰掉并说明原因。 */
+  const compactBlocked = viewedRun
+    ? '这一轮结束后才能压缩'
+    : runCount >= MAX_PARALLEL_RUNS
+      ? `已有 ${runCount} 个会话在运行，等其中一个结束才能压缩`
+      : undefined;
   /** 详情抽屉要的三样：最后一次回复的实际用量、模型的窗口、固定部分的估算。少一样就不开抽屉。 */
   const knownContext = useMemo(() => {
     const tokens = contextUsage && contextUsage !== 'compacted' ? contextUsage.tokens : null;
@@ -394,6 +501,10 @@ export function App() {
   const gitBranch = useGitBranch(workspace?.id ?? null, Boolean(viewedRun));
   // 换会话就收起上下文详情：抽屉里看的是上一个会话的提示词和消息原文。
   useEffect(() => setContextPart(null), [sessionId]);
+  // 选中了某个会话（点侧栏 / 系统通知 / 发完第一条消息）：指挥官草稿就不用继续占着了。
+  useEffect(() => {
+    if (sessionId) setDraftCommander(false);
+  }, [sessionId]);
   /**
    * 加 ⌘B 收放侧边栏，加 ⌘⌥B 收放右侧栏（和 VS Code 的主 / 辅助侧重栏一个手感）。
    * 按住 ⌥ 时 event.key 变成特殊字符（⌥B 是 ∫），认键只能看 code；Ctrl 也给 Windows 用。
@@ -402,12 +513,17 @@ export function App() {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.code !== 'KeyB' || event.shiftKey || !(event.metaKey || event.ctrlKey)) return;
       event.preventDefault();
-      if (event.altKey) panel.toggle();
-      else toggleSidebar();
+      if (event.altKey) {
+        // 草稿也算指挥官页：右栏同样归 squadPanel 管。
+        if (showCommander) squadPanel.toggle();
+        else panel.toggle();
+      } else {
+        toggleSidebar();
+      }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [panel.toggle]);
+  }, [panel.toggle, squadPanel.toggle, showCommander]);
   /** 侧栏上每个在跑的会话：在干活，还是在等你确认。 */
   const runMarks = useMemo(() => {
     const marks: Record<string, RunMark> = {};
@@ -421,13 +537,17 @@ export function App() {
     }
     return marks;
   }, [runs, timelines, sessions]);
+  /** 会话派出去的指挥官任务状态：有 agent 在干活、等你确认，还是都收工了（侧栏行尾的绿点 / 完成勾）。 */
+  const rawWorkMarks = useMemo(() => sessionWorkMarks(commanderView?.tasks ?? []), [commanderView]);
+  /** 看过的完成勾收掉，跟会话自己的「做完没看」一样点开就清。 */
+  const workMarks = useMemo(() => hideSeenWorkDone(rawWorkMarks, seenWorkDone), [rawWorkMarks, seenWorkDone]);
   /**
    * 该在浮层里冒出来的确认：别的会话在等你，正在看的那个不算——那份确认就在对话里。
    * 切到设置页时聊天区是隐藏的，所以当前会话也要浮出来。
    */
   const remoteApprovals = useMemo(() => {
     const list: RemoteApproval[] = [];
-    const chatVisible = view === 'chat';
+    const chatVisible = view === 'chat' || view === 'commander';
     for (const [id, items] of Object.entries(timelines)) {
       if (id === sessionId && chatVisible) continue;
       const runId = runs[id]?.runId;
@@ -590,14 +710,13 @@ export function App() {
 
   // 定时任务在后台开新会话、跑完，手机上也会新建、续聊会话：窗口开着时每隔一会儿拉一次列表，
   // 侧栏和「定时」页的收件箱才会跟着变；窗口重新获得焦点（从别的应用切回来）时立刻拉一次，不用等下一个周期。
-  // 只在不在跑自己的任务时拉，免得和运行中途的本地状态抢着更新。
+  // 自己在跑的任务不重新盖列表，免得和运行中途的本地状态抢着更新；但别的会话在 Host 上跑、这边没在跟的照常接回来。
   useEffect(() => {
     if (!ready) return;
     const pull = () => {
-      if (Object.keys(runsRef.current).length > 0) return;
       void listSessions().then(
         (fetched) => {
-          applySessions(fetched);
+          if (Object.keys(runsRef.current).length === 0) applySessions(fetched);
           adoptActiveRuns(fetched);
         },
         () => undefined,
@@ -611,6 +730,73 @@ export function App() {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready]);
+
+  // 指挥官的任务状态：一条 SSE 一直连着（@ 菜单的 worker 和侧栏入口的徽标都用它）。
+  // 断线了 2 秒后重连，Host 会先发一份当前快照。
+  useEffect(() => {
+    if (!ready) return;
+    let source: EventSource | null = null;
+    let retry: number | undefined;
+    let closed = false;
+    const connect = () => {
+      if (closed) return;
+      source = new EventSource('/api/commander/events');
+      source.onmessage = (event) => {
+        try {
+          const view = JSON.parse(event.data) as CommanderView;
+          setCommanderView(view);
+          // 任务跑完会把结果带回发起派单的会话：拉一次会话列表，把那边续上的运行接回来（正看着那个会话就实时显示）。
+          const fresh = view.tasks.filter(
+            (task) =>
+              task.originSessionId &&
+              (task.status === 'done' || task.status === 'failed') &&
+              !reportedTasksRef.current.has(`${task.id}:${task.status}`),
+          );
+          if (fresh.length > 0) {
+            for (const task of fresh) reportedTasksRef.current.add(`${task.id}:${task.status}`);
+            const origins = [...new Set(fresh.map((task) => task.originSessionId!))];
+            void refreshReportedSessions(origins);
+          }
+        } catch {
+          // 坏帧忽略，等下一份快照。
+        }
+      };
+      source.onerror = () => {
+        source?.close();
+        if (!closed) retry = window.setTimeout(connect, 2000);
+      };
+    };
+    connect();
+    return () => {
+      closed = true;
+      if (retry) window.clearTimeout(retry);
+      source?.close();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready]);
+
+  /**
+   * 指挥官任务跑完、结果要回传到会话：拉一次会话列表，把那边续上的运行接回来。
+   * 没接上（运行还没来得及起来或已经跑完）的话，正在看的会话直接重新读一遍时间线。
+   */
+  async function refreshReportedSessions(sessionIds: string[]): Promise<void> {
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    try {
+      const fetched = await listSessions();
+      applySessions(fetched);
+      adoptActiveRuns(fetched);
+      const viewed = viewedSessionRef.current;
+      if (viewed && sessionIds.includes(viewed) && !runsRef.current[viewed]) {
+        const { items: loaded, updatedAt } = await loadTimeline(viewed);
+        if (viewedSessionRef.current === viewed && !runsRef.current[viewed]) {
+          setTimelines((current) => ({ ...current, [viewed]: loaded }));
+          if (updatedAt) timelineStampsRef.current[viewed] = updatedAt;
+        }
+      }
+    } catch {
+      // 拉不到就等下一次刷新。
+    }
+  }
 
   // 夜里整理完会多出更新记录：开着窗口时隔一阵问一次，切回窗口时（早上打开电脑）马上问一次，侧栏的数字跟着变。
   useEffect(() => {
@@ -626,10 +812,20 @@ export function App() {
   }, [ready]);
 
   useEffect(() => {
-    // 换回会话页（从设置页回来）也算看过了：当前会话的标识可以收了。
+    // 换回会话页（从设置页回来）也算看过了：当前会话的标识可以收了。指挥官页也是会话页。
     // acknowledgeFinished 只改一个 state（必要时发一趟请求），不进依赖：放进跑每次渲染都会重跑一遍。
-    if (view === 'chat' && sessionId) acknowledgeFinished(sessionId);
+    if ((view === 'chat' || view === 'commander') && sessionId) acknowledgeFinished(sessionId);
   }, [view, sessionId]);
+
+  /** 正在看的会话这一轮指挥官任务收工了吗：收工了就把完成勾收掉，停在设置页时不算看过。 */
+  const viewedWorkDoneAt = view === 'chat' || view === 'commander' ? rawWorkMarks[sessionId ?? '']?.done?.at : undefined;
+  useEffect(() => {
+    // 点开会话或者正看着它，当时那一轮收工的完成勾记成看过了；之后再收工一轮（时刻变了）会再亮。
+    if (!sessionId || viewedWorkDoneAt === undefined) return;
+    setSeenWorkDone((current) =>
+      current[sessionId] === viewedWorkDoneAt ? current : { ...current, [sessionId]: viewedWorkDoneAt },
+    );
+  }, [sessionId, viewedWorkDoneAt]);
 
   useEffect(() => {
     // 换了会话：正在看和最近看过的几个留着（切回秒开），其余没在跑的丢掉，下次打开重新加载。
@@ -901,6 +1097,79 @@ export function App() {
     setWorkspaceId(targetWorkspaceId);
     setSessionId(null);
     setView('chat');
+    setDraftCommander(false);
+  }
+
+  /**
+   * 空间下拉选了「指挥官」：进指挥官草稿（还没建会话）。
+   * 每次新建都回到默认四人队伍（1B），输入框上方展开队伍卡可以改。
+   */
+  function startCommanderDraft(): void {
+    setError('');
+    setWorkspaceId(null);
+    setSessionId(null);
+    setView('chat');
+    setDraftCommander(true);
+    setDraftSquad([...DEFAULT_COMMANDER_SQUAD]);
+    setDraftModels({});
+  }
+
+  /** 改当前指挥官会话的队伍：先更新界面，PATCH 失败再回滚并报错。 */
+  async function changeCommanderSquad(next: string[]): Promise<void> {
+    if (!sessionId) return;
+    const targetId = sessionId;
+    const previous = session?.commanderSquad;
+    setSessions((current) =>
+      current.map((item) => (item.id === targetId ? { ...item, commanderSquad: [...next] } : item)),
+    );
+    try {
+      const updated = await updateCommanderSquad(targetId, next);
+      setSessions((current) => current.map((item) => (item.id === targetId ? updated : item)));
+    } catch (caught) {
+      setSessions((current) =>
+        current.map((item) =>
+          item.id === targetId
+            ? { ...item, ...(previous ? { commanderSquad: previous } : { commanderSquad: undefined }) }
+            : item,
+        ),
+      );
+      showError(caught);
+    }
+  }
+
+  /** 改当前指挥官会话的派单模型：先更新界面，PATCH 失败再回滚并报错。 */
+  async function changeCommanderModels(next: Partial<Record<CommanderAgentId, string>>): Promise<void> {
+    if (!sessionId) return;
+    const targetId = sessionId;
+    const previous = session?.commanderModels;
+    const trimmed = Object.keys(next).length > 0 ? { ...next } : undefined;
+    setSessions((current) =>
+      current.map((item) => (item.id === targetId ? { ...item, commanderModels: trimmed } : item)),
+    );
+    try {
+      const updated = await updateCommanderModels(targetId, next);
+      setSessions((current) => current.map((item) => (item.id === targetId ? updated : item)));
+    } catch (caught) {
+      setSessions((current) =>
+        current.map((item) => (item.id === targetId ? { ...item, commanderModels: previous } : item)),
+      );
+      showError(caught);
+    }
+  }
+
+  /** 把某个指挥官任务的最新状态并回 commanderView：合回 / 停止 / 回答确认后立刻更新，不等 SSE 下一帧。 */
+  function patchCommanderTask(updated: CommanderTaskView): void {
+    setCommanderView((prev) =>
+      prev ? { ...prev, tasks: prev.tasks.map((task) => (task.id === updated.id ? updated : task)) } : prev,
+    );
+  }
+
+  /** 从预览页、浏览器页、划词引用回到当前会话时该回哪个对话页：指挥官会话回指挥官页，其余回普通对话。 */
+  function currentConversationView(): 'chat' | 'commander' {
+    const current = viewedSessionRef.current;
+    if (!current) return 'chat';
+    const found = sessionsRef.current.find((item) => item.id === current);
+    return conversationViewFor(found ?? { id: current });
   }
 
   /**
@@ -946,7 +1215,7 @@ export function App() {
 
   /** 输入框里换空间。旧版本留下的空会话已经绑了空间，换的话转成草稿，那个空会话不动。 */
   function selectScope(targetWorkspaceId: string | null) {
-    if (targetWorkspaceId === workspaceId) return;
+    if (targetWorkspaceId === workspaceId && !draftCommander) return;
     startDraft(targetWorkspaceId);
   }
 
@@ -969,12 +1238,18 @@ export function App() {
     setError('');
     try {
       // 输入框当下显示的模型跟这个会话一起存下来；这个值不合法（比如还没配置）就不带，用 Host 的默认模型。
-      const next = await createSession(targetWorkspaceId, parseModelRef(modelId) ? modelId : undefined);
+      const model = parseModelRef(modelId) ? modelId : undefined;
+      // 指挥官草稿发出第一条消息：建一个带队伍的指挥官会话，之后走普通会话的发送流程。
+      const asCommander = draftCommander && !sessionId;
+      const next = asCommander
+        ? await createCommanderSession(draftSquad, model, draftModels)
+        : await createSession(targetWorkspaceId, model);
       setSessions((current) => [next, ...current]);
       setTimelines((current) => ({ ...current, [next.id]: [] }));
-      setWorkspaceId(targetWorkspaceId);
+      setWorkspaceId(next.workspaceId);
       setSessionId(next.id);
-      setView('chat');
+      setView(conversationViewFor(next));
+      if (asCommander) setDraftCommander(false);
       return next;
     } catch (caught) {
       showError(caught);
@@ -988,7 +1263,7 @@ export function App() {
     if (!target) return;
     setWorkspaceId(target.workspaceId);
     setSessionId(target.id);
-    setView('chat');
+    setView(conversationViewFor(target));
     // 刚拉到的列表还没进 sessionsRef（要等下一次渲染），所以这里直接用 target 判断，不走 acknowledgeFinished。
     if (target.finishedAt) {
       setSessions((current) => current.map((item) => (item.id === id ? withoutMarks(item) : item)));
@@ -1002,7 +1277,7 @@ export function App() {
     setTimelines((current) => ({ ...current, [created.id]: [] }));
     setWorkspaceId(created.workspaceId);
     setSessionId(created.id);
-    setView('chat');
+    setView(conversationViewFor(created));
     await startRun(created.id, prompt);
   }
 
@@ -1012,7 +1287,7 @@ export function App() {
     if (!next) return;
     setWorkspaceId(next.workspaceId);
     setSessionId(next.id);
-    setView('chat');
+    setView(conversationViewFor(next));
     acknowledgeFinished(next.id);
   }
 
@@ -1042,7 +1317,7 @@ export function App() {
       delete timelineStampsRef.current[sourceId];
       setWorkspaceId(created.workspaceId);
       setSessionId(created.id);
-      setView('chat');
+      setView(conversationViewFor(created));
     } catch (caught) {
       showError(caught);
     }
@@ -1053,7 +1328,7 @@ export function App() {
    * 人正看着这个会话的话结果就在屏幕上，直接清掉；停在设置页时也算没看到。
    */
   function finishRun(id: string, kind: 'done' | 'failed') {
-    const seeing = viewRef.current === 'chat' && viewedSessionRef.current === id;
+    const seeing = (viewRef.current === 'chat' || viewRef.current === 'commander') && viewedSessionRef.current === id;
     setSessions((current) =>
       current.map((item) => {
         if (item.id !== id) return item;
@@ -1226,11 +1501,18 @@ export function App() {
     // 发出去就算这个会话有了新动静：立刻挪到侧栏最上面，不等这一轮跑完、也不等重新拉列表。
     bumpSession(runSessionId);
     // 先把提问画出来，Host 确认后换成正式条目。压缩没有提问，做完时 Host 发一条压缩提示。
-    if (!compact) updateTimeline(runSessionId, (current) => [...current, localUserItem(message, images)]);
+    const localItem = compact ? undefined : localUserItem(message, images);
+    if (localItem) updateTimeline(runSessionId, (current) => [...current, localItem]);
 
-    await followRun(runSessionId, compact, (onEvent) =>
-      compact ? streamCompact(runSessionId, onEvent) : streamChat(runSessionId, message, onEvent, undefined, images),
+    const started = await followRun(
+      runSessionId,
+      compact,
+      (onEvent) =>
+        compact ? streamCompact(runSessionId, onEvent) : streamChat(runSessionId, message, onEvent, undefined, images),
+      { localUserId: localItem?.id },
     );
+    // 这一问没在 Host 开起来（比如 409 已有任务在跑）：把 Host 上还在跑的那一轮接回来，别停在「假空闲」。
+    if (!started) await adoptActiveRunFor(runSessionId);
     return true;
   }
 
@@ -1242,6 +1524,20 @@ export function App() {
       if (session.activeRun && !runsRef.current[session.id]) {
         void adoptRun(session.id, session.activeRun.runId, session.activeRun.startedAt);
       }
+    }
+  }
+
+  /** 自己这一问没开起来时，拉一次会话列表，把 Host 上还在跑、这边没在跟的那一轮接回来。 */
+  async function adoptActiveRunFor(id: string): Promise<void> {
+    try {
+      const fetched = await listSessions();
+      applySessions(fetched);
+      const target = fetched.find((item) => item.id === id);
+      if (target?.activeRun && !runsRef.current[id]) {
+        await adoptRun(id, target.activeRun.runId, target.activeRun.startedAt);
+      }
+    } catch {
+      // 拉列表也失败时保留原来的报错；20 秒定时和窗口聚焦还会再试。
     }
   }
 
@@ -1264,38 +1560,53 @@ export function App() {
       showError(caught);
       return;
     }
-    await followRun(id, false, (onEvent) => attachRun(runId, onEvent));
+    await followRun(id, false, (onEvent) => attachRun(runId, onEvent), { runId });
   }
 
   /**
    * 跟一个运行到它结束：自己发的和接管来的走同一套收尾。follow 负责打开事件流并把事件送进来。
+   * 返回 Host 是否已经开始这一轮（收到过 run.started）；没开起来时把本地先画的提问气泡撤掉。
    */
   async function followRun(
     runSessionId: string,
     compact: boolean,
     follow: (onEvent: (event: HostEvent, meta: RunEventMeta) => void) => Promise<RunFollow>,
-  ): Promise<void> {
+    options: { localUserId?: string; runId?: string } = {},
+  ): Promise<boolean> {
+    let started = false;
     let completed = false;
-    let runId = '';
+    // 这份 follow 在 runs 表里占的那一格对应的 runId：startRun 未开跑时是 null，adoptRun 一开始就是 Host 的 runId。
+    let slotRunId: string | null = options.runId ?? null;
     try {
       const onEvent = (event: HostEvent, meta: RunEventMeta) => {
-        if (event.type === 'run.started') runId = event.runId;
+        if (event.type === 'run.started') {
+          started = true;
+          slotRunId = event.runId;
+        }
         if (event.type === 'run.completed') completed = true;
         handleEvent(runSessionId, event, meta.backlog);
       };
       // 事件流接不回去、没看到结局：界面上这一轮可能只显示了一半，以 Host 落盘的会话为准重新读一遍。
       if ((await follow(onEvent)) === 'lost') await reloadTimeline(runSessionId);
       // 记忆在这一轮收尾后才在后台整理，不挡下一问：单独去取，到了接在时间线上。
-      if (completed && !compact && runId) void showMemory(runSessionId, runId);
+      if (completed && !compact && slotRunId) void showMemory(runSessionId, slotRunId);
       const fetched = await listSessions();
       applySessions(fetched);
       // 这一轮的事件已经把时间线画全了，按最新的 updatedAt 记下缓存戳，切回来不用再拉一遍。
       const stamp = fetched.find((item) => item.id === runSessionId)?.updatedAt;
       if (stamp) timelineStampsRef.current[runSessionId] = stamp;
+      return started;
     } catch (caught) {
+      if (!started && options.localUserId) {
+        updateTimeline(runSessionId, (items) => dropLocalUserItem(items, options.localUserId!));
+      }
       setError(runError(runSessionId, errorText(caught)));
+      return started;
     } finally {
-      setRunsNow(without(runsRef.current, runSessionId));
+      // 只释放这次 follow 自己占的那一格：期间如果已经接回了 Host 上真正的运行，不能把它抹成「假空闲」。
+      if (ownsRunSlot(runsRef.current[runSessionId], slotRunId)) {
+        setRunsNow(without(runsRef.current, runSessionId));
+      }
       delete steerLogRef.current[runSessionId];
       outcomeRef.current[runSessionId] = completed ? 'completed' : 'stopped';
       // 正常做完就接着发排队的下一条，它会重新占上运行名额。要在下面丢时间线之前做。
@@ -1675,7 +1986,7 @@ export function App() {
         break;
       case 'run.failed':
         // 自动停下的（防打转、轮数上限）对话末尾已经有带「继续」的提示条，正看着这个会话就不再弹红色横幅。
-        if (!(event.resumable && viewRef.current === 'chat' && viewedSessionRef.current === id)) {
+        if (!(event.resumable && (viewRef.current === 'chat' || viewRef.current === 'commander') && viewedSessionRef.current === id)) {
           setError(runError(id, event.error));
         }
         avatar.settle(id, 'failed');
@@ -1777,7 +2088,7 @@ export function App() {
        * 对话页的侧栏开关在顶栏里（和右侧栏开关对称）；浏览器页和代码预览页也把开关放进了自己的顶栏。
        * 剩下的设置、定时、记忆页没有顶栏框，收起后在左上角 fixed 留一个按钮才找得回来。
        */}
-      {sidebarOpen || view === 'chat' || view === 'web' || view === 'preview' ? null : (
+      {sidebarOpen || view === 'chat' || view === 'commander' || view === 'web' || view === 'preview' ? null : (
         <SidebarToggle floated onToggle={() => changeSidebar(true)} />
       )}
       {sidebarOpen ? (
@@ -1788,6 +2099,7 @@ export function App() {
           selectedWorkspaceId={workspaceId}
           active={view === 'chat'}
           runMarks={runMarks}
+          workMarks={workMarks}
           onCreateSession={startDraft}
           onSelectSession={selectSession}
           onRenameSession={(id, title) => void renameSessionTitle(id, title)}
@@ -1815,6 +2127,8 @@ export function App() {
           onOpenMemory={() => setView('memory')}
           memoryActive={view === 'memory'}
           memoryPending={memoryPending}
+          onCreateCommanderSession={() => startCommanderDraft()}
+          draftCommander={draftCommander && !sessionId}
           recentPages={pageVisits}
           activePage={pageKey}
           onOpenPage={openPage}
@@ -1832,7 +2146,7 @@ export function App() {
           onZoom={(browserPageZoom) => updateAppearance({ browserPageZoom })}
           sidebarOpen={sidebarOpen}
           onToggleSidebar={toggleSidebar}
-          onClose={() => setView('chat')}
+          onClose={() => setView(currentConversationView())}
         />
       ) : null}
 
@@ -1848,7 +2162,7 @@ export function App() {
           onAppearance={updateAppearance}
           sidebarOpen={sidebarOpen}
           onToggleSidebar={toggleSidebar}
-          onClose={() => setView('chat')}
+          onClose={() => setView(currentConversationView())}
           onReveal={desktop ? (dir) => void revealInFinder(dir).catch(showError) : undefined}
         />
       ) : null}
@@ -1890,20 +2204,27 @@ export function App() {
         />
       ) : null}
 
-      {/* 切到设置页时只隐藏会话区，不卸载，输入框里没发出去的文字还在。 */}
-      <section className={`workspace-shell${panel.open ? '' : ' is-panel-closed'}`} hidden={view !== 'chat'}>
+      {/* 切到设置页时只隐藏会话区，不卸载，输入框里没发出去的文字还在。指挥官页共用这块对话区。 */}
+      <section
+        className={`workspace-shell${(showCommander ? squadPanel.open : panel.open) ? '' : ' is-panel-closed'}`}
+        hidden={view !== 'chat' && view !== 'commander'}
+      >
         <ContentHeader
-          title={session?.title ?? '新会话'}
-          scope={scopeName}
-          hasWorkspace={Boolean(workspace)}
+          title={session?.title ?? (draftCommander ? '指挥官' : '新会话')}
+          scope={
+            showCommander
+              ? `指挥官 · 队伍 ${squadMembers(shownSquad ?? DEFAULT_COMMANDER_SQUAD).length} 人`
+              : scopeName
+          }
+          hasWorkspace={showCommander ? false : Boolean(workspace)}
           running={Boolean(viewedRun)}
-          rounds={viewedRun ? turnRounds : 0}
-          startedAt={viewedRun?.startedAt ?? null}
+          rounds={showCommander ? 0 : viewedRun ? turnRounds : 0}
+          startedAt={showCommander ? null : (viewedRun?.startedAt ?? null)}
           sidebarOpen={sidebarOpen}
           onToggleSidebar={toggleSidebar}
-          panelAvailable={Boolean(sessionId)}
-          panelOpen={panel.open}
-          onTogglePanel={panel.toggle}
+          panelAvailable={showCommander || Boolean(sessionId)}
+          panelOpen={showCommander ? squadPanel.open : panel.open}
+          onTogglePanel={showCommander ? squadPanel.toggle : panel.toggle}
         />
 
         {/* 顶栏通到最右，下面一行是「对话 | 右侧栏」。 */}
@@ -1933,6 +2254,8 @@ export function App() {
                 canReveal={desktop}
                 running={Boolean(viewedRun)}
                 status={viewedRun?.status ?? ''}
+                human={view === 'commander'}
+                tasks={view === 'commander' ? commanderTasks : undefined}
                 onBrowserReopen={stableActions.onBrowserReopen}
                 onBrowserClose={stableActions.onBrowserClose}
                 browserZoom={appearance.browserZoom}
@@ -1943,7 +2266,7 @@ export function App() {
                       variant="hero"
                       mood={avatar.mood}
                       status={viewedRun?.status ?? ''}
-                      paused={view !== 'chat'}
+                      paused={view !== 'chat' && view !== 'commander'}
                       loopAll={avatar.pinned}
                       onShotEnd={avatar.endShot}
                       onLeave={flight.takeOff}
@@ -1964,6 +2287,7 @@ export function App() {
               enabled={ready}
               sessionKey={sessionId}
               running={Boolean(viewedRun)}
+              steerOnly={view === 'commander'}
               lockedReason={
                 !viewedRun && runCount >= MAX_PARALLEL_RUNS
                   ? `已有 ${runCount} 个会话在运行，等其中一个结束才能在这里提问`
@@ -1982,17 +2306,22 @@ export function App() {
               onSelectApprovalMode={(next) => void selectApprovalMode(next)}
               scopeLabel={scopeName}
               hasWorkspace={Boolean(workspace)}
+              commanderScope={Boolean(session?.commander) || (draftCommander && !sessionId)}
               branch={gitBranch}
               // 还没问过的会话才能换空间；问过之后 Agent 已经在那个目录里干活了。
               scopePicker={
-                ready && !viewedRun && isEmpty
-                  ? {
-                      workspaces,
-                      selectedId: workspace?.id ?? null,
-                      onSelect: selectScope,
-                      onAdd: () => void addScope(),
-                    }
-                  : undefined
+                view === 'commander'
+                  ? undefined
+                  : ready && !viewedRun && isEmpty
+                    ? {
+                        workspaces,
+                        selectedId: workspace?.id ?? null,
+                        commanderSelected: draftCommander && !sessionId,
+                        onSelect: selectScope,
+                        onSelectCommander: startCommanderDraft,
+                        onAdd: () => void addScope(),
+                      }
+                    : undefined
               }
               quote={quote}
               onQuoteTaken={() => setQuote(null)}
@@ -2007,46 +2336,82 @@ export function App() {
               onSendQueued={sendQueuedNow}
               onRemoveQueued={removeQueued}
               onStop={() => void stopRun()}
+              mentionAgents={mentionAgents}
+              placeholder={
+                view === 'commander' || (draftCommander && !sessionId)
+                  ? '跟指挥官说一句，比如「@Claude Code 修一下登录页」'
+                  : undefined
+              }
             />
           </main>
 
-          <ContextPanel
-            open={panel.open}
-            // 屏幕上始终只有一只小黑：还没开始对话时它在首页中间，开始以后才到右侧栏。
-            top={
-              isEmpty ? undefined : (
-                <XiaoheiAvatar
-                  ref={flight.landingRef}
-                  variant="panel"
-                  mood={avatar.mood}
-                  status={viewedRun?.status ?? ''}
-                  paused={view !== 'chat' || !panel.open}
-                  loopAll={avatar.pinned}
-                  onShotEnd={avatar.endShot}
-                  concealed={flight.concealLanding}
-                />
-              )
-            }
-            workspace={workspace}
-            context={scopeContext.context}
-            error={scopeContext.error}
-            usage={contextUsage}
-            onCompact={sessionId && ready ? () => void compactContext() : undefined}
-            compactBlocked={
-              viewedRun
-                ? '这一轮结束后才能压缩'
-                : runCount >= MAX_PARALLEL_RUNS
-                  ? `已有 ${runCount} 个会话在运行，等其中一个结束才能压缩`
-                  : undefined
-            }
-            onOpenPreview={(target) => openPreview(target, 'files')}
-            onOpenChanges={(target) => openPreview(target, 'changes')}
-            onOpenPart={(part) => setContextPart(part)}
-            onOpenSkill={openSkill}
-          />
+          {showCommander ? (
+            <CommanderRail
+              view={commanderView}
+              tasks={commanderTasks}
+              {...(shownSquad ? { squad: shownSquad } : {})}
+              onSquadChange={
+                session?.commander ? (next) => void changeCommanderSquad(next) : setDraftSquad
+              }
+              squadModels={session?.commander ? session.commanderModels : draftModels}
+              squadModelOptions={dispatchModelOptions}
+              onSquadModelsChange={
+                session?.commander ? (next) => void changeCommanderModels(next) : setDraftModels
+              }
+              squadDraft={draftCommander && !sessionId}
+              commanderRunning={Boolean(sessionId && runs[sessionId])}
+              onOpenSession={selectSession}
+              onMerge={async (taskId) => {
+                const merged = await mergeCommanderTask(taskId);
+                patchCommanderTask(merged);
+              }}
+              onStop={async (taskId) => {
+                const stopped = await stopCommanderTask(taskId);
+                patchCommanderTask(stopped);
+              }}
+              onDecideApproval={async (taskId, approvalId, decision) => {
+                const answered = await answerCommanderApproval(taskId, approvalId, decision);
+                patchCommanderTask(answered);
+              }}
+              usage={contextUsage}
+              contextWindow={scopeContext.context?.contextWindow ?? null}
+              breakdown={scopeContext.context?.breakdown ?? null}
+              onCompact={sessionId && ready ? () => void compactContext() : undefined}
+              compactBlocked={compactBlocked}
+            />
+          ) : (
+            <ContextPanel
+              open={panel.open}
+              // 屏幕上始终只有一只小黑：还没开始对话时它在首页中间，开始以后才到右侧栏。
+              top={
+                isEmpty ? undefined : (
+                  <XiaoheiAvatar
+                    ref={flight.landingRef}
+                    variant="panel"
+                    mood={avatar.mood}
+                    status={viewedRun?.status ?? ''}
+                    paused={view !== 'chat' || !panel.open}
+                    loopAll={avatar.pinned}
+                    onShotEnd={avatar.endShot}
+                    concealed={flight.concealLanding}
+                  />
+                )
+              }
+              workspace={workspace}
+              context={scopeContext.context}
+              error={scopeContext.error}
+              usage={contextUsage}
+              onCompact={sessionId && ready ? () => void compactContext() : undefined}
+              compactBlocked={compactBlocked}
+              onOpenPreview={(target) => openPreview(target, 'files')}
+              onOpenChanges={(target) => openPreview(target, 'changes')}
+              onOpenPart={(part) => setContextPart(part)}
+              onOpenSkill={openSkill}
+            />
+          )}
 
           {/* 上下文详情：盖在右栏和对话上，点右栏的分项打开。换会话时收起（看的是上一个会话的原文）。 */}
-          {sessionId && contextPart && knownContext ? (
+          {sessionId && contextPart && knownContext && view !== 'commander' ? (
             <ContextViewer
               sessionId={sessionId}
               part={contextPart}
@@ -2066,7 +2431,9 @@ export function App() {
 
       <ApprovalInbox
         items={remoteApprovals}
-        insetRight={panel.open ? 322 : undefined}
+        insetRight={
+          (showCommander ? squadPanel.open : panel.open) ? COMMANDER_RAIL_WIDTH + 4 : undefined
+        }
         onDecide={(item, decision, rule) => decideApproval(item.sessionId, item.approval.id, decision, rule)}
         onOpen={selectSession}
       />
@@ -2075,7 +2442,7 @@ export function App() {
       <InAppSelection
         onQuote={(text) => {
           // 引用要进会话输入框，停在设置页时先切回会话。
-          setView('chat');
+          setView(currentConversationView());
           setQuote({ text, nonce: performance.now() });
         }}
         onHandoff={(draft) => handoffToNewChat(draft)}

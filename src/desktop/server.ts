@@ -16,6 +16,10 @@ import { LOCAL_ACCESS, RemoteGate, type Access, type RemoteGateOptions } from '.
 import { routeRemoteAdmin } from './remote-routes.ts';
 import { runScheduledTask, type UnattendedPolicy } from './scheduled-run.ts';
 import { routeSchedules } from './schedule-routes.ts';
+import { COMMANDER_AGENTS, Commander, type CommanderRunOutcome, type CommanderToolkit } from './commander.ts';
+import { commanderModelOptions } from './commander-models.ts';
+import { DEFAULT_COMMANDER_SQUAD, normalizeCommanderModels, normalizeSquad, squadOf } from './commander-squad.ts';
+import { routeCommander } from './commander-routes.ts';
 import { ScheduleStore } from './schedule-store.ts';
 import { Scheduler, type SchedulerNotice } from './scheduler.ts';
 import type { ApprovalMode, ApprovalRequest } from '../agent-guard.ts';
@@ -79,6 +83,8 @@ import type {
   SessionView,
   SkillView,
   WorkspaceView,
+  CommanderTaskEvent,
+  CommanderTaskView,
 } from './protocol.ts';
 import { QUICK_LIMITS, quickAnswer } from '../quick.ts';
 import { toSkillCommand, withoutSkillBody } from '../skill-command.ts';
@@ -142,8 +148,10 @@ type PendingApproval = {
   resolve: (decision: ApprovalDecision) => void;
   /** 这条确认提供了「以后都允许」时，是要放行的那条命令；存规则前要拿它核对。没有就不能加白名单。 */
   ruleFor?: string;
-  /** 带红色风险提示（高风险命令、敏感路径、审查认为要问）。手机上放行这类确认要输确认码。 */
+  /** 带红色风险提示文案。只有 risky 且没有 grant 时，手机上放行才要输确认码。 */
   risky: boolean;
+  /** 「本会话不再询问」记住的键（有它就提供这个选项）。带了它的确认属于普通确认，risk 只是附带提醒，手机上放行不要码。 */
+  grant?: string;
   /** 确认卡片的标题，会话列表里「在等什么」用。 */
   title: string;
 };
@@ -210,6 +218,8 @@ type ServerState = {
   scheduler: Scheduler;
   /** 手机远程入口：监听、配对、设备、确认码。 */
   remote: RemoteGate;
+  /** 指挥官：任务模型、四个 worker 的执行器和任务事件流。 */
+  commander: Commander;
 };
 
 type MemoryTimelineItem = Extract<TimelineItem, { kind: 'memory' }>;
@@ -250,6 +260,27 @@ export async function startDesktopServer(options: DesktopServerOptions): Promise
   const notes = new NoteStore(memoryRoot);
   const self = new SelfStore(memoryRoot);
   const dreams = new DreamStore(memoryRoot);
+  // 指挥官：任务模型 + 执行器。host 里的回调在调用时才读 stateRef（那时 state 已经建好）。
+  const commander = new Commander({
+    dataDir: options.dataDir,
+    catalog,
+    host: {
+      runXiaohei: (args) => runCommanderXiaohei(stateRef!, args),
+      cancelRun: (runId) => stateRef?.runs.get(runId)?.abort.abort(),
+      answerApproval: async (runId, approvalId, decision, rule) => {
+        const state = stateRef!;
+        const pending = state.approvals.get(approvalId);
+        if (!pending || pending.runId !== runId) throw new HttpError(404, '这个确认已经失效');
+        if (decision === 'allow-always') await saveApprovalRule(state, pending, { rule });
+        pending.resolve(decision);
+      },
+      // 一批任务跑完后把结果合成一条发回发起派单的会话，让小黑汇总转告用户。
+      tasksFinished: (tasks) => deliverTaskResults(stateRef!, tasks),
+      // need_user 里程碑（卡住 / 等用户拍板）立刻叫醒发起会话的指挥官；info 级别不叫。
+      taskNeedsUser: (task, event) => deliverTaskMilestone(stateRef!, task, event),
+    },
+  });
+  await commander.init();
   const state: ServerState = {
     options,
     catalog,
@@ -284,6 +315,7 @@ export async function startDesktopServer(options: DesktopServerOptions): Promise
     schedules,
     scheduler,
     remote,
+    commander,
   };
   stateRef = state;
   const server = createServer((req, res) => {
@@ -293,6 +325,8 @@ export async function startDesktopServer(options: DesktopServerOptions): Promise
   // 上次退出时还在跑的任务：残留的运行标记转成会话上的中断提示，第一个 GET /api/sessions 就带得上。
   const interrupted = await state.catalog.settleInterrupted();
   if (interrupted.length > 0) console.log(`[sessions] 上次退出时有 ${interrupted.length} 个会话的任务没跑完`);
+  // 指挥官对话的固定会话：没有就建一个（侧栏不单独列，从顶部的「指挥官」入口进）。
+  await state.catalog.ensureCommanderSession();
   // 过期的日记在后台清掉：写日记时只顺手清自己那个目录，很久没碰的仓库靠这里。清不掉不影响启动。
   void state.memory.pruneDiaries().catch((error: unknown) => console.warn(`[memory] 清理过期日记失败：${errorText(error)}`));
   void state.notes.prune().catch((error: unknown) => console.warn(`[memory] 清理过期笔记失败：${errorText(error)}`));
@@ -330,6 +364,8 @@ export async function startDesktopServer(options: DesktopServerOptions): Promise
       state.dreamer.stop();
       // 先不再接手机的请求。
       await remote.close();
+      // 指挥官任务里的外部 CLI 和运行都要停掉。
+      await state.commander.close();
       // 还在等浏览器授权的登录进程不留着。
       state.mcp.close();
       for (const run of state.runs.values()) {
@@ -378,6 +414,15 @@ async function routeApi(
   const { catalog, options } = state;
   if (url.pathname === '/api/remote' || url.pathname.startsWith('/api/remote/')) {
     await routeRemoteAdmin(req, res, url, state.remote, access);
+    return;
+  }
+  if (req.method === 'GET' && url.pathname === '/api/commander/models') {
+    // 派单模型的可选项：三类角色各自能选什么（codex 读目录文件，带一分钟缓存）。
+    sendJson(res, 200, { models: await commanderModelOptions(process.env) });
+    return;
+  }
+  if (url.pathname === '/api/commander' || url.pathname.startsWith('/api/commander/')) {
+    await routeCommander(req, res, url, state.commander);
     return;
   }
   if (url.pathname === '/api/mcp' || url.pathname.startsWith('/api/mcp/')) {
@@ -473,7 +518,7 @@ async function routeApi(
       skills: state.skills.get(cwd) ?? null,
       tools: chatToolNames(Boolean(options.browser), true),
       mcp: await state.mcp.contextItems(cwd),
-      contextWindow: contextWindowFor(modelId),
+      contextWindow: contextWindowFor(modelId, { commander: session?.commander === true }),
       breakdown,
     };
     sendJson(res, 200, view);
@@ -522,6 +567,17 @@ async function routeApi(
     const body = await readJson(req);
     // 新会话建出来时就带上当时输入框里的模型，之后它跟着这个会话走。
     const modelId = body.model === undefined ? undefined : modelRefField(body.model);
+    // 指挥官的草稿发出第一条消息：建一个指挥官会话（带队伍），之后走普通会话的发送流程。
+    if (body.commander === true) {
+      const raw = body.commanderSquad === undefined ? [...DEFAULT_COMMANDER_SQUAD] : body.commanderSquad;
+      const squad = normalizeSquad(raw);
+      if (!squad) throw new HttpError(400, '队伍配置不对：三类各 0–4 人，全队 1–12 人');
+      const models = normalizeCommanderModels(body.commanderModels);
+      if (!models) throw new HttpError(400, '派单模型配置不对：按角色填模型名（如 deepseek-v4.1-flash[1M]）');
+      const session = await catalog.createCommanderSession(squad, models);
+      sendJson(res, 201, { session });
+      return;
+    }
     const session = await catalog.createSession(nullableStringField(body, 'workspaceId'), modelId);
     sendJson(res, 201, { session });
     return;
@@ -560,6 +616,30 @@ async function routeApi(
       if (typeof body.pinned !== 'boolean') throw new HttpError(400, 'pinned 必须是 true 或 false');
       // 置顶只是换位置，在跑的会话也能置顶。
       const session = await catalog.setSessionPinned(sessionMatch[1], body.pinned);
+      if (!session) throw new HttpError(404, '会话不存在');
+      sendJson(res, 200, { session });
+      return;
+    }
+    if ('commanderSquad' in body) {
+      // 改指挥官会话的队伍：只影响之后新派的单，正在跑的任务不受影响。
+      const squad = normalizeSquad(body.commanderSquad);
+      if (!squad) throw new HttpError(400, '队伍配置不对：三类各 0–4 人，全队 1–12 人');
+      const target = await catalog.getSession(sessionMatch[1]);
+      if (!target) throw new HttpError(404, '会话不存在');
+      if (target.commander !== true) throw new HttpError(400, '只有指挥官会话能改队伍');
+      const session = await catalog.setCommanderSquad(sessionMatch[1], squad);
+      if (!session) throw new HttpError(404, '会话不存在');
+      sendJson(res, 200, { session });
+      return;
+    }
+    if ('commanderModels' in body) {
+      // 改指挥官会话的派单模型：只影响之后新派的单；传空对象就是全走默认 auto。
+      const models = normalizeCommanderModels(body.commanderModels);
+      if (!models) throw new HttpError(400, '派单模型配置不对：按角色填模型名（如 deepseek-v4.1-flash[1M]）');
+      const target = await catalog.getSession(sessionMatch[1]);
+      if (!target) throw new HttpError(404, '会话不存在');
+      if (target.commander !== true) throw new HttpError(400, '只有指挥官会话能改派单模型');
+      const session = await catalog.setCommanderModels(sessionMatch[1], models);
       if (!session) throw new HttpError(404, '会话不存在');
       sendJson(res, 200, { session });
       return;
@@ -711,7 +791,7 @@ async function routeApi(
 
   const chatMatch = url.pathname.match(/^\/api\/sessions\/([A-Za-z0-9_-]+)\/chat$/);
   if (chatMatch && req.method === 'POST') {
-    await streamChat(req, res, chatMatch[1], state, access);
+    await streamChat(req, res, chatMatch[1], state);
     return;
   }
 
@@ -818,7 +898,6 @@ async function streamChat(
   res: ServerResponse,
   sessionId: string,
   state: ServerState,
-  access: Access = LOCAL_ACCESS,
 ): Promise<void> {
   const target = await resolveTurnTarget(state, sessionId);
   const body = await readJson(req, CHAT_BODY_LIMIT);
@@ -840,7 +919,6 @@ async function streamChat(
     images,
     compact,
     attach: (stream) => pipeStream(res, stream, 0),
-    ...(access.kind === 'remote' ? { remote: true } : {}),
   });
 }
 
@@ -863,6 +941,281 @@ function scheduledRunHost(state: ServerState) {
   };
 }
 
+/**
+ * 派单工具（派单、查任务、停任务）：每个会话都带。仓库列表在开跑时现取，模型能看到刚加的仓库。
+ * 指挥官会话用角色说明；普通会话用 @ 派单说明，不写 workspace 时默认派到当前会话的仓库。
+ * 指挥官会话还带队伍（squad）：派单可以指定队伍里的成员，不指定就自动派给该类最空闲的成员。
+ * batchId 是这一轮的运行 id：同一轮里派出的任务共用它，结果按批合并回传。
+ */
+async function buildCommanderToolkit(
+  state: ServerState,
+  options: {
+    sessionId: string;
+    isCommander: boolean;
+    defaultWorkspaceId: string | null;
+    currentWorkspace?: string;
+    squad?: string[];
+    batchId: string;
+  },
+): Promise<CommanderToolkit> {
+  const workspaces = await state.catalog.listWorkspaces();
+  return {
+    workspaces: workspaces.map((workspace) => ({ id: workspace.id, name: workspace.name, path: workspace.path })),
+    sessionId: options.sessionId,
+    isCommander: options.isCommander,
+    ...(options.currentWorkspace ? { currentWorkspace: options.currentWorkspace } : {}),
+    ...(options.squad ? { squad: options.squad } : {}),
+    dispatch: async (input) => {
+      let workspaceId: string | null = null;
+      const wanted = input.workspace?.trim();
+      if (wanted) {
+        const all = await state.catalog.listWorkspaces();
+        const found =
+          all.find((workspace) => workspace.id === wanted || workspace.name === wanted || workspace.path === wanted) ??
+          all.find((workspace) => workspace.name.toLowerCase() === wanted.toLowerCase() || workspace.path.endsWith(`/${wanted}`));
+        if (!found) throw new Error(`没有找到仓库「${wanted}」，可用：${all.map((workspace) => workspace.name).join('、') || '无'}`);
+        workspaceId = found.id;
+      } else if (!options.isCommander && options.defaultWorkspaceId) {
+        // 普通会话里 @ 某个 worker：没写仓库就派到当前会话的仓库。
+        workspaceId = options.defaultWorkspaceId;
+      }
+      return state.commander.create({
+        goal: input.goal,
+        agent: input.agent,
+        ...(input.memberId ? { memberId: input.memberId } : {}),
+        workspaceId,
+        // 派出的任务跑完后把结果回传到当前会话（指挥官会话或普通会话）。
+        originSessionId: options.sessionId,
+        batchId: options.batchId,
+        ...(input.title ? { title: input.title } : {}),
+        ...(input.permission ? { permission: input.permission } : {}),
+        ...(input.worktree ? { worktree: true } : {}),
+      });
+    },
+    followup: async (input) =>
+      state.commander.followup({
+        taskId: input.taskId,
+        message: input.message,
+        // 续聊出来的新任务跑完后同样把结果发回当前会话。
+        originSessionId: options.sessionId,
+        batchId: options.batchId,
+        ...(input.title ? { title: input.title } : {}),
+      }),
+    list: async () => {
+      // 只列当前会话自己派出去的任务：多个指挥官子对话互不串。
+      const all = await state.commander.list();
+      return all.filter((task) => task.originSessionId === options.sessionId);
+    },
+    stop: async (taskId) => state.commander.stop(taskId),
+  };
+}
+
+/** 指挥官派给小黑的单：会话已经建好，这里把它当一轮普通提问跑完，事件转给指挥官。 */
+async function runCommanderXiaohei(
+  state: ServerState,
+  args: {
+    sessionId: string;
+    workspace: WorkspaceView | undefined;
+    goal: string;
+    permission: 'readonly' | 'auto' | 'full';
+    onEvent: (event: HostEvent) => void;
+  },
+): Promise<CommanderRunOutcome> {
+  const session = await state.catalog.getSession(args.sessionId);
+  if (!session) return { status: 'failed', error: '会话不存在' };
+  // 只读档用只读工具集 + 手动模式；自动档走全局的审查；全自动档不拦。
+  // 派单任务没有任务卡可以点确认，要问的操作由 runTurn 的 autoApprove 直接放行。
+  const mode: ApprovalMode = args.permission === 'full' ? 'full' : args.permission === 'readonly' ? 'manual' : 'auto';
+  const outcome = await runTurn(
+    state,
+    { session, workspace: args.workspace },
+    {
+      question: args.goal,
+      images: [],
+      compact: false,
+      approvalMode: mode,
+      autoApprove: true,
+      ...(args.permission === 'readonly' ? { readOnly: true } : {}),
+      attach: (stream) => {
+        stream.subscribe(0, {
+          event: (entry) => args.onEvent(entry.event),
+          end: () => undefined,
+        });
+      },
+    },
+  );
+  return {
+    status: outcome.status,
+    ...(outcome.reply !== undefined ? { reply: outcome.reply } : {}),
+    ...(outcome.error !== undefined ? { error: outcome.error } : {}),
+  };
+}
+
+/** 同一个会话的任务通知（整批结果 / need_user 提醒）按顺序送：连着来两个时不会抢着起两轮。 */
+const taskReportChains = new Map<string, Promise<void>>();
+
+function enqueueOriginNotice(origin: string, label: string, run: () => Promise<void>): void {
+  const previous = taskReportChains.get(origin) ?? Promise.resolve();
+  const next = previous
+    .then(run)
+    .catch((error: unknown) => console.warn(`[commander] ${label}没发回会话 ${origin}：${errorText(error)}`))
+    .finally(() => {
+      if (taskReportChains.get(origin) === next) taskReportChains.delete(origin);
+    });
+  taskReportChains.set(origin, next);
+}
+
+/** 一批任务跑完了：把结果合成一条发回发起派单的会话，让小黑把结果转告用户。 */
+function deliverTaskResults(state: ServerState, tasks: CommanderTaskView[]): void {
+  const origin = tasks[0]?.originSessionId;
+  if (!origin) return;
+  enqueueOriginNotice(origin, '任务结果', () => reportSessionNotice(state, origin, taskReportText(tasks)));
+}
+
+/** 任务出现 need_user 里程碑（卡住 / 等用户拍板）：立刻告诉发起派单的会话，不等整批结束。 */
+function deliverTaskMilestone(state: ServerState, task: CommanderTaskView, event: CommanderTaskEvent): void {
+  const origin = task.originSessionId;
+  if (!origin) return;
+  enqueueOriginNotice(origin, '里程碑提醒', () => reportSessionNotice(state, origin, needUserNoticeText(task, event)));
+}
+
+/** 回传文案里的 worker 名：派到多成员队伍里的 2 号以后带序号（小黑 2），1 号或没设成员就用原名。 */
+function taskWorkerName(task: CommanderTaskView): string {
+  const base = COMMANDER_AGENTS.find((agent) => agent.id === task.agent)?.name ?? task.agent;
+  if (!task.memberId) return base;
+  const index = Number(task.memberId.split('-')[1]);
+  return Number.isFinite(index) && index > 1 ? `${base} ${index}` : base;
+}
+
+/** 交付单（RECEIPT.json）里的结构字段；worker 没写时用 git 改动兜底。 */
+function taskReceiptDetailLines(task: CommanderTaskView, limits: { files: number; text: number }): string[] {
+  const receipt = task.receipt;
+  const lines: string[] = [];
+  const files = receipt && receipt.changedFiles.length > 0
+    ? receipt.changedFiles
+    : (task.changes ?? []).map((change) => `${change.file} +${change.added} -${change.removed}`);
+  if (files.length > 0) lines.push(`改动文件：${clip(files.join('、'), limits.files)}`);
+  if (receipt?.assumptions.length) lines.push(`假设：${clip(receipt.assumptions.join('；'), limits.text)}`);
+  if (receipt?.blocked.length) lines.push(`阻塞：${clip(receipt.blocked.join('；'), limits.text)}`);
+  if (receipt?.artifacts.length) lines.push(`产物：${clip(receipt.artifacts.join('、'), limits.text)}`);
+  if (task.worktree) {
+    const branch = task.worktreeBranch ? `分支 ${task.worktreeBranch}` : '独立工作目录';
+    const merge = task.merge;
+    const state =
+      merge?.status === 'merged'
+        ? merge.summary || '已合回'
+        : merge?.status === 'conflict'
+          ? `冲突（${(merge.conflicts ?? []).join('、') || '见任务卡'}），交回指挥官处理`
+          : merge?.conflicts?.length
+            ? `待合回（冲突文件：${merge.conflicts.join('、')}）`
+            : '待合回';
+    lines.push(`worktree：${branch}，${clip(state, limits.text)}`);
+  }
+  return lines;
+}
+
+/** 没有交付单时用结果兜底的摘录长度：只给一小段，不把整段结果永久塞进指挥官上下文。 */
+const RESULT_EXCERPT_CHARS = 600;
+
+export function taskReportText(tasks: CommanderTaskView[]): string {
+  const workerOf = (task: CommanderTaskView) => taskWorkerName(task);
+  if (tasks.length === 1) {
+    const task = tasks[0]!;
+    const worker = workerOf(task);
+    const lines: string[] = [];
+    if (task.status === 'done') {
+      lines.push(`[任务完成] 你派给 ${worker} 的任务「${task.title}」（${task.id}）已经完成。`);
+      if (task.receipt?.summary) lines.push(`摘要：${task.receipt.summary}`);
+      lines.push(...taskReceiptDetailLines(task, { files: 600, text: 500 }));
+      // 只回传交付单摘要；worker 没写交付单时才用结果兜底，也只截一小段而不是整段贴进去。
+      if (!task.receipt?.summary) {
+        lines.push(`结果：\n${clip(task.result?.trim() ?? '', RESULT_EXCERPT_CHARS) || '（没有文字结果）'}`);
+      }
+    } else {
+      lines.push(`[任务失败] 你派给 ${worker} 的任务「${task.title}」（${task.id}）失败了。`);
+      lines.push(`原因：${task.error?.trim() || '未知原因'}`);
+      if (task.receipt?.summary) lines.push(`摘要：${task.receipt.summary}`);
+      lines.push(...taskReceiptDetailLines(task, { files: 600, text: 500 }));
+    }
+    lines.push('这是系统自动发出的任务结果通知，不是用户的新指令：用一两句话把结果转告用户就行，不要据此派新任务。');
+    return lines.join('\n');
+  }
+  // 并行派出的多个任务：合成一条通知，让小黑一次汇总，而不是每条结果都起一轮。
+  const lines: string[] = [`[并行任务] 你这一轮派出的 ${tasks.length} 个任务都结束了：`];
+  for (const task of tasks) {
+    const head = `${workerOf(task)}「${task.title}」（${task.id}）`;
+    if (task.status === 'done') {
+      const summary = task.receipt?.summary || clip(task.result?.trim() ?? '', RESULT_EXCERPT_CHARS) || '（没有文字结果）';
+      lines.push(`- ${head}完成：${summary}`);
+    } else if (task.status === 'failed') {
+      lines.push(`- ${head}失败：${clip(task.error?.trim() || '未知原因', 600)}`);
+    } else {
+      lines.push(`- ${head}已停止`);
+      continue;
+    }
+    const details = taskReceiptDetailLines(task, { files: 300, text: 300 });
+    if (details.length > 0) lines.push(`  ${details.join(' | ')}`);
+  }
+  lines.push('这是系统自动发出的任务结果通知，不是用户的新指令：用一两句话把结果汇总转告用户就行，不要据此派新任务。');
+  return lines.join('\n');
+}
+
+/** need_user 里程碑的会话提醒：卡在哪、需要用户做什么。 */
+export function needUserNoticeText(task: CommanderTaskView, event: CommanderTaskEvent): string {
+  const worker = taskWorkerName(task);
+  const lines: string[] = [
+    `[任务需要你] 你派给 ${worker} 的任务「${task.title}」（${task.id}）卡住了，需要用户拍板：${event.text}`,
+  ];
+  if (task.approval) {
+    const detail = task.approval.detail.trim();
+    lines.push(`等你确认：${task.approval.title}${detail ? `（${clip(detail, 300)}）` : ''}`);
+    if (task.approval.risk) lines.push(`风险：${clip(task.approval.risk, 300)}`);
+    lines.push('用户可以在右栏任务卡上直接允许或拒绝。');
+  }
+  if (task.merge?.status === 'conflict' && task.merge.conflicts?.length) {
+    lines.push(`冲突文件：${clip(task.merge.conflicts.join('、'), 300)}（主仓库保持干净，等用户处理）`);
+  }
+  if (task.receipt?.blocked.length) lines.push(`阻塞：${clip(task.receipt.blocked.join('；'), 300)}`);
+  lines.push('这是系统自动发出的任务里程碑提醒，不是用户的新指令：用一两句话告诉用户卡在哪、需要他做什么，不要据此派新任务。');
+  return lines.join('\n');
+}
+
+/** 把一条系统通知送进会话：正在跑就 steer 插一句话进去，没在跑就续一轮。 */
+async function reportSessionNotice(state: ServerState, origin: string, text: string): Promise<void> {
+  const session = await state.catalog.getSession(origin);
+  if (!session) return;
+  const workspace = session.workspaceId ? await state.catalog.getWorkspace(session.workspaceId) : undefined;
+  if (session.workspaceId && !workspace) return;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const active = runForSession(state, origin);
+    if (active) {
+      const live = active.session;
+      if (live && !active.ended) {
+        try {
+          await live.steer(text);
+          return;
+        } catch {
+          // 刚好在收尾的一瞬间可能插不进去，稍后再试。
+        }
+      }
+      await sleep(800);
+      continue;
+    }
+    try {
+      await runTurn(state, { session, workspace }, { question: text, images: [], compact: false });
+      return;
+    } catch (error) {
+      // 同时进来的另一个通知刚起了这一轮：稍后再看，改成插话。
+      if (error instanceof HttpError && error.status === 409) {
+        await sleep(300);
+        continue;
+      }
+      throw error;
+    }
+  }
+  console.warn(`[commander] 通知没发回会话 ${origin}：试了几次都没送进去`);
+}
+
 type TurnInput = {
   question: string;
   images: ImageContent[];
@@ -877,8 +1230,12 @@ type TurnInput = {
   unattended?: UnattendedPolicy;
   /** 外部要中止这一轮（定时运行超时、应用退出）：和用户点「停止」一样处理。 */
   signal?: AbortSignal;
-  /** 从手机发起的：确认模式最高到「自动」，不继承桌面上选的「全自动」。 */
-  remote?: boolean;
+  /** 指挥官任务带的权限档：覆盖全局确认模式（任务之间各按各的档）。 */
+  approvalMode?: ApprovalMode;
+  /** 指挥官派单的小黑任务：没有任务卡可以点确认，需要确认的操作直接放行，不卡在等人。 */
+  autoApprove?: boolean;
+  /** 只读任务：不给写文件和跑命令的工具。 */
+  readOnly?: boolean;
 };
 
 /** 一轮是怎么收尾的。提问那边只关心流；定时运行靠它记结果、判断「无发现」。 */
@@ -947,6 +1304,8 @@ async function runTurn(state: ServerState, target: TurnTarget, input: TurnInput)
   if (!input.unattended) state.grants.set(sessionId, grants);
   const approve = (request: ApprovalRequest): Promise<ApprovalDecision> => {
     if (input.unattended) return input.unattended.deny(request);
+    // 指挥官派单的小黑任务在后台跑，界面上没有地方点确认：直接放行，不让它挂在那里。
+    if (input.autoApprove) return Promise.resolve('allow');
     return requestApproval(
       state,
       runId,
@@ -985,6 +1344,16 @@ async function runTurn(state: ServerState, target: TurnTarget, input: TurnInput)
           ),
         };
     const previousReply = lastAssistantReply(sessionManager.getBranch());
+    // 每个会话都带派单工具：指挥官会话用角色说明（带当前队伍），普通会话用 @ 派单说明（默认派到当前会话的仓库）。
+    const commander = await buildCommanderToolkit(state, {
+      sessionId,
+      isCommander: session.commander === true,
+      defaultWorkspaceId: session.workspaceId ?? null,
+      ...(workspace ? { currentWorkspace: workspace.name } : {}),
+      ...(session.commander === true ? { squad: squadOf(session.commanderSquad) } : {}),
+      batchId: runId,
+    });
+    const taskMode = input.approvalMode;
     // 界面事件转发要跨事件记自动续写的状态：这次运行里同一个 context 一直沿用。
     const forward: ForwardContext = { touch, board, sessionId, sessionManager, continued: new Map() };
     // 提示里说的模型名用这一问实际用的那个：会话自己的模型，或者 Host 的默认模型。
@@ -999,6 +1368,8 @@ async function runTurn(state: ServerState, target: TurnTarget, input: TurnInput)
       sessionId,
       ...(input.unattended ? {} : { browser: options.browser }),
       ...(memory ? { memory } : {}),
+      ...(commander ? { commander } : {}),
+      ...(input.readOnly ? { readOnly: true } : {}),
       // 用这个会话自己的模型；老会话没记过就用 Host 的默认模型。
       ...(session.modelId ? { model: session.modelId } : {}),
       ...(images.length > 0 ? { images } : {}),
@@ -1006,11 +1377,9 @@ async function runTurn(state: ServerState, target: TurnTarget, input: TurnInput)
       signal: abort.signal,
       approve,
       grants,
-      mode: input.unattended
-        ? () => input.unattended!.mode
-        : input.remote
-          ? () => remoteMode(state.approvalMode)
-          : () => state.approvalMode,
+      // 手机发起的运行和电脑上发起的用同一个确认模式（用户在电脑上选了全自动，就是信任小黑直接做）。
+      // 底线不松：密钥证书、.git 等照样问，手机批这类确认仍要确认码（见 checkRemoteDecision）。
+      mode: input.unattended ? () => input.unattended!.mode : taskMode ? () => taskMode : () => state.approvalMode,
       rules: () => state.rules.patterns(),
       onReview: () => emit({ type: 'run.status', text: '正在检查这条命令' }),
       onSession: (live) => {
@@ -1126,6 +1495,9 @@ async function runTurn(state: ServerState, target: TurnTarget, input: TurnInput)
     setTimeout(() => {
       if (state.streams.get(runId) === stream) state.streams.delete(runId);
     }, STREAM_RETENTION_MS).unref();
+    // 这一轮彻底收尾了：这一轮派出的任务不会再有新的了；都跑完的批次在这里一次性回传。
+    // 放到最后：回传会接着起新一轮（拉起会话把结果读给用户），别让旧运行的清理和它抢着写运行标记。
+    state.commander.closeBatch(runId);
   }
   return outcome;
 }
@@ -1254,6 +1626,7 @@ function requestApproval(
       resolve: finish,
       ...(request.rule ? { ruleFor: request.detail } : {}),
       risky: Boolean(request.risk),
+      ...(request.grant ? { grant: request.grant } : {}),
       title: request.title,
     });
     signal.addEventListener('abort', onAbort, { once: true });
@@ -1632,19 +2005,13 @@ function decisionField(body: Record<string, unknown>): ApprovalDecision {
 }
 
 /**
- * 手机发起的运行，确认模式最高到「自动」。桌面上选了「全自动」也不继承：
- * 全自动连命令审查都不走，手机令牌万一落到别人手里，不能因此让命令不经任何把关就跑。
- */
-function remoteMode(mode: ApprovalMode): ApprovalMode {
-  return mode === 'full' ? 'auto' : mode;
-}
-
-/**
  * 手机上批确认的额外规矩，通不过就抛错，确认仍然挂着。拒绝从来不用码；放行要不要码：
- * - 带红色风险提示的确认（高风险命令、敏感路径、审查认为要问）要。
+ * - 带红色风险提示、且不能「本会话不再询问」的高危确认（高风险命令、敏感路径、审查认为要问）要。
+ *   有 grant（带「本会话不再询问」选项）的确认只是普通确认顺带一句提醒（读仓库外普通文件、开网页、审查没做成），
+ *   和桌面端一样点「允许」就过，也可以点「本会话不再询问」让这类操作后面不再弹，都不用码。
  * - 「以后都允许」要，哪怕这条命令本身不算高风险：它会长期放宽权限，手机令牌万一落到别人手里，
  *   不能凭它悄悄给自己加一条白名单。规则存不存得下、合不合格仍由 saveApprovalRule 把关。
- * 没设确认码就一律不放行：先在电脑上设。输错累计、到上限锁定，见 RemoteStore.checkConfirmCode。
+ * 要码但没设确认码时不放行：先在电脑上设。输错累计、到上限锁定，见 RemoteStore.checkConfirmCode。
  */
 async function checkRemoteDecision(
   state: ServerState,
@@ -1654,7 +2021,7 @@ async function checkRemoteDecision(
 ): Promise<void> {
   if (decision === 'deny') return;
   const permanent = decision === 'allow-always';
-  if (!pending.risky && !permanent) return;
+  if (!(permanent || (pending.risky && pending.grant === undefined))) return;
   const { store } = state.remote;
   if (!store.confirmCodeSet) {
     throw new HttpError(

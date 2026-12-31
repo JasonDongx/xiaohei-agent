@@ -17,11 +17,12 @@ type ApprovalSheetProps = {
 
 /**
  * 确认抽屉，选项和电脑上的确认卡片一致：允许、本会话不再询问、以后都允许（存进白名单）、拒绝。
- * 要输确认码的两种：带红色风险提示的确认；「以后都允许」（它会长期放宽权限，哪怕这条命令本身不算高风险）。
- * 拒绝不用码。没设码或已锁定时，抽屉里直接说清楚、不给输入框：输了也是白输。
+ * 要输确认码的两种：不带「本会话不再询问」的高危确认（红色风险提示）；「以后都允许」（它会长期放宽权限）。
+ * 带 grantLabel 的提醒类确认（读仓库外普通文件、开网页、审查没做成）和桌面端一样，点允许就过、可以本会话免问，不要码。
+ * 和服务端 checkRemoteDecision 同一个口径。拒绝不用码。没设码或已锁定时，抽屉里直接说清楚、不给输入框：输了也是白输。
  */
 export function ApprovalSheet({ approval, me, onDecide, onClose }: ApprovalSheetProps) {
-  const risky = Boolean(approval.risk);
+  const risky = Boolean(approval.risk) && !approval.grantLabel;
   const [ruling, setRuling] = useState(false);
   const [rule, setRule] = useState(approval.rule ?? '');
   const [code, setCode] = useState('');
@@ -145,7 +146,7 @@ export function ApprovalSheet({ approval, me, onDecide, onClose }: ApprovalSheet
           {busy ? '处理中…' : '允许'}
         </button>
       </div>
-      {approval.grantLabel && !risky ? (
+      {approval.grantLabel ? (
         <button type="button" className="m-link" disabled={busy} onClick={() => void decide('allow-session')}>
           {approval.grantLabel}
         </button>

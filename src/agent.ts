@@ -35,9 +35,21 @@ import { modelRef, type ProviderId } from './model-config.ts';
 import { chatModel, compactionReserve, effortForSession } from './model-runtime.ts';
 import { styleBlockFor, styleTextFromEnv } from './style-config.ts';
 import { createWebSearchTool } from './web-search.ts';
+import { commanderDelegatePrompt, commanderPrompt, createCommanderTools, type CommanderToolkit } from './desktop/commander.ts';
 
 /** pi 内置的本地工具。bash 换成下面去掉密钥环境变量的版本。 */
 const LOCAL_TOOLS = ['read', 'bash', 'edit', 'write', 'grep', 'find', 'ls'];
+/** 只读任务（指挥官的「只读」档）只声明这些：看文件、搜索、记忆，没有写文件和跑命令的。 */
+const READ_ONLY_TOOLS = new Set(['read', 'grep', 'find', 'ls', 'search_web', 'memory_view', 'memory_search']);
+/** 指挥官会话除了派单四件套只留只读的搜索和记忆：不读文件、不跑命令、不开浏览器、不连 MCP。 */
+const COMMANDER_READONLY_TOOLS = new Set(['search_web', 'memory_view', 'memory_search']);
+/** 指挥官会话的派单工具，顺序和提示词里写的一致。 */
+export const COMMANDER_TOOL_NAMES = [
+  'commander_dispatch',
+  'commander_followup',
+  'commander_tasks',
+  'commander_stop',
+] as const;
 /**
  * 一问之内最多这么多轮模型调用，只防极端情况；日常的打转由 RepeatDetector 发现。
  * 到了就停，用户可以说「继续」。
@@ -55,6 +67,25 @@ export function chatToolNames(hasBrowser: boolean, hasMemory = false): string[] 
     ...(hasMemory ? ['memory_view', 'memory_search'] : []),
     ...(hasBrowser ? browserTools.map((tool) => tool.name) : []),
   ];
+}
+
+/**
+ * 一问里启用的内置工具名（不含 MCP 和 commander_ 四件套，那两组由 runChat 另外拼）：
+ * - 指挥官会话只留只读的搜索 / 记忆，文件、命令、编辑和浏览器工具全部收回；
+ * - 只读任务只留看文件和搜索；
+ * - 其余会话全部启用。
+ */
+export function enabledToolNames(
+  hasBrowser: boolean,
+  hasMemory = false,
+  options: { readOnly?: boolean; commander?: boolean } = {},
+): string[] {
+  const commander = options.commander === true;
+  const readOnly = options.readOnly === true;
+  const base = chatToolNames(hasBrowser && !readOnly && !commander, hasMemory);
+  if (commander) return base.filter((name) => COMMANDER_READONLY_TOOLS.has(name));
+  if (readOnly) return base.filter((name) => READ_ONLY_TOOLS.has(name));
+  return base;
 }
 
 // 联网搜索的使用说明。所有入口都带 search_web。
@@ -185,10 +216,24 @@ export function systemPromptFor(
   memoryContext?: string | FrozenMemory,
   hasMcp = false,
   hasChromeDevtools = false,
+  /** 指挥官会话的角色说明和可派仓库，或普通会话的 @ 派单说明；不是派单相关不传。 */
+  commander?: string,
+  /** 这一问是不是指挥官会话本身：是就只留角色说明、搜索和记忆，不带走读文件 / 跑命令那几段。 */
+  commanderSession = false,
 ): string {
   const style = styleBlockFor(styleText);
+  if (commanderSession) {
+    return [
+      ...(commander ? [commander] : []),
+      '用中文回答。先给结论，需要时再补一句依据。代码、命令、路径用 Markdown 代码格式。调用工具之间的进展说明也用中文。',
+      searchInstructions,
+      ...(style ? [style] : []),
+      ...(memoryContext === undefined ? [] : [memoryBlock(hasWorkspace, memoryContext)]),
+    ].join('\n\n');
+  }
   return [
     hasWorkspace ? codingPrompt : generalPrompt,
+    ...(commander ? [commander] : []),
     searchInstructions,
     bashInstructions,
     ...(hasBrowser ? [browserInstructions] : []),
@@ -280,6 +325,10 @@ export type ChatRunOptions = {
    * 键是工具名里的服务名（- 换成 _）；没连上的服务不在里面。右侧栏拿它显示 MCP 的状态。
    */
   onMcpTools?: (counts: Record<string, number>) => void;
+  /** 指挥官会话：派单、查任务、停任务的工具和角色说明。不是指挥官会话不传。 */
+  commander?: CommanderToolkit;
+  /** 只读任务：不声明写文件、跑命令和 MCP 的工具，只留看文件和搜索。 */
+  readOnly?: boolean;
 };
 
 /** 一问被自动停下：轮数到了上限，或者发现在打转。 */
@@ -293,17 +342,25 @@ export async function runChat(question: string, options: ChatRunOptions): Promis
   await mkdir(options.agentDir, { recursive: true });
 
   // 一问之内固定用开始时的配置；设置或会话的模型改了，从下一问生效。
-  const { modelRuntime, model } = await chatModel(options.agentDir, options.model);
+  const commanderSession = options.commander?.isCommander === true;
+  const { modelRuntime, model } = await chatModel(options.agentDir, options.model, { commander: commanderSession });
   const thinkingLevel = effortForSession(modelRef(model.provider as ProviderId, model.id));
-  // 压缩不用工具，也就不连 MCP 服务。没有启用的服务时返回 undefined，下面什么都不加。
-  const mcp = options.compact ? undefined : createMcpRuntime(options.agentDir, process.env, scrubEnv(process.env));
+  // 压缩不用工具，也就不连 MCP 服务；只读任务和指挥官会话也不连。没有启用的服务时返回 undefined，下面什么都不加。
+  const mcp = options.compact || options.readOnly || commanderSession ? undefined : createMcpRuntime(options.agentDir, process.env, scrubEnv(process.env));
+  const browserEnabled = Boolean(options.browser) && !options.readOnly && !commanderSession;
   const prompt = systemPromptFor(
     hasWorkspace,
-    Boolean(options.browser),
+    browserEnabled,
     styleTextFromEnv(process.env),
     options.memory?.context,
     Boolean(mcp),
     mcp?.chromeDevtools ?? false,
+    options.commander
+      ? options.commander.isCommander
+        ? commanderPrompt(options.commander.workspaces, options.commander.squad)
+        : commanderDelegatePrompt(options.commander.workspaces, options.commander.currentWorkspace)
+      : undefined,
+    commanderSession,
   );
   // 加载资源和跑会话用同一份设置，而且要在建 resourceLoader 之前建好传进去：
   // 不传的话 loader 会自己用 SettingsManager.create 读磁盘上的 settings.json，并默认信任项目，
@@ -361,13 +418,22 @@ export async function runChat(question: string, options: ChatRunOptions): Promis
   options.onSkills?.(resourceLoader.getSkills().skills.filter((skill) => !skill.disableModelInvocation));
 
   const customTools: ToolDefinition[] = [
-    scrubbedBashTool(cwd),
+    ...(options.readOnly || commanderSession ? [] : [scrubbedBashTool(cwd)]),
     createWebSearchTool(),
     ...(options.memory ? [createMemoryViewTool(options.memory.store, options.projectRoot), createMemorySearchTool(options.memory.store, options.projectRoot)] : []),
-    ...(options.browser ? createBrowserTools(options.browser, options.sessionId) : []),
+    ...(options.browser && browserEnabled ? createBrowserTools(options.browser, options.sessionId) : []),
+    ...(options.commander ? createCommanderTools(options.commander) : []),
   ];
-  // MCP 的 `mcp__*` 一定要在白名单里，否则 direct 的 MCP 工具不会声明给模型。放在最后，不动前面工具的顺序。
-  const tools = [...chatToolNames(Boolean(options.browser), Boolean(options.memory)), ...(mcp?.toolPatterns ?? [])];
+  // 指挥官只留派单四件套和只读的搜索 / 记忆；只读任务只留看文件和搜索；MCP 的 `mcp__*` 放在最后，不动前面工具的顺序。
+  const enabledTools = enabledToolNames(browserEnabled, Boolean(options.memory), {
+    readOnly: options.readOnly === true,
+    commander: commanderSession,
+  });
+  const tools = [
+    ...enabledTools,
+    ...(options.readOnly || commanderSession ? [] : mcp?.toolPatterns ?? []),
+    ...(options.commander ? [...COMMANDER_TOOL_NAMES] : []),
+  ];
 
   const { session } = await createAgentSession({
     cwd,

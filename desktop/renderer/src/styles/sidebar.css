@@ -701,3 +701,17 @@
   /* 让到红绿灯右边：开关落在 x=92，和原来 fixed 那枚的位置一样。 */
   padding-left: 98px;
 }
+
+/* 指挥官组的 logo：在组名左边，和其它组共用同一套组头、折叠和「+」。 */
+.session-group-logo {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-right: 1px;
+  border-radius: 4px;
+  object-fit: contain;
+}
+/* 指挥官草稿行：高亮但不切换（会话还没建出来）。 */
+.session-row.is-draft .session-select {
+  cursor: default;
+}

@@ -269,13 +269,15 @@ export function contextParts(tokens: number, breakdown: ContextBreakdownView): C
   ];
 }
 
-function UsageCard({
+export function UsageCard({
   usage,
   contextWindow,
   breakdown,
   onCompact,
   compactBlocked,
   onOpenPart,
+  /** 指挥官右栏这种窄位置：只留占比、分段条和压缩按钮，不列分项明细。 */
+  compact = false,
   children,
 }: {
   usage: ContextUsage;
@@ -285,6 +287,7 @@ function UsageCard({
   onCompact?: () => void;
   compactBlocked?: string;
   onOpenPart?: (part: ContextPartKey) => void;
+  compact?: boolean;
   /** 卡片底部的折叠区，还没有用量时也显示。 */
   children?: ReactNode;
 }) {
@@ -314,7 +317,7 @@ function UsageCard({
               <i className="is-messages" style={{ width: share(known.tokens, contextWindow) }} />
             )}
           </div>
-          {parts.length > 0 ? (
+          {!compact && parts.length > 0 ? (
             <ul className="ctx-parts">
               {parts.map((part) =>
                 onOpenPart ? (

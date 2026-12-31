@@ -1,9 +1,12 @@
 // 模型跟会话走之后，思考强度不能再看「当前默认模型」那一个档位，要按会话模型查表；
 // 上下文窗口按会话模型在 /v1/models 里的 id 后缀取。
 import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { afterEach, describe, it } from 'node:test';
 import { DEFAULT_CONTEXT_WINDOW } from './model-config.ts';
-import { compactionReserve, contextWindowFor, effortForSession, windowsReady } from './model-runtime.ts';
+import { COMMANDER_CONTEXT_WINDOW, chatModel, compactionReserve, contextWindowFor, effortForSession, windowsReady } from './model-runtime.ts';
 import { requireModel } from './provider.ts';
 
 const OPUS = 'api/claude-opus-5.5';
@@ -188,6 +191,37 @@ describe('contextWindowFor', () => {
     } finally {
       if (saved === undefined) delete process.env.XIAOHEI_MAX_TOKENS;
       else process.env.XIAOHEI_MAX_TOKENS = saved;
+    }
+  });
+
+  it('指挥官会话的窗口单独压到 300K（自动压缩阈值约 27 万），全局窗口不动', async () => {
+    useGateway(models(['claude-opus-5.5[1M]', 'deepseek-flash']));
+    await windowsReady(OPUS);
+    assert.equal(contextWindowFor(OPUS), 1_000_000);
+    assert.equal(contextWindowFor(OPUS, { commander: true }), COMMANDER_CONTEXT_WINDOW);
+    assert.equal(contextWindowFor(OPUS), 1_000_000, '普通会话仍是模型窗口');
+    // 300K 窗口下预留 32K 的 max_tokens，压缩阈值是 268K（约 27 万）。
+    assert.equal(COMMANDER_CONTEXT_WINDOW - compactionReserve(32_000, COMMANDER_CONTEXT_WINDOW), 268_000);
+  });
+
+  it('指挥官窗口不超过模型本身或用户设的上限，也不把默认窗口悄悄放大', async () => {
+    useGateway(models(['claude-opus-5.5[1M]', 'deepseek-flash']));
+    await windowsReady(OPUS);
+    assert.equal(contextWindowFor(GLM, { commander: true }), DEFAULT_CONTEXT_WINDOW);
+    withEnv({ XIAOHEI_CONTEXT_LIMIT: '200000' }, () => {
+      assert.equal(contextWindowFor(OPUS, { commander: true }), 200_000);
+    });
+  });
+
+  it('chatModel 给指挥官会话传 300K 的 model.contextWindow，普通会话和注册表不受影响', async () => {
+    useGateway(models(['claude-opus-5.5[1M]']));
+    const dir = await mkdtemp(path.join(tmpdir(), 'xh-model-'));
+    try {
+      assert.equal((await chatModel(dir, OPUS)).model.contextWindow, 1_000_000);
+      assert.equal((await chatModel(dir, OPUS, { commander: true })).model.contextWindow, COMMANDER_CONTEXT_WINDOW);
+      assert.equal((await chatModel(dir, OPUS)).model.contextWindow, 1_000_000, '普通会话仍是模型窗口');
+    } finally {
+      await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     }
   });
 });

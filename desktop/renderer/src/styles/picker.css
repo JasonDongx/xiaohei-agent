@@ -1,11 +1,13 @@
 /* 自绘下拉（Picker.tsx）：菜单挂在 body 上，坐标由脚本算；外观和会话行菜单一致。按钮样式由调用方给。 */
 .picker-menu {
+  /* 菜单最多这么高，超出就滚动；Picker 按它和按钮上下的空位一起算摆位和实际高度。 */
+  --picker-cap: 360px;
   position: fixed;
   z-index: 60;
   display: flex;
   min-width: 180px;
   max-width: 320px;
-  max-height: 360px;
+  max-height: var(--picker-cap);
   flex-direction: column;
   gap: 1px;
   padding: 4px;
@@ -138,4 +140,12 @@
   font-size: 10.5px;
   font-weight: 600;
   letter-spacing: 0.02em;
+}
+
+/* 自定义图片图标（空间下拉里的指挥官 logo）。 */
+.picker-item-image {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  object-fit: contain;
 }

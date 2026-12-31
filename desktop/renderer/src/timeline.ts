@@ -16,6 +16,13 @@ export function localUserItem(text: string, images?: ImageAttachment[]): Timelin
   };
 }
 
+/** 提问没开起来（比如 409 已有任务在跑）时撤掉这条先画上去的本地占位；Host 已确认的条目不动。 */
+export function dropLocalUserItem(items: TimelineItem[], localId: string): TimelineItem[] {
+  if (!localId.startsWith(LOCAL_USER_PREFIX)) return items;
+  if (!items.some((item) => item.id === localId)) return items;
+  return items.filter((item) => item.id !== localId);
+}
+
 export function applyHostEvent(items: TimelineItem[], event: HostEvent): TimelineItem[] {
   switch (event.type) {
     case 'message.user': {
@@ -271,6 +278,24 @@ function markFolded(blocks: TimelineBlock[]): void {
     );
     block.folded = !live;
   });
+}
+
+/**
+ * 指挥官对话只留人话：把思考、工具步骤和每轮用量统计都去掉，只留回复正文、提问、提示，
+ * 以及要用户拍板的确认（待确认的闸门不能丢，不然确认没地方点）。
+ */
+export function quietBlocks(blocks: TimelineBlock[]): TimelineBlock[] {
+  const out: TimelineBlock[] = [];
+  for (const block of blocks) {
+    if (block.kind === 'rail') {
+      const gates = block.items.filter((item) => item.kind === 'tool' && item.approval?.state === 'pending');
+      if (gates.length > 0) out.push({ ...block, items: gates, folded: false });
+      continue;
+    }
+    // 一轮的用量汇总（轮次 / token / 费用）不进对话。
+    out.push(block.summary ? { kind: 'entry', item: block.item } : block);
+  }
+  return out;
 }
 
 /** 按提问切成轮，每一轮跑完后把汇总记在这一轮最后一条有正文的回复上。 */

@@ -4,6 +4,9 @@ import type {
   ApprovalMode,
   ApprovalRuleView,
   BrowserNav,
+  CommanderAgentId,
+  CommanderModelOptions,
+  CommanderTaskView,
   ContextPartKey,
   ContextSourceView,
   DesktopBridge,
@@ -119,6 +122,46 @@ export async function createSession(workspaceId: string | null, model?: string):
     method: 'POST',
     body: JSON.stringify(model ? { workspaceId, model } : { workspaceId }),
   })).session;
+}
+
+/**
+ * 指挥官草稿发出第一条消息时建一个指挥官会话（带队伍和派单模型）。
+ * 之后和普通会话一样走发送、运行、自动起名的流程。
+ */
+export async function createCommanderSession(
+  squad: readonly string[],
+  model?: string,
+  models?: Partial<Record<CommanderAgentId, string>>,
+): Promise<SessionView> {
+  const dispatchModels = models && Object.keys(models).length > 0 ? { commanderModels: { ...models } } : {};
+  return (await request<{ session: SessionView }>('/api/sessions', {
+    method: 'POST',
+    body: JSON.stringify({ commander: true, commanderSquad: [...squad], ...dispatchModels, ...(model ? { model } : {}) }),
+  })).session;
+}
+
+/** 改一个指挥官会话的队伍（只影响之后新派的单）；不动 updatedAt。 */
+export async function updateCommanderSquad(sessionId: string, squad: readonly string[]): Promise<SessionView> {
+  return (await request<{ session: SessionView }>(`/api/sessions/${encodeURIComponent(sessionId)}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ commanderSquad: [...squad] }),
+  })).session;
+}
+
+/** 改一个指挥官会话的派单模型（只影响之后新派的单）；空对象就是全走默认 auto。 */
+export async function updateCommanderModels(
+  sessionId: string,
+  models: Partial<Record<CommanderAgentId, string>>,
+): Promise<SessionView> {
+  return (await request<{ session: SessionView }>(`/api/sessions/${encodeURIComponent(sessionId)}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ commanderModels: { ...models } }),
+  })).session;
+}
+
+/** 派单时三类角色各自可选的模型（codex 读本机目录，Host 端带缓存）。 */
+export async function fetchCommanderModels(): Promise<CommanderModelOptions> {
+  return (await request<{ models: CommanderModelOptions }>('/api/commander/models')).models;
 }
 
 /** 改这个会话用的模型；只影响它自己，下次提问生效。 */
@@ -263,6 +306,42 @@ export async function saveLastModel(lastModel: string): Promise<void> {
 
 export async function deleteSession(sessionId: string): Promise<void> {
   await request(`/api/sessions/${encodeURIComponent(sessionId)}`, { method: 'DELETE' });
+}
+
+/** 把一个 worktree 任务的改动合回 base 分支；有冲突时任务上标冲突并列出冲突文件。 */
+export async function mergeCommanderTask(taskId: string): Promise<CommanderTaskView> {
+  return (
+    await request<{ task: CommanderTaskView }>(`/api/commander/tasks/${encodeURIComponent(taskId)}/merge`, {
+      method: 'POST',
+    })
+  ).task;
+}
+
+/** 停止一个指挥官任务：小黑任务中止这一轮运行，外部 CLI 杀进程。 */
+export async function stopCommanderTask(taskId: string): Promise<CommanderTaskView> {
+  return (
+    await request<{ task: CommanderTaskView }>(`/api/commander/tasks/${encodeURIComponent(taskId)}/stop`, {
+      method: 'POST',
+    })
+  ).task;
+}
+
+/** 回答指挥官任务里的确认卡片（小黑任务）：转发给这一轮运行。 */
+export async function answerCommanderApproval(
+  taskId: string,
+  approvalId: string,
+  decision: ApprovalDecision,
+  rule?: string,
+): Promise<CommanderTaskView> {
+  return (
+    await request<{ task: CommanderTaskView }>(
+      `/api/commander/tasks/${encodeURIComponent(taskId)}/approvals/${encodeURIComponent(approvalId)}`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ decision, ...(rule ? { rule } : {}) }),
+      },
+    )
+  ).task;
 }
 
 export type LoadedTimeline = {

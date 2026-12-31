@@ -1,7 +1,7 @@
 // 端到端：真的启动 Host，开手机远程口（监听在本机回环地址上，测试里放开对端检查），模型端是本机假网关。
-// 验证门禁和权限规矩在整条链路上真的生效：手机发起的运行封顶模式、高风险确认要输确认码、输错锁定、白名单、撤销。
+// 验证门禁和权限规矩在整条链路上真的生效：手机运行跟随确认模式、高风险确认要输确认码、提醒类确认免码、输错锁定、白名单、撤销。
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
@@ -314,20 +314,53 @@ describe('手机远程入口（真 Host + 假网关）', () => {
     await asLocal(`/api/runs/${runId}/memory`);
   });
 
-  it('手机发起的运行，确认模式封顶在「自动」：桌面选了全自动，命令仍要过审查，审查说要问就停在确认上', async () => {
+  it('手机发起的运行跟随当前确认模式：桌面选了「全自动」就不再降成「自动」，普通命令不过审查也不问', async () => {
     await setMode('full');
     const sessionId = await newSession(asPhone);
-    reviewAsksScript();
-    const { runId, approvalId, risk } = await startUntilApproval(asPhone, sessionId);
+    gateway.steps([{ tool: 'bash', input: { command: 'echo hello > out.txt' } }, { text: '写好了' }]);
+    const beforeReviews = reviewRequests();
+    const response = await asPhone(`/api/sessions/${sessionId}/chat`, { method: 'POST', body: JSON.stringify({ message: '写个文件' }) });
+    assert.equal(response.status, 200);
+    const types: string[] = [];
+    let runId = '';
+    for await (const frame of frames(response)) {
+      types.push(frame.event.type);
+      if (frame.event.type === 'run.started') runId = frame.event.runId;
+    }
 
-    assert.match(risk ?? '', /审查认为要问你/);
-    assert.equal(reviewRequests(), 1, '封顶到自动，命令过了一次审查');
-    const live = (await sessionOf(sessionId)).activeRun;
-    assert.equal(live?.runId, runId, '手机断开后运行还在');
-    assert.deepEqual(live?.waiting, { count: 1, title: '执行命令' }, '会话列表里直接看得出在等哪条确认');
+    assert.ok(!types.includes('approval.requested'), '全自动下普通命令不弹确认');
+    assert.equal(types.at(-1), 'run.completed');
+    assert.equal(reviewRequests(), beforeReviews, '全自动不过审查');
+    await asLocal(`/api/runs/${runId}/memory`);
+  });
 
-    // 收拾：拒绝掉，让运行收尾。
-    assert.equal((await decide(runId, approvalId, { decision: 'deny' })).status, 200);
+  it('手机跟随「全自动」时底线不松：碰到私钥文件仍弹确认，手机上不带确认码放行被拒', async () => {
+    await setMode('full');
+    const secretFile = path.join(root, 'phone-bottom-line.pem');
+    await writeFile(secretFile, 'fake private key', 'utf8');
+    const sessionId = await newSession(asPhone);
+    gateway.steps([
+      { tool: 'bash', input: { command: `cat ${secretFile}` } },
+      { text: '那就不读了' },
+    ]);
+
+    const response = await asPhone(`/api/sessions/${sessionId}/chat`, { method: 'POST', body: JSON.stringify({ message: '看下证书' }) });
+    assert.equal(response.status, 200);
+    let runId = '';
+    let asked = 0;
+    for await (const frame of frames(response)) {
+      if (frame.event.type === 'run.started') runId = frame.event.runId;
+      if (frame.event.type === 'approval.requested') {
+        asked++;
+        assert.match(frame.event.approval.risk ?? '', /密钥或证书/);
+        assert.equal(frame.event.approval.grantLabel, undefined, '私钥底线不能本会话免问');
+        // 私钥确认属于高危确认：手机上不带确认码点「允许」不放行（此时还没设确认码）。
+        const blocked = await decide(runId, frame.event.approval.id, { decision: 'allow' });
+        assert.equal(blocked.status, 403);
+        assert.equal((await decide(runId, frame.event.approval.id, { decision: 'deny' })).status, 200);
+      }
+    }
+    assert.equal(asked, 1);
     assert.equal((await readToEnd(runId)).at(-1), 'run.completed');
     await asLocal(`/api/runs/${runId}/memory`);
   });
@@ -485,6 +518,63 @@ describe('手机远程入口（真 Host + 假网关）', () => {
     assert.equal((await decide(started.runId, started.approvalId, { decision: 'allow' })).status, 200);
     assert.equal((await readToEnd(started.runId)).at(-1), 'run.completed');
     await asLocal(`/api/runs/${started.runId}/memory`);
+  });
+
+  it('带「本会话不再询问」的提醒类确认（读仓库外普通文件）：手机放行和本会话免问都不要确认码，免问后同类不再弹', async () => {
+    // 前置确认码已设置且未锁定（前面用例已设 123456 并解锁）：下面不带码还能过，才证明真的没要码。
+    const me = await json<{ locked: boolean; confirmCodeSet: boolean }>(await asPhone('/remote/me'));
+    assert.equal(me.confirmCodeSet, true);
+    assert.equal(me.locked, false);
+
+    await setMode('manual');
+    const outsideFile = path.join(root, 'outside-note.txt');
+    await writeFile(outsideFile, 'outside content', 'utf8');
+
+    // 会话一：第一次读点「本会话不再询问」（不带码）→ 200；同一轮第二次读不再弹确认。
+    const sessionId = await newSession(asPhone);
+    gateway.steps([
+      { tool: 'read', input: { path: outsideFile } },
+      { tool: 'read', input: { path: outsideFile } },
+      { text: '读完了' },
+    ]);
+    const firstResponse = await asPhone(`/api/sessions/${sessionId}/chat`, { method: 'POST', body: JSON.stringify({ message: '读一下' }) });
+    assert.equal(firstResponse.status, 200);
+    let runId = '';
+    let firstApprovals = 0;
+    const types: string[] = [];
+    for await (const frame of frames(firstResponse)) {
+      types.push(frame.event.type);
+      if (frame.event.type === 'run.started') runId = frame.event.runId;
+      if (frame.event.type === 'approval.requested') {
+        firstApprovals++;
+        assert.match(frame.event.approval.risk ?? '', /仓库外/);
+        assert.ok(frame.event.approval.grantLabel, '带「本会话不再询问」选项');
+        assert.equal((await decide(runId, frame.event.approval.id, { decision: 'allow-session' })).status, 200);
+      }
+    }
+    assert.equal(firstApprovals, 1, '免问之后第二次读不再弹确认');
+    assert.equal(types.at(-1), 'run.completed');
+    await asLocal(`/api/runs/${runId}/memory`);
+
+    // 会话二（新会话免问记录不互通）：单次点「允许」也不带确认码，直接放行跑完。
+    const secondSession = await newSession(asPhone);
+    gateway.steps([{ tool: 'read', input: { path: outsideFile } }, { text: '也读完了' }]);
+    const secondResponse = await asPhone(`/api/sessions/${secondSession}/chat`, { method: 'POST', body: JSON.stringify({ message: '再读一下' }) });
+    assert.equal(secondResponse.status, 200);
+    let secondRunId = '';
+    let secondApprovals = 0;
+    const secondTypes: string[] = [];
+    for await (const frame of frames(secondResponse)) {
+      secondTypes.push(frame.event.type);
+      if (frame.event.type === 'run.started') secondRunId = frame.event.runId;
+      if (frame.event.type === 'approval.requested') {
+        secondApprovals++;
+        assert.equal((await decide(secondRunId, frame.event.approval.id, { decision: 'allow' })).status, 200);
+      }
+    }
+    assert.equal(secondApprovals, 1);
+    assert.equal(secondTypes.at(-1), 'run.completed');
+    await asLocal(`/api/runs/${secondRunId}/memory`);
   });
 
   it('在电脑上移除设备：手机的令牌马上失效', async () => {

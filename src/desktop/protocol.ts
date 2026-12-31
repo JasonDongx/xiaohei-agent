@@ -9,6 +9,11 @@ export type WorkspaceView = {
   path: string;
   createdAt: string;
   lastOpenedAt: string;
+  /**
+   * 指挥官任务建的独立 worktree：只给那个任务的会话当工作目录用，不出现在侧栏的仓库列表里。
+   * 仍可以用 id 查到它（会话的 workspaceId 指向它）。
+   */
+  worktree?: true;
 };
 
 /** 文件预览：目录里的一项。路径都是相对仓库根目录、用 / 分隔，根目录本身是空串。 */
@@ -95,6 +100,21 @@ export type SessionView = {
    * 标题、模型、仓库沿用源会话，来源另记在这里，界面上标一条说明和侧栏的小分叉图标。
    */
   forkedFrom?: ForkedFromView;
+  /**
+   * 指挥官对话的会话（可以有多个，每个子对话一支队伍）：侧栏归在「导航」下面的「指挥官」组，
+   * 点进去是指挥官页（右栏指挥链 + 任务）。
+   */
+  commander?: true;
+  /**
+   * 指挥官会话的队伍：成员 id 列表（`<角色>-<序号>`，四类角色每类 0–4 人、全队 1–16 人）。
+   * 没有这个字段（老会话）按默认的四人算。
+   */
+  commanderSquad?: string[];
+  /**
+   * 指挥官会话的派单模型：按角色（CommanderAgentId）配模型，只存改过的角色，
+   * 没配（老会话没这个字段）的角色按该角色的默认 auto。改了只影响之后新派的单。
+   */
+  commanderModels?: Partial<Record<CommanderAgentId, string>>;
 };
 
 /** 侧栏搜索词的长度上限。太长的词没有匹配的意义，Host 也照这个挡。 */
@@ -140,6 +160,208 @@ export type ScheduledRunMeta = {
   /** 用户在会话里发过话：接管。留在「定时任务」组里，不再进收件箱。 */
   takenOver?: true;
 };
+
+// ---- 指挥官：多 agent 派单 ----
+
+/** 指挥官的 worker：小黑（内部 agent）和三个本机 CLI。 */
+export type CommanderAgentId = 'xiaohei' | 'claude' | 'codex';
+
+/** 任务状态：排队、在跑、等你确认、完成、失败、被停。 */
+export type CommanderTaskStatus = 'queued' | 'running' | 'gate' | 'done' | 'failed' | 'stopped';
+
+/** 任务的权限档：只读、自动（改文件直接改、命令先审）、全自动（除密钥和 .git 外都不问）。 */
+export type CommanderPermission = 'readonly' | 'auto' | 'full';
+
+/** 里程碑事件的级别：info 只落盘、只更新右栏；need_user 表示卡住 / 需要用户拍板，要立刻告诉指挥官。 */
+export type CommanderTaskEventLevel = 'info' | 'need_user';
+
+/**
+ * 任务进度里的一条里程碑：带任务内序号和幂等 id，追加写进任务目录的 events.jsonl。
+ * 视图里按时间顺序排，最新的在最后。
+ */
+export type CommanderTaskEvent = {
+  /** 任务内从 1 开始递增的序号。 */
+  seq: number;
+  /** 幂等键（`<taskId>:<seq>`）：重复投递 / 重读时靠它去重。 */
+  id: string;
+  taskId: string;
+  at: string;
+  level: CommanderTaskEventLevel;
+  text: string;
+};
+
+/** 改动摘要的一行：相对路径和增删行数。 */
+export type CommanderTaskChange = { file: string; added: number; removed: number };
+
+/** worker 回的交付单（任务目录里的 RECEIPT.json）：输入有边界、输出有结构。 */
+export type CommanderTaskReceipt = {
+  /** 改了什么，一句话。 */
+  summary: string;
+  /** 改过 / 新建的文件（相对工作目录）。 */
+  changedFiles: string[];
+  /** 做的假设。 */
+  assumptions: string[];
+  /** 没做成、卡住的地方。 */
+  blocked: string[];
+  /** 产物路径（比如预览页、报告）。 */
+  artifacts: string[];
+};
+
+/** 今日用量：token 和 UsageView 同口径（input 不含缓存读写），费用是按模型目录单价估算的美元。 */
+export type CommanderUsageView = {
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+  /** 合计 token：input + output + cacheRead + cacheWrite。 */
+  tokens: number;
+  /** 估算费用（美元）；今天有记录缺可靠单价（或外部 CLI 没给费用）时缺省，界面显示「—」。 */
+  costUsd?: number;
+  /** 今天记了几次模型响应（外部 CLI 任务按 1 次计）。 */
+  responses: number;
+  /** 能不能拿到完整用量：false 表示有外部 CLI 任务没解析到 usage（界面标注不可用）。 */
+  available: boolean;
+  /** 不完整时的说明（比如「1 个 CLI 任务没解析到用量」）。 */
+  note?: string;
+};
+
+/** 外部 CLI 任务从输出里解析到的用量（token 口径同上）。 */
+export type CommanderTaskUsageView = {
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+  /** 合计 token。 */
+  tokens: number;
+  /** 外部 CLI 自报的费用或按模型单价估算的美元；拿不到就缺省。 */
+  costUsd?: number;
+  /** 解析到用量的时刻（ISO）；今日统计按它的本地日期归日。 */
+  at: string;
+  /** 任务结束时没解析到用量：tokens 记 0，界面标注不可用。 */
+  unavailable?: true;
+};
+
+/** 指挥官的今日用量（本地日期 0:00 起）：指挥官自己 + 四个 Agent 分项和合计。 */
+export type CommanderTodayUsageView = {
+  /** 本地日期 yyyy-MM-dd：这份统计的起算日。 */
+  date: string;
+  commander: CommanderUsageView;
+  agents: Record<CommanderAgentId, CommanderUsageView>;
+  total: CommanderUsageView;
+};
+
+/** 任务在等用户确认的一张卡片（小黑任务的确认从运行里转过来）。 */
+export type CommanderApprovalView = {
+  id: string;
+  /** 确认卡标题，比如「运行命令」。 */
+  title: string;
+  /** 要确认的命令或操作。 */
+  detail: string;
+  /** 风险提示（有就标红）。 */
+  risk?: string;
+  /** 这条确认能不能「以后都允许」。 */
+  rule?: boolean;
+  createdAt: string;
+};
+
+/** worktree 任务的合回状态：待合回、已合回、有冲突。 */
+export type CommanderMergeStatus = 'pending' | 'merged' | 'conflict';
+
+/** 合回结果（挂在任务上）：状态、一句话说明、冲突文件、合并提交。 */
+export type CommanderMergeView = {
+  status: CommanderMergeStatus;
+  /** 合回结果一句话：合到哪个分支、哪个提交（或工作区）；冲突 / 待合回时是原因。 */
+  summary?: string;
+  /** 冲突 / 重叠文件列表（相对仓库根目录）：真冲突或有重叠没自动合时有。 */
+  conflicts?: string[];
+  /** 合回成功后的合并提交（没有新改动时没有）。 */
+  commit?: string;
+  /** 状态更新的时刻。 */
+  at?: string;
+};
+
+export type CommanderTaskView = {
+  id: string;
+  title: string;
+  /** 任务目标，原样发给 worker 的指令。 */
+  goal: string;
+  agent: CommanderAgentId;
+  /**
+   * 任务派给了队伍里的哪个成员（如 `xiaohei-2`）。
+   * 只有从带队伍的指挥官会话派出的任务才有；普通会话 @ 派单没有。
+   */
+  memberId?: string;
+  workspaceId: string | null;
+  workspaceName?: string;
+  status: CommanderTaskStatus;
+  permission: CommanderPermission;
+  worktree: boolean;
+  /** 独立 worktree 的分支名、base 提交、base 分支和目录：任务结束后保留，等合回。 */
+  worktreeBranch?: string;
+  worktreeBaseSha?: string;
+  worktreeBaseBranch?: string;
+  worktreeDir?: string;
+  /** worktree 任务的合回状态；没有 worktree 的任务没有。 */
+  merge?: CommanderMergeView;
+  createdAt: string;
+  updatedAt: string;
+  startedAt?: string;
+  endedAt?: string;
+  /** 现在在做什么（右栏任务卡第二行）。 */
+  progress?: string;
+  /** 完成后的结果摘要。 */
+  result?: string;
+  /** 失败原因。 */
+  error?: string;
+  /** 小黑任务对应的会话 id：点任务能跳过去看完整对话。 */
+  sessionId?: string;
+  /**
+   * 发起派单的会话：任务跑完（完成或失败）时把结果发回这个会话，
+   * 让小黑把结果转告用户。指挥官会话和普通会话 @ 派单都会带上。
+   */
+  originSessionId?: string;
+  /**
+   * 同一轮（一次运行）里派出的任务共用的批次 id：并行派单的进度和结果按它合成一张卡，
+   * 这一批都结束后再一次性回传发起会话，由小黑汇总说一句。
+   */
+  batchId?: string;
+  /** 外部 CLI 自己的会话 id。 */
+  externalSessionId?: string;
+  /** 派单时快照的模型（来自指挥官会话的 commanderModels，没配就是该角色的默认 auto）。 */
+  model?: string;
+  /** 续聊任务关联的父任务 id：这是对哪个已结束任务的续聊。 */
+  parentTaskId?: string;
+  /** 改动摘要（任务在 git 仓库里跑过才有）。 */
+  changes?: CommanderTaskChange[];
+  /** worker 在任务目录里写的交付单（RECEIPT.json）；没写就没有，回传时用 git 改动兜底。 */
+  receipt?: CommanderTaskReceipt;
+  /** 外部 CLI 任务从输出里解析到的用量（小黑任务没有；它的用量从会话记录按今日统计）。 */
+  usage?: CommanderTaskUsageView;
+  /** 进度时间线，最新的在最后。 */
+  events: CommanderTaskEvent[];
+  /** 正在等用户确认的操作。 */
+  approval?: CommanderApprovalView;
+};
+
+/** 指挥官的一个 worker：名字、本机能不能派单、一句话说明。 */
+export type CommanderAgentView = {
+  id: CommanderAgentId;
+  name: string;
+  available: boolean;
+  detail: string;
+};
+
+export type CommanderView = {
+  tasks: CommanderTaskView[];
+  agents: CommanderAgentView[];
+  /** 指挥官对话所在的会话 id。 */
+  sessionId: string;
+  /** 今日（本地日期 0:00 起）token / 成本：指挥官自己 + 四个 Agent 和合计。 */
+  usage: CommanderTodayUsageView;
+};
+
+/** 派单时四类角色各自可选的模型（GET /api/commander/models）。每类第一项是默认的 auto。 */
+export type CommanderModelOptions = Record<CommanderAgentId, string[]>;
 
 // ---- 手机远程访问（设置页「手机」一节）----
 
@@ -413,9 +635,9 @@ export type ApprovalView = {
   toolName?: string;
   /** 命令原文、改动预览等。 */
   detail: string;
-  /** 高风险提醒；有它时不提供「本会话不再询问」。 */
+  /** 风险提示文案。没有 grantLabel 时属于每次单独确认的高危操作（手机上放行要确认码）；有 grantLabel 时只是附带提醒。 */
   risk?: string;
-  /** 「本会话不再询问」按钮的文字；没有时不显示这个按钮。 */
+  /** 「本会话不再询问」按钮的文字；没有时不显示这个按钮。有它时手机上点「允许」或它都不用确认码。 */
   grantLabel?: string;
   /** 「以后都允许」预填的白名单规则（bash 才有）；没有时不显示这个按钮。 */
   rule?: string;
@@ -439,7 +661,7 @@ export type ImageAttachment = {
 };
 
 /**
- * 历史消息里一张图的「引用」：不带图片内容，只说有这么一张。手机读对话时要它（images=ref），
+ * 历史消息里一张图的「引用」：不带图片内容，只说有这么一张。读对话带 images=ref 时用它（桌面端和手机都这样），
  * 缩略图和原图各自单独取，见 /api/sessions/:id/images/:itemId/:index。下标就是它在 imageRefs 里的位置。
  */
 export type ImageRef = {
@@ -616,7 +838,7 @@ export type TimelineItem =
       timestamp: number;
       /** 随这条提问一起发出去的图。没图时没有这个字段。 */
       images?: ImageAttachment[];
-      /** 手机读对话（images=ref）时用它代替 images：只有引用，图片内容另取。和 images 不会同时出现。 */
+      /** 读对话带 images=ref 时用它代替 images：只有引用，图片内容另取。和 images 不会同时出现。 */
       imageRefs?: ImageRef[];
       /** 用 `/名字` 手动调用的 skill。这时 text 只是用户写在后面的话，展开进消息的 SKILL.md 正文不给界面。 */
       skill?: string;

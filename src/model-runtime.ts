@@ -23,18 +23,26 @@ import { ensureLabeledWindows, labeledContextWindow } from './model-catalog.ts';
 import { modelDefinition, providerConnection, requireModel } from './provider.ts';
 
 /**
+ * 指挥官会话单独的上下文预算：只压指挥官会话，不影响全局窗口和其他会话。
+ * 300K 减去给回复预留的 max_tokens（默认 32K）后，pi 的自动压缩阈值约 27 万。
+ */
+export const COMMANDER_CONTEXT_WINDOW = 300_000;
+
+/**
  * 会话模型的实际上下文窗口：/v1/models 里给了 window（id 后缀 `[1M]` 或 `context_window` / `context_length` 字段）就用它，
  * 没给就按模型名猜（DeepSeek 100 万，其他 20 万）；这个模型记了「上下文上限」（XIAOHEI_CONTEXT_LIMITS 表里，
  * 没有就用 XIAOHEI_CONTEXT_LIMIT 兜底）就再取两者里小的那个。
  * 自动压缩阈值（窗口 - reserveTokens）和右栏进度条的分母都按这个数算，所以压低上限就是让压缩提前触发。
+ * options.commander 为 true（指挥官会话）时再压到 COMMANDER_CONTEXT_WINDOW 以内；模型本身或用户设的上限更小时不放大。
  * 要拿准数先 await windowsReady(ref)。
  */
-export function contextWindowFor(ref: string): number {
+export function contextWindowFor(ref: string, options: { commander?: boolean } = {}): number {
   const parsed = parseModelRef(ref);
   const labeled = parsed
     ? labeledContextWindow(parsed.provider, parsed.id) || contextWindowForId(parsed.id)
     : DEFAULT_CONTEXT_WINDOW;
-  return capContextWindow(labeled, contextLimitForRef(process.env, ref));
+  const window = capContextWindow(labeled, contextLimitForRef(process.env, ref));
+  return options.commander ? Math.min(window, COMMANDER_CONTEXT_WINDOW) : window;
 }
 
 /** 这个模型所在的来源还没拉过列表就拉一次，之后 contextWindowFor 才拿得到标注。拉失败不报错，按默认窗口。 */
@@ -118,7 +126,11 @@ function escapeConfigLiteral(value: string): string {
  * 取会话模型。地址、key、协议每次从 XIAOHEI_PROVIDERS 读：设置改完推给 Host，下一轮就生效。
  * 每一问开始都重新注册 provider：密钥按当前来源表里的值传进去（pi 会把它当配置模板解析，$ 已转义）。
  */
-export async function chatModel(agentDir: string, ref = currentModelId()): Promise<{ modelRuntime: ModelRuntime; model: Model<Api> }> {
+export async function chatModel(
+  agentDir: string,
+  ref = currentModelId(),
+  options: { commander?: boolean } = {},
+): Promise<{ modelRuntime: ModelRuntime; model: Model<Api> }> {
   // 先等模型列表（窗口、最大输出、标注）：下面 requireModel / registerProvider 都要用这些数。
   await windowsReady(ref);
   const base = requireModel(ref, 'XIAOHEI_MODEL');
@@ -150,7 +162,10 @@ export async function chatModel(agentDir: string, ref = currentModelId()): Promi
 
   const model = modelRuntime.getModel(provider, base.id);
   if (!model) throw new Error(`模型 ${ref} 注册失败`);
-  return { modelRuntime, model };
+  if (!options.commander) return { modelRuntime, model };
+  // 指挥官会话只压这一问传给 pi 的模型对象，不改注册表里给其他会话共用的窗口。
+  const contextWindow = contextWindowFor(modelRef(provider, base.id), { commander: true });
+  return { modelRuntime, model: contextWindow === model.contextWindow ? model : { ...model, contextWindow } };
 }
 
 function runtimeFor(agentDir: string): Promise<ModelRuntime> {
