@@ -13,7 +13,7 @@
 默认模型还是 `magpie/auto/deepseek-v4.1-flash`：本机 Magpie 网关（默认地址 `http://127.0.0.1:3425/v1`）是一条预置的自定义来源
 （id `magpie`，名称、协议、地址 / 端口、Key 都能改，也能删）；旧写法 `api/auto/deepseek-v4.1-flash` 会自动归一成 `magpie/...`。
 模型 id 可以带 `/`（Magpie 的 id 是 `provider/model`，如 `auto/deepseek-v4.1-flash`、`trae-cn/minimax-m4`），带来源写成 `来源/模型 id`。
-Windows 上跑的方式见「运行 → Windows」。
+macOS 和 Windows 的运行方式见「运行 → macOS / Windows」。
 
 ### 回复结构与 `max_tokens`
 
@@ -317,6 +317,14 @@ npm test                          # 权限门、时间线、看板记录解析�
 npm run typecheck                 # 主进程 / Host 和渲染进程两套 tsconfig
 ```
 
+### macOS
+
+- 环境：Node ≥ 22.19；x64 与 Apple Silicon 都已打包验证（2026-12-30 GitHub Actions：macOS 15 Intel 实跑安装、typecheck、构建、打包安装 `/Applications/小黑.app`、启动主窗口与 Agent Host、1218 项单测全过；macOS 26 arm64 验证了打包产物和 darwin 原生依赖，未实跑启动）
+- 签名：首次 `npm run desktop:cert` 在登录钥匙串里建本机自签名证书，会提示输入一次登录钥匙串密码；之后 `npm run desktop:pack` 打包并装进「应用程序」。不想建证书也可以直接打包，会退回 ad-hoc 签名（见下文「签名」）
+- 权限：首次启动后按提示到「系统设置 → 隐私与安全性」给辅助功能权限（划词用）；截图 / OCR 首次可能也要授权
+- 还没在实体 Mac 上人工跑完全部界面；应用内更新、开机启动、图片 OCR 端到端等流程待真机确认
+- CI 里无交互密码，带自签名证书的 `codesign` 链路需在真机终端完成一次密码输入；不建证书的 ad-hoc 打包已在 CI 实测可用
+
 ### Windows
 
 仓库里的 macOS 专有部分（辅助功能授权、签名、`.app` 安装）在 Windows 上不参与，其余按 Windows 适配过：
@@ -327,8 +335,8 @@ npm run typecheck                 # 主进程 / Host 和渲染进程两套 tscon
 - 功能：对话、工具（bash 走 Git Bash，命令里的失败命令追踪在 Windows 上把临时文件路径换成 `C:/...` 形式）、文件预览、浏览器、记忆、定时任务、手机远程、MCP 都按 Windows 适配过
 - 划词工具栏：能用。`selection-hook` 在 Windows 上走 UI Automation / IAccessible 读选区（不需要授权），浮窗样式和 macOS 一套；
   以管理员身份运行的窗口里检测不到（UIPI 限制）；hook 给的是物理像素坐标，定位前用 `screen.screenToDipPoint()` 换成逻辑坐标
-- 用不了的：macOS 的 `.app` 签名流程
-- **还没在 Windows 真机跑过**：代码、`npm run typecheck`、`npm test` 和用假 OpenAI 接口的端到端测试都过了，`npm run desktop:pack:win` 在 macOS 上也交叉打出了 `release/小黑-win32-x64/Xiaohei.exe`，但真机上的界面和功能要第一次跑起来再确认
+- 不参与：macOS 的 `.app` 签名与安装流程
+- 状态：Windows 是日常使用的主版本，界面、功能和打包都在真机上用过；`npm run typecheck` 通过。全量 `npm test` 仍有少量用例假设 macOS 路径 / 环境，在 Windows 上会失败，不影响应用使用
 - 界面：字体栈加了 Windows 自带字体的 fallback（微软雅黑、Consolas 等），快捷键提示按平台显示 `Ctrl` / `Alt`；
   不显示原生菜单栏；通知用 AppUserModelId；关闭最后一个窗口就退出（macOS 是留在 Dock）
 - 打包：`npm run desktop:pack:win`（在 Windows 上跑，或 macOS 交叉打）。产物是 `release/小黑-win32-x64/`，

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>小黑，一个桌面端 Agent</title>
-<meta name="description" content="小黑，一个桌面端 Agent：Windows 和 macOS 都能用，代码开源，每个人都能改成自己的。">
+<meta name="description" content="小黑，一个桌面端 Agent：macOS 和 Windows 都适配好了，代码开源，每个人都能改成自己的。">
 <meta name="theme-color" content="#f4f7f4">
 <link rel="icon" type="image/png" href="icon.png">
 <link rel="apple-touch-icon" href="icon.png">
@@ -509,7 +509,18 @@ button:focus-visible {
 .m-lights i:nth-child(1) { background: #ff5f57; }
 .m-lights i:nth-child(2) { background: #febc2e; }
 .m-lights i:nth-child(3) { background: #28c840; }
+/* 窗口外观按访问者系统切换：macOS 画左上角红绿灯，Windows 画左上角品牌 + 右上角最小化 / 最大化 / 关闭。 */
+.window[data-os='win'] .os-mac,
+.window[data-os='mac'] .os-win { display: none; }
 .m-titlebar { display: flex; height: 56px; min-height: 56px; flex: none; align-items: center; justify-content: flex-end; padding: 0 10px 0 92px; }
+.window[data-os='win'] .m-titlebar { padding-left: 12px; }
+.m-win-brand { display: flex; min-width: 0; align-items: center; gap: 7px; margin-right: auto; color: var(--ink); font-size: 13px; font-weight: 600; white-space: nowrap; }
+.m-win-brand img { width: 18px; height: 18px; flex: none; border-radius: 5px; }
+.m-win-controls { position: absolute; top: 0; right: 0; z-index: 4; display: flex; height: 34px; }
+.m-win-control { display: grid; width: 46px; height: 34px; place-items: center; color: var(--ink-2); }
+.m-win-control svg { width: 10px; height: 10px; fill: none; stroke: currentColor; stroke-width: 1.1; }
+.window[data-os='win'][data-phase='idle'] .m-head,
+.window[data-os='win'][data-layout='narrow'] .m-head { padding-right: 158px; }
 .m-actions { display: flex; align-items: center; gap: 4px; }
 .m-iconbtn { display: grid; width: 28px; height: 28px; flex: none; place-items: center; border-radius: 7px; color: var(--ink-2); }
 .m-iconbtn .icon { width: 16px; height: 16px; }
@@ -696,6 +707,8 @@ button:focus-visible {
 
 /* 跑着时的小黑：右侧栏最上面，宽 212（应用的 --xh-size），底边藏在仓库卡片后面 */
 .m-dog-panel { position: absolute; top: 6px; right: 52px; width: 212px; }
+/* Windows 的窗口按钮占着右上角 34px，小黑让下去一点，别被盖住耳朵。 */
+.window[data-os='win'] .m-dog-panel { top: 36px; }
 .window[data-layout='narrow'] .m-dog-panel { z-index: 2; top: 1px; right: 8px; left: auto; width: 56px; }
 .window[data-layout='narrow'] .m-round { margin-right: 56px; }
 
@@ -884,6 +897,11 @@ button:focus-visible {
   color: var(--ink-3);
   font: 12px var(--mono);
 }
+.platform-tabs { display: inline-flex; align-items: center; gap: 2px; padding: 2px; border-radius: 8px; background: var(--hover); }
+.platform-tab { height: 26px; padding: 0 10px; border: 0; border-radius: 6px; background: transparent; color: var(--ink-3); font: 12px var(--mono); cursor: pointer; transition: background 150ms ease, color 150ms ease; }
+.platform-tab:hover { color: var(--ink); }
+.platform-tab.is-on { background: var(--surface); color: var(--accent); font-weight: 600; box-shadow: 0 1px 2px rgb(30 60 45 / 8%); }
+.platform-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .copy { display: inline-flex; height: 28px; align-items: center; gap: 6px; padding: 0 10px; border: 0; border-radius: 7px; background: transparent; color: var(--ink-2); font: 12.5px var(--ui); cursor: pointer; }
 .copy:hover { background: var(--hover); color: var(--ink); }
 .copy .icon { width: 14px; height: 14px; }
@@ -1010,7 +1028,7 @@ button:focus-visible {
         <a class="button" href="#start">把小黑领回家</a>
         <a class="more" href="#app">看它跑一轮<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></a>
       </div>
-      <p class="hero-note">目前只适配 macOS；Windows 可以让 AI 来改，大部分代码是通用的</p>
+      <p class="hero-note">macOS 和 Windows 都适配好了，挑顺手的用</p>
     </div>
   </section>
 
@@ -1060,11 +1078,12 @@ button:focus-visible {
 
     <div class="player" id="player">
       <div class="frame" id="frame">
-        <div class="window" id="win" data-layout="wide" data-phase="idle" aria-hidden="true">
+        <div class="window" id="win" data-layout="wide" data-phase="idle" data-os="win" aria-hidden="true">
 
           <aside class="m-side">
-            <span class="m-lights"><i></i><i></i><i></i></span>
+            <span class="m-lights os-mac"><i></i><i></i><i></i></span>
             <div class="m-titlebar">
+              <span class="m-win-brand os-win"><img src="icon.png" alt=""><strong>小黑</strong></span>
               <div class="m-actions">
                 <span class="m-iconbtn"><svg class="icon" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.34-4.34"/></svg></span>
                 <span class="m-iconbtn"><svg class="icon" viewBox="0 0 24 24"><path d="M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z"/><path d="M12 8v6"/><path d="M9 11h6"/></svg></span>
@@ -1230,7 +1249,7 @@ button:focus-visible {
                   </span>
                 </div>
               </div>
-              <p class="m-hint" id="m-hint"><span id="m-hint-idle"><kbd>Enter</kbd> 发送 · <kbd>Shift + Enter</kbd> 换行 · <kbd>/</kbd> 调用 skill</span><span id="m-hint-run" hidden><kbd>Enter</kbd> 插入 · <kbd>⌥ Enter</kbd> 做完再发 · <kbd>Shift + Enter</kbd> 换行 · 点方块停止</span></p>
+              <p class="m-hint" id="m-hint"><span id="m-hint-idle"><kbd>Enter</kbd> 发送 · <kbd>Shift + Enter</kbd> 换行 · <kbd>/</kbd> 调用 skill</span><span id="m-hint-run" hidden><kbd>Enter</kbd> 插入 · <span class="os-mac"><kbd>⌥ Enter</kbd></span><span class="os-win"><kbd>Alt + Enter</kbd></span> 做完再发 · <kbd>Shift + Enter</kbd> 换行 · 点方块停止</span></p>
             </div>
           </div>
 
@@ -1241,7 +1260,7 @@ button:focus-visible {
                 <strong>my-agent</strong>
                 <span class="m-place-btn"><svg class="icon" viewBox="0 0 24 24"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg></span>
               </div>
-              <p class="m-path">~/Code/testCode/my-agent</p>
+              <p class="m-path"><span class="os-mac">~/Code/testCode/my-agent</span><span class="os-win">D:\Code\my-agent</span></p>
               <div class="m-branch"><svg class="icon" viewBox="0 0 24 24"><path d="M15 6a9 9 0 0 0-9 9V3"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/></svg><code>main</code><span class="m-branch-sync">已同步</span></div>
               <div class="m-changes"><svg class="icon" viewBox="0 0 24 24"><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/><path d="M9 10h6"/><path d="M12 13V7"/><path d="M9 17h6"/></svg><span class="m-add">+659</span><span class="m-del">−229</span></div>
             </section>
@@ -1276,6 +1295,12 @@ button:focus-visible {
             </div>
           </div>
 
+          <div class="m-win-controls os-win">
+            <span class="m-win-control"><svg viewBox="0 0 10 10"><path d="M0 5h10"/></svg></span>
+            <span class="m-win-control"><svg viewBox="0 0 10 10"><path d="M0.5 0.5h9v9h-9z"/></svg></span>
+            <span class="m-win-control is-close"><svg viewBox="0 0 10 10"><path d="M0.5 0.5l9 9M9.5 0.5l-9 9"/></svg></span>
+          </div>
+
         </div>
 
       </div>
@@ -1296,9 +1321,9 @@ button:focus-visible {
     </div>
 
     <ul class="legend">
-      <li><b>左边 · 会话</b><span>按仓库分组；⌘K 搜索，⌘B 收起</span></li>
+      <li><b>左边 · 会话</b><span>按仓库分组；⌘K / Ctrl+K 搜索，⌘B / Ctrl+B 收起</span></li>
       <li><b>中间 · 对话</b><span>每一步摆在工序轨上，要确认的卡片横在轨上</span></li>
-      <li><b>右边 · 上下文</b><span>小黑的样子就是状态，⌘⌥B 收起</span></li>
+      <li><b>右边 · 上下文</b><span>小黑的样子就是状态，⌘⌥B / Ctrl+Alt+B 收起</span></li>
       <li><b>底下 · 输入框</b><span>换模型、切审批档位，打 / 叫 skill</span></li>
     </ul>
   </section>
@@ -1352,7 +1377,7 @@ button:focus-visible {
           <div>
             <svg class="icon card-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m8 8-4 4 4 4"/><path d="m16 8 4 4-4 4"/><path d="m13.5 5-3 14"/></svg>
             <h3 class="card-title">代码查看</h3>
-            <p class="card-text">对话里的本机路径点一下就打开：文件树、行号、⌘F，Markdown、图片、PDF 都能看。</p>
+            <p class="card-text">对话里的本机路径点一下就打开：文件树、行号、⌘F / Ctrl+F，Markdown、图片、PDF 都能看。</p>
           </div>
           <div class="card-viz" aria-hidden="true">
             <div class="code-view">
@@ -1430,7 +1455,7 @@ button:focus-visible {
     <div class="section-head" data-reveal>
       <p class="eyebrow">开始用</p>
       <h2 class="h2" id="start-title">把小黑领回家</h2>
-      <p class="section-lead">拿去用，或者改成你自己的；需要 macOS 或 Windows 和 Node.js 22.19 以上</p>
+      <p class="section-lead">拿去用，或者改成你自己的；macOS、Windows 双端可用，需要 Node.js 22.19 以上</p>
     </div>
 
     <div class="setup">
@@ -1448,16 +1473,23 @@ button:focus-visible {
         <p class="setup-label"><i>2</i>跑起来</p>
         <div class="terminal">
           <div class="terminal-bar">
-            <span>在仓库根目录</span>
+            <div class="platform-tabs" role="tablist" aria-label="选择系统">
+              <button class="platform-tab is-on" type="button" role="tab" aria-selected="true" data-platform="mac">macOS</button>
+              <button class="platform-tab" type="button" role="tab" aria-selected="false" data-platform="win">Windows</button>
+            </div>
             <button class="copy" type="button" id="copy" aria-live="polite">
               <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2.5"/><path d="M16 8V6.5A2.5 2.5 0 0 0 13.5 4h-7A2.5 2.5 0 0 0 4 6.5v7A2.5 2.5 0 0 0 6.5 16H8"/></svg>
               <span id="copy-label">复制</span>
             </button>
           </div>
-<pre class="commands" id="commands"><span class="prompt">$ </span>npm install
-<span class="prompt">$ </span>npm run desktop:cert   <span class="comment"># 只跑一次：在钥匙串里建本机签名证书</span>
+<pre class="commands" data-platform="mac"><span class="prompt">$ </span>npm install
+<span class="prompt">$ </span>npm run desktop:cert   <span class="comment"># 只跑一次：在钥匙串里建本机签名证书（需输入一次登录密码）</span>
 <span class="prompt">$ </span>npm run desktop:pack   <span class="comment"># 打包成 小黑.app，装进「应用程序」</span></pre>
+<pre class="commands" data-platform="win" hidden><span class="prompt">$ </span>npm install
+<span class="prompt">$ </span>npm run desktop:pack:win   <span class="comment"># 打包到 release/小黑-win32-x64/</span></pre>
         </div>
+        <p class="setup-note" data-platform="mac">首次打包后按提示到「系统设置 → 隐私与安全性」授予辅助功能权限，划词才能用；截图 / OCR 如弹权限也请允许。不想建签名证书的话，可以直接跑 <code>npm run desktop:pack</code>，会改用临时签名（每次重打包后需重新授权）。</p>
+        <p class="setup-note" data-platform="win" hidden>需要先装 Git for Windows（命令工具走 Git Bash）；打包后双击 <code>Xiaohei.exe</code> 就能用。未签名，首次运行 SmartScreen 可能提示「未知发布者」，点「仍要运行」即可。</p>
       </div>
 
       <div class="setup-block" data-reveal>
@@ -1468,7 +1500,7 @@ button:focus-visible {
           <div class="api-row"><span class="api-k">地址</span><span class="api-v">默认 <code>https://api.deepseek.com/v1</code>，只填域名时会自动补 <code>/v1</code></span></div>
           <div class="api-row"><span class="api-k">然后</span><span class="api-v">勾上要用的模型，自动保存，下一问生效</span></div>
         </div>
-        <p class="setup-note">Key 只存在本机（权限 600），不进安装包。</p>
+        <p class="setup-note">Key 只存在本机，不进安装包。</p>
       </div>
     </div>
   </section>
@@ -1527,18 +1559,35 @@ button:focus-visible {
     syncHero();
   }).observe(heroVideo);
 
+  /* 系统切换：默认按访问者当前系统选。 */
+  const platformTabs = $$('.platform-tab');
+  const setPlatform = (platform) => {
+    platformTabs.forEach((tab) => {
+      const on = tab.dataset.platform === platform;
+      tab.classList.toggle('is-on', on);
+      tab.setAttribute('aria-selected', String(on));
+    });
+    $$('[data-platform]:not(.platform-tab)').forEach((node) => {
+      node.hidden = node.dataset.platform !== platform;
+    });
+  };
+  platformTabs.forEach((tab) => tab.addEventListener('click', () => setPlatform(tab.dataset.platform)));
+  setPlatform(/Win/i.test(navigator.userAgent) ? 'win' : 'mac');
+
   /* 复制命令：不带提示符和注释（zsh 交互模式不认 # 注释）。 */
   const copy = $('#copy');
   const copyLabel = $('#copy-label');
-  const commands = $('#commands');
-  const commandText = () =>
-    [...commands.childNodes]
+  const commandText = () => {
+    const block = $$('.commands').find((node) => !node.hidden);
+    if (!block) return '';
+    return [...block.childNodes]
       .filter((node) => !(node.nodeType === 1 && (node.classList.contains('prompt') || node.classList.contains('comment'))))
       .map((node) => node.textContent)
       .join('')
       .split('\n')
       .map((line) => line.trimEnd())
       .join('\n');
+  };
   const fallbackCopy = (text) => {
     const area = document.createElement('textarea');
     area.value = text;
@@ -1585,6 +1634,8 @@ button:focus-visible {
   const player = $('#player');
   const frame = $('#frame');
   const win = $('#win');
+  /* 演示窗口照访问者当前系统画：macOS 红绿灯，其它（Windows / Linux）自绘窗口按钮。 */
+  win.dataset.os = /Mac/i.test(navigator.userAgent) ? 'mac' : 'win';
   const playBtn = $('#play');
   const chapters = $$('.chapter');
   const fills = chapters.map((chapter) => $('.bar i', chapter));
